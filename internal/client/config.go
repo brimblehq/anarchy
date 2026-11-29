@@ -90,46 +90,65 @@ func (c *Core) ValidateConfig(ctx context.Context, content, teamID string) ([]Co
 	return data.Errors, err
 }
 
-// PlanConfig compares a brimble.toml with the project and records a plan
-// awaiting approval. Nothing changes until it's approved.
-func (c *Core) PlanConfig(ctx context.Context, projectID, content, teamID string) (ConfigPlan, error) {
+// ConfigAnchor is what a brimble.toml plan is made against: a project, or an
+// environment that has no project yet.
+type ConfigAnchor struct {
+	ProjectID     string
+	EnvironmentID string
+}
+
+func (a ConfigAnchor) basePath() string {
+	if a.EnvironmentID != "" {
+		return "/v1/config/environments/" + url.PathEscape(a.EnvironmentID)
+	}
+	return "/v1/config/" + url.PathEscape(a.ProjectID)
+}
+
+// PlanConfig compares a brimble.toml with what the anchor already has and
+// records a plan awaiting approval. Nothing changes until it's approved.
+func (c *Core) PlanConfig(ctx context.Context, anchor ConfigAnchor, content, teamID string) (ConfigPlan, error) {
 	var data ConfigPlan
 	_, err := c.http.DoJSON(ctx, Request{
 		Method: http.MethodPost,
-		Path:   "/v1/config/" + url.PathEscape(projectID) + "/plan",
+		Path:   anchor.basePath() + "/plan",
 		Body:   map[string]string{"content": content},
 		TeamID: teamID,
 	}, &data)
 	return data, err
 }
 
-// LatestConfigPlan returns the project's most recent plan, or nil when none.
-func (c *Core) LatestConfigPlan(ctx context.Context, projectID, teamID string) (*ConfigPlan, error) {
+// LatestConfigPlan returns the anchor's most recent plan, or nil when none.
+func (c *Core) LatestConfigPlan(ctx context.Context, anchor ConfigAnchor, teamID string) (*ConfigPlan, error) {
 	var data *ConfigPlan
 	_, err := c.http.DoJSON(ctx, Request{
 		Method: http.MethodGet,
-		Path:   "/v1/config/" + url.PathEscape(projectID) + "/plan",
+		Path:   anchor.basePath() + "/plan",
 		TeamID: teamID,
 	}, &data)
 	return data, err
 }
 
 // ApproveConfigPlan applies a plan; a deploy paused on it then resumes.
-func (c *Core) ApproveConfigPlan(ctx context.Context, applyID, projectID, teamID string) error {
-	return c.decideConfigPlan(ctx, applyID, projectID, teamID, "approve")
+func (c *Core) ApproveConfigPlan(ctx context.Context, applyID string, anchor ConfigAnchor, teamID string) error {
+	return c.decideConfigPlan(ctx, applyID, anchor, teamID, "approve")
 }
 
 // RejectConfigPlan discards a plan; a deploy paused on it is cancelled.
-func (c *Core) RejectConfigPlan(ctx context.Context, applyID, projectID, teamID string) error {
-	return c.decideConfigPlan(ctx, applyID, projectID, teamID, "reject")
+func (c *Core) RejectConfigPlan(ctx context.Context, applyID string, anchor ConfigAnchor, teamID string) error {
+	return c.decideConfigPlan(ctx, applyID, anchor, teamID, "reject")
 }
 
-func (c *Core) decideConfigPlan(ctx context.Context, applyID, projectID, teamID, decision string) error {
-	_, err := c.http.DoJSON(ctx, Request{
+func (c *Core) decideConfigPlan(ctx context.Context, applyID string, anchor ConfigAnchor, teamID, decision string) error {
+	req := Request{
 		Method: http.MethodPost,
 		Path:   "/v1/config/applies/" + url.PathEscape(applyID) + "/" + decision,
-		Body:   map[string]string{"projectId": projectID},
+		Body:   map[string]string{"projectId": anchor.ProjectID},
 		TeamID: teamID,
-	}, nil)
+	}
+	if anchor.EnvironmentID != "" {
+		req.Path = anchor.basePath() + "/applies/" + url.PathEscape(applyID) + "/" + decision
+		req.Body = nil
+	}
+	_, err := c.http.DoJSON(ctx, req, nil)
 	return err
 }
