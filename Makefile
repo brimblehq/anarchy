@@ -1,4 +1,4 @@
-.PHONY: build install test tidy snapshot release-dry-run release release-minor release-major
+.PHONY: build install test tidy snapshot release-dry-run release release-minor release-major proto
 
 BIN := bin/brimble
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -24,6 +24,10 @@ install:
 
 test:
 	go test ./...
+
+# node.proto is copied verbatim from heracle; map its Go package into this module.
+proto:
+	protoc --proto_path=proto --go_out=internal/nodepb --go_opt=paths=source_relative --go_opt=Mnode.proto=github.com/brimblehq/anarchy/internal/nodepb --go-grpc_out=internal/nodepb --go-grpc_opt=paths=source_relative --go-grpc_opt=Mnode.proto=github.com/brimblehq/anarchy/internal/nodepb node.proto
 
 tidy:
 	go mod tidy
