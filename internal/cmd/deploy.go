@@ -331,7 +331,8 @@ func streamUntilApproval(ctx context.Context, ref ProjectRef, logID string, show
 func handleConfigApproval(ctx context.Context, ref ProjectRef) (resume bool, err error) {
 	fmt.Fprintln(os.Stderr)
 	ui.Warn("This deploy is waiting for approval of brimble.toml changes")
-	plan, err := latestConfigPlan(ctx, ref)
+	target := projectConfigTarget(ref)
+	plan, err := latestConfigPlan(ctx, target)
 	if err != nil {
 		return false, err
 	}
@@ -339,7 +340,7 @@ func handleConfigApproval(ctx context.Context, ref ProjectRef) (resume bool, err
 		ui.Hint("Review it in the dashboard under Configuration → Config as code")
 		return false, nil
 	}
-	printConfigPlan(ref, *plan)
+	printConfigPlan(target.Label, *plan)
 	if !ui.IsInteractive() {
 		ui.Hint("Approve with `brimble config approve %s` (the deploy then resumes), or reject with `brimble config reject %s`", ref.Name, ref.Name)
 		return false, nil
@@ -354,12 +355,12 @@ func handleConfigApproval(ctx context.Context, ref ProjectRef) (resume bool, err
 	}
 	switch choice {
 	case "approve":
-		if err := decideConfigPlan(ctx, ref, *plan, "approve"); err != nil {
+		if err := decideConfigPlan(ctx, target, *plan, "approve"); err != nil {
 			return false, err
 		}
 		return true, nil
 	case "reject":
-		return false, decideConfigPlan(ctx, ref, *plan, "reject")
+		return false, decideConfigPlan(ctx, target, *plan, "reject")
 	}
 	ui.Hint("The deploy keeps waiting. Approve later with `brimble config approve %s`.", ref.Name)
 	return false, nil

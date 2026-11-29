@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/brimblehq/anarchy/internal/client"
 	"github.com/brimblehq/anarchy/internal/ui"
@@ -135,7 +136,7 @@ func newConfigValidateCmd() *cobra.Command {
 }
 
 func newConfigPlanCmd() *cobra.Command {
-	var file string
+	var file, environment string
 	var yes bool
 	cmd := &cobra.Command{
 		Use:     "plan [project]",
@@ -145,9 +146,13 @@ func newConfigPlanCmd() *cobra.Command {
 Nothing changes unless you approve the plan.
 
 Usually you just commit the file and push; plan is for checking a change
-first. If you apply from here, commit the same file so the next push keeps it.`,
+first. If you apply from here, commit the same file so the next push keeps it.
+
+With --environment, the file is applied into an environment that needs no
+existing project: every service in it must set an image.`,
 		Example: `  brimble config plan
-  brimble config plan my-api -f apps/api/brimble.toml`,
+  brimble config plan my-api -f apps/api/brimble.toml
+  brimble config plan -f brimble.toml --environment production`,
 		Args: cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			run(func(ctx context.Context) error {
@@ -155,13 +160,13 @@ first. If you apply from here, commit the same file so the next push keeps it.`,
 				if err != nil {
 					return err
 				}
-				ref, err := pickProject(ctx, argOr(args, 0))
+				target, err := pickConfigTarget(ctx, argOr(args, 0), environment)
 				if err != nil {
 					return err
 				}
 				var plan client.ConfigPlan
-				err = ui.WithSpinner("Planning "+path+" against "+ref.Display()+"…", func() error {
-					plan, err = coreClient.PlanConfig(ctx, ref.ID, content, cfg.TeamID)
+				err = ui.WithSpinner("Planning "+path+" against "+target.Label+"…", func() error {
+					plan, err = coreClient.PlanConfig(ctx, target.Anchor, content, cfg.TeamID)
 					return err
 				})
 				if err != nil {
@@ -173,9 +178,9 @@ first. If you apply from here, commit the same file so the next push keeps it.`,
 				if len(plan.Errors) > 0 {
 					return configIssuesError(path, plan.Errors)
 				}
-				printConfigPlan(ref, plan)
+				printConfigPlan(target.Label, plan)
 				if !planHasChanges(plan) {
-					ui.Success("%s matches %s — nothing to change", path, ref.Display())
+					ui.Success("%s matches %s — nothing to change", path, target.Label)
 					return nil
 				}
 				if planBlocked(plan) {
@@ -189,8 +194,11 @@ first. If you apply from here, commit the same file so the next push keeps it.`,
 					ui.Hint("Nothing changed. Commit %s and push to apply it with your next deploy.", path)
 					return nil
 				}
-				if err := decideConfigPlan(ctx, ref, plan, "approve"); err != nil {
+				if err := decideConfigPlan(ctx, target, plan, "approve"); err != nil {
 					return err
+				}
+				if target.Anchor.EnvironmentID != "" {
+					return waitForConfigApply(ctx, target, plan.ID)
 				}
 				ui.Hint("Commit %s so your next push keeps these settings.", path)
 				return nil
@@ -199,21 +207,23 @@ first. If you apply from here, commit the same file so the next push keeps it.`,
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "brimble.toml to plan (default: brimble.toml in the linked folder)")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Apply without asking")
+	addConfigEnvironmentFlag(cmd, &environment)
 	return cmd
 }
 
 func newConfigShowCmd() *cobra.Command {
-	return &cobra.Command{
+	var environment string
+	cmd := &cobra.Command{
 		Use:   "show [project]",
 		Short: "Show the project's latest brimble.toml plan",
 		Args:  cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
+				target, err := pickConfigTarget(ctx, argOr(args, 0), environment)
 				if err != nil {
 					return err
 				}
-				plan, err := latestConfigPlan(ctx, ref)
+				plan, err := latestConfigPlan(ctx, target)
 				if err != nil {
 					return err
 				}
@@ -221,21 +231,24 @@ func newConfigShowCmd() *cobra.Command {
 					return printResult(plan)
 				}
 				if plan == nil {
-					ui.Muted("%s has no brimble.toml plans yet — push a commit with brimble.toml, or run `brimble config plan`", ref.Display())
+					ui.Muted("%s has no brimble.toml plans yet — push a commit with brimble.toml, or run `brimble config plan`", target.Label)
 					return nil
 				}
-				printConfigPlan(ref, *plan)
+				printConfigPlan(target.Label, *plan)
 				if plan.Status == "awaiting_approval" {
-					ui.Hint("Approve with `brimble config approve %s`, or reject with `brimble config reject %s`", ref.Name, ref.Name)
+					ui.Hint("Approve with `brimble config approve %s`, or reject with `brimble config reject %s`", target.Arg, target.Arg)
 				}
 				return nil
 			})
 		},
 	}
+	addConfigEnvironmentFlag(cmd, &environment)
+	return cmd
 }
 
 func newConfigDecideCmd(decision string) *cobra.Command {
 	var yes bool
+	var environment string
 	short := "Approve the brimble.toml changes a project is waiting on"
 	if decision == "reject" {
 		short = "Reject the brimble.toml changes a project is waiting on"
@@ -250,19 +263,19 @@ when you reject.`,
 		Args: cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
+				target, err := pickConfigTarget(ctx, argOr(args, 0), environment)
 				if err != nil {
 					return err
 				}
-				plan, err := latestConfigPlan(ctx, ref)
+				plan, err := latestConfigPlan(ctx, target)
 				if err != nil {
 					return err
 				}
 				if plan == nil || plan.Status != "awaiting_approval" {
-					ui.Muted("%s has no brimble.toml changes waiting for approval", ref.Display())
+					ui.Muted("%s has no brimble.toml changes waiting for approval", target.Label)
 					return nil
 				}
-				printConfigPlan(ref, *plan)
+				printConfigPlan(target.Label, *plan)
 				verb := map[string]string{"approve": "Approve and apply these changes?", "reject": "Reject these changes?"}[decision]
 				if plan.Log != "" && decision == "reject" {
 					verb = "Reject these changes? The waiting deploy will be cancelled."
@@ -271,45 +284,134 @@ when you reject.`,
 				if err != nil || !ok {
 					return err
 				}
-				if err := decideConfigPlan(ctx, ref, *plan, decision); err != nil {
+				if err := decideConfigPlan(ctx, target, *plan, decision); err != nil {
 					return err
 				}
+				if decision == "approve" && target.Anchor.EnvironmentID != "" {
+					return waitForConfigApply(ctx, target, plan.ID)
+				}
 				if decision == "approve" && plan.Log != "" {
-					return followDeploy(ctx, ref, plan.Log, true, false)
+					return followDeploy(ctx, target.Project, plan.Log, true, false)
 				}
 				return nil
 			})
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip confirmation")
+	addConfigEnvironmentFlag(cmd, &environment)
 	return cmd
 }
 
-func latestConfigPlan(ctx context.Context, ref ProjectRef) (*client.ConfigPlan, error) {
+// configTarget is what a config command acts on: a project, or an environment
+// that has no project yet.
+type configTarget struct {
+	Anchor  client.ConfigAnchor
+	Project ProjectRef
+	// Label names the target in messages; Arg is how to pass it to another command.
+	Label string
+	Arg   string
+}
+
+const (
+	configApplyPollInterval = 3 * time.Second
+	configApplyTimeout      = 30 * time.Minute
+)
+
+func addConfigEnvironmentFlag(cmd *cobra.Command, environment *string) {
+	cmd.Flags().StringVar(environment, "environment", "", "Act on an environment that has no project yet (name, slug or id)")
+}
+
+func projectConfigTarget(ref ProjectRef) configTarget {
+	return configTarget{Anchor: client.ConfigAnchor{ProjectID: ref.ID}, Project: ref, Label: ref.Display(), Arg: ref.Name}
+}
+
+func pickConfigTarget(ctx context.Context, project, environment string) (configTarget, error) {
+	if environment == "" {
+		ref, err := pickProject(ctx, project)
+		if err != nil {
+			return configTarget{}, err
+		}
+		return projectConfigTarget(ref), nil
+	}
+	if project != "" {
+		return configTarget{}, errors.New("pass a project or --environment, not both")
+	}
+	environments, err := coreClient.ListEnvironments(ctx, cfg.TeamID)
+	if err != nil {
+		return configTarget{}, err
+	}
+	names := make([]string, 0, len(environments))
+	for _, env := range environments {
+		if env.ID == environment || strings.EqualFold(env.Slug, environment) || strings.EqualFold(env.Name, environment) {
+			return configTarget{
+				Anchor: client.ConfigAnchor{EnvironmentID: env.ID},
+				Label:  "the " + env.Name + " environment",
+				Arg:    "--environment " + cmp.Or(env.Slug, env.ID),
+			}, nil
+		}
+		names = append(names, cmp.Or(env.Slug, env.Name))
+	}
+	return configTarget{}, fmt.Errorf("no environment named %q — yours are: %s", environment, strings.Join(names, ", "))
+}
+
+func latestConfigPlan(ctx context.Context, target configTarget) (*client.ConfigPlan, error) {
 	var plan *client.ConfigPlan
 	err := ui.WithSpinner("Loading the latest plan…", func() error {
 		var err error
-		plan, err = coreClient.LatestConfigPlan(ctx, ref.ID, cfg.TeamID)
+		plan, err = coreClient.LatestConfigPlan(ctx, target.Anchor, cfg.TeamID)
 		return err
 	})
 	return plan, err
 }
 
-func decideConfigPlan(ctx context.Context, ref ProjectRef, plan client.ConfigPlan, decision string) error {
+func decideConfigPlan(ctx context.Context, target configTarget, plan client.ConfigPlan, decision string) error {
 	err := ui.WithSpinner(map[string]string{"approve": "Applying…", "reject": "Rejecting…"}[decision], func() error {
 		if decision == "approve" {
-			return coreClient.ApproveConfigPlan(ctx, plan.ID, ref.ID, cfg.TeamID)
+			return coreClient.ApproveConfigPlan(ctx, plan.ID, target.Anchor, cfg.TeamID)
 		}
-		return coreClient.RejectConfigPlan(ctx, plan.ID, ref.ID, cfg.TeamID)
+		return coreClient.RejectConfigPlan(ctx, plan.ID, target.Anchor, cfg.TeamID)
 	})
 	if err != nil {
 		return err
 	}
 	if decision == "approve" {
-		ui.Success("Approved — applying the changes to %s", ref.Display())
+		ui.Success("Approved — applying the changes to %s", target.Label)
 	} else {
-		ui.Success("Rejected the changes for %s", ref.Display())
+		ui.Success("Rejected the changes for %s", target.Label)
 	}
+	return nil
+}
+
+// waitForConfigApply follows an environment plan until core has finished
+// creating what it describes. A project plan is followed through its deploy.
+func waitForConfigApply(ctx context.Context, target configTarget, applyID string) error {
+	deadline := time.Now().Add(configApplyTimeout)
+	var latest *client.ConfigPlan
+	err := ui.WithSpinner("Creating everything in the file…", func() error {
+		for time.Now().Before(deadline) {
+			plan, err := coreClient.LatestConfigPlan(ctx, target.Anchor, cfg.TeamID)
+			if err != nil {
+				return err
+			}
+			if plan != nil && plan.ID == applyID && plan.Status != "applying" {
+				latest = plan
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(configApplyPollInterval):
+			}
+		}
+		return fmt.Errorf("still applying after %s — check it with `brimble config show %s`", configApplyTimeout, target.Arg)
+	})
+	if err != nil {
+		return err
+	}
+	if latest.Status != "applied" {
+		return fmt.Errorf("the plan ended as %s: %s", configPlanStatus(latest.Status), cmp.Or(latest.Error, "no reason given"))
+	}
+	ui.Success("Everything in the file is created in %s and deploying", target.Label)
 	return nil
 }
 
@@ -381,12 +483,12 @@ func planBlocked(plan client.ConfigPlan) bool {
 }
 
 // printConfigPlan prints a plan grouped like the dashboard's review screen.
-func printConfigPlan(ref ProjectRef, plan client.ConfigPlan) {
+func printConfigPlan(label string, plan client.ConfigPlan) {
 	source := cmp.Or(plan.Path, configFileName)
 	if plan.Commit != "" && plan.Commit != "dashboard" {
 		source += " @ " + shortCommit(plan.Commit)
 	}
-	ui.Title(ref.Display() + " · brimble.toml plan")
+	ui.Title(label + " · brimble.toml plan")
 	printKV("Source", source)
 	printKV("Status", configPlanStatus(plan.Status))
 	if plan.Error != "" {
