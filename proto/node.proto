@@ -1,0 +1,139 @@
+syntax = "proto3";
+
+package clusternode;
+
+option go_package = "heracle/internal/grpc/nodepb;nodepb";
+
+// NodeAgent is called by the Brimble CLI on a cluster machine; the cluster service never connects to machines.
+// Every call carries the machine's bootstrap token as "authorization: Bearer <token>". UNAUTHENTICATED right after
+// boot can mean the cluster service hasn't recorded the machine yet: retry with backoff.
+service NodeAgent {
+  // Register reports what pre-flight found. Safe to repeat.
+  rpc Register (RegisterRequest) returns (RegisterResponse) {}
+  // GetAssignment says what to do now: wait, run a plan, or stop because the machine was released.
+  rpc GetAssignment (GetAssignmentRequest) returns (Assignment) {}
+  // Report sends progress for the current assignment plus the node's health. Send it as a heartbeat every 15s,
+  // with an empty status, for as long as the machine is in the cluster.
+  rpc Report (ReportRequest) returns (ReportResponse) {}
+}
+
+message Preflight {
+  bool passed = 1;
+  repeated string failures = 2;
+}
+
+message RegisterRequest {
+  // The hostname, which becomes the Kubernetes node name.
+  string node_name = 1;
+  // amd64 or arm64
+  string arch = 2;
+  string cli_version = 3;
+  Preflight preflight = 4;
+}
+
+message RegisterResponse {
+  string cluster_id = 1;
+  string machine_id = 2;
+}
+
+message GetAssignmentRequest {}
+
+message Artifact {
+  string url = 1;
+  // Refuse the download unless it matches.
+  string sha256 = 2;
+}
+
+message Component {
+  string name = 1;
+  string version = 2;
+  Artifact chart = 3;
+  string image = 4;
+  bool bundled = 5;
+}
+
+message NodePool {
+  string name = 1;
+  int32 min = 2;
+  int32 max = 3;
+}
+
+message InstallPlan {
+  // Echo assignment_id in every Report for this plan.
+  string assignment_id = 1;
+  // install, components
+  string phase = 2;
+  // server-init, server-join, agent
+  string role = 3;
+  int32 attempt = 4;
+  string cluster_id = 5;
+  string node_name = 6;
+  string kubernetes_version = 7;
+  string k3s_version = 8;
+  Artifact k3s_binary = 9;
+  Artifact k3s_airgap_images = 10;
+  string cilium_version = 11;
+  Artifact cilium_chart = 12;
+  string etcd_version = 13;
+  Artifact etcd_archive = 14;
+  // components phase only.
+  repeated Component components = 15;
+  repeated NodePool node_pools = 16;
+  // Empty for server-init.
+  string join_url = 17;
+  // Secret: write it to a 0600 file, never to a command line or log.
+  string join_token = 18;
+  repeated string tls_sans = 19;
+  string node_ip = 20;
+  map<string, string> labels = 21;
+  bool dedicated_control_plane = 22;
+}
+
+message Assignment {
+  enum Action {
+    ACTION_UNSPECIFIED = 0;
+    WAIT = 1;
+    RUN = 2;
+    RELEASED = 3;
+  }
+  Action action = 1;
+  int32 retry_after_seconds = 2;
+  InstallPlan plan = 3;
+}
+
+message EtcdMember {
+  string name = 1;
+  bool learner = 2;
+  bool healthy = 3;
+}
+
+message Health {
+  string k3s_version = 1;
+  bool ready = 2;
+  // Servers: etcd membership as this server sees it, and the cluster CA certificate (public, PEM).
+  repeated EtcdMember etcd_members = 3;
+  string ca_certificate = 4;
+}
+
+message ReportRequest {
+  string assignment_id = 1;
+  // running, succeeded, failed; empty for a heartbeat.
+  string status = 2;
+  string detail = 3;
+  Health health = 4;
+  // Observed results for this assignment's components. Never claim batch success for only a subset.
+  repeated ComponentStatus components = 5;
+}
+
+message ComponentStatus {
+  string name = 1;
+  string version = 2;
+  string image = 3;
+  bool ready = 4;
+  string detail = 5;
+}
+
+message ReportResponse {
+  // False when assignment_id is no longer current: stop that work and ask for a new assignment.
+  bool accepted = 1;
+}
