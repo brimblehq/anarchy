@@ -1,0 +1,272 @@
+package nodeinstall
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/brimblehq/anarchy/internal/nodepb"
+	"google.golang.org/grpc"
+)
+
+func archiveBytes(t *testing.T, entries map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gzipWriter := gzip.NewWriter(&buf)
+	writer := tar.NewWriter(gzipWriter)
+	for name, data := range entries {
+		if err := writer.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gzipWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+type runnerSimulator struct {
+	calls                                   []string
+	notReady, unhealthy, learner, oldCilium bool
+}
+
+func (r *runnerSimulator) Run(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+	key := filepath.Base(name) + " " + strings.Join(args, " ")
+	r.calls = append(r.calls, key)
+	ready := "True"
+	if r.notReady {
+		ready = "False"
+	}
+	node := fmt.Sprintf(`{"metadata":{"name":"node-1"},"status":{"conditions":[{"type":"Ready","status":%q}],"addresses":[{"type":"InternalIP","address":"10.0.0.1"}]}}`, ready)
+	switch {
+	case strings.Contains(key, "--version"):
+		return []byte("k3s version v1.36.1+k3s1"), nil
+	case strings.Contains(key, "get node node-1"):
+		return []byte(node), nil
+	case strings.Contains(key, "get nodes"):
+		return []byte(`{"items":[` + node + `]}`), nil
+	case strings.Contains(key, "member list"):
+		return fmt.Appendf(nil, `{"members":[{"ID":18446744073709551610,"name":"node-1-random-suffix","clientURLs":["https://10.0.0.1:2379"],"isLearner":%t}]}`, r.learner), nil
+	case strings.Contains(key, "endpoint health"):
+		data := fmt.Appendf(nil, `[{"endpoint":"https://10.0.0.1:2379","health":%t}]`, !r.unhealthy)
+		if r.unhealthy {
+			return data, errors.New("endpoint unhealthy")
+		}
+		return data, nil
+	case strings.Contains(key, "get daemonsets"):
+		generation := 1
+		if r.oldCilium {
+			generation = 0
+		}
+		return fmt.Appendf(nil, `{"items":[{"metadata":{"generation":1,"labels":{"helm.sh/chart":"cilium-1.20.5"}},"status":{"observedGeneration":%d,"desiredNumberScheduled":1,"updatedNumberScheduled":1,"numberReady":1}}]}`, generation), nil
+	case strings.Contains(key, "get deployments"):
+		return []byte(`{"items":[{"metadata":{"generation":1,"labels":{"helm.sh/chart":"cilium-1.20.5"}},"status":{"observedGeneration":1,"availableReplicas":1}}]}`), nil
+	case strings.HasPrefix(key, "systemctl "):
+		return nil, nil
+	}
+	return nil, fmt.Errorf("unexpected command %s", key)
+}
+func installerFixture(t *testing.T) (Installer, *nodepb.InstallPlan, *runnerSimulator, *probeSimulator) {
+	t.Helper()
+	data := map[string][]byte{"/binary": []byte("test binary"), "/images": []byte("test images"), "/etcd": archiveBytes(t, map[string]string{"etcd/etcdctl": "ctl", "etcd/etcdutl": "utl"}), "/cilium": archiveBytes(t, map[string]string{"cilium/Chart.yaml": "name: cilium\nversion: 1.20.5\n"})}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		value, ok := data[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(value)
+	}))
+	t.Cleanup(server.Close)
+	artifact := func(path string) *nodepb.Artifact {
+		return &nodepb.Artifact{Url: server.URL + path, Sha256: fmt.Sprintf("%x", sha256.Sum256(data[path]))}
+	}
+	plan := &nodepb.InstallPlan{Phase: "install", AssignmentId: "a-1", ClusterId: "c-1", NodeName: "node-1", NodeIp: "10.0.0.1", Role: "server-init", K3SVersion: "v1.36.1+k3s1", KubernetesVersion: "1.36.1", JoinToken: strings.Repeat("a", 64), Labels: map[string]string{"brimble.app/role": "server", "brimble.app/cluster": "c-1"}, K3SBinary: artifact("/binary"), K3SAirgapImages: artifact("/images"), EtcdArchive: artifact("/etcd"), CiliumChart: artifact("/cilium"), CiliumVersion: "1.20.5", ControlPlanes: 3, ProviderId: "test://machine-1", DedicatedControlPlane: true}
+	runner := &runnerSimulator{}
+	host := healthyProbe()
+	installer := Installer{Files: Files{Root: t.TempDir()}, Probe: host, Commands: runner, Fetcher: Fetcher{Client: server.Client(), RetryDelay: time.Millisecond}, Options: checkOptions(), Poll: time.Millisecond}
+	if _, err := installer.Files.Write("/var/lib/rancher/k3s/server/tls/server-ca.crt", []byte("CA fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return installer, plan, runner, host
+}
+
+func TestInstallerRerunUsesCacheAndDoesNotRestart(t *testing.T) {
+	i, p, r, host := installerFixture(t)
+	health, err := i.Install(context.Background(), p)
+	if err != nil || !health.GetReady() {
+		t.Fatalf("install: %+v %v", health, err)
+	}
+	for _, path := range []string{IntentPath, "/etc/systemd/system/k3s.service", BinaryPath} {
+		data, err := os.ReadFile(i.Files.Path(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		host.files[path] = string(data)
+	}
+	r.calls = nil
+	i.Fetcher.Client = &http.Client{Transport: rejectTransport{}}
+	if _, err := i.Install(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range r.calls {
+		if strings.Contains(call, "restart") {
+			t.Fatalf("unchanged rerun restarted k3s: %v", r.calls)
+		}
+	}
+	p.NodeIp = "10.0.0.2"
+	r.calls = nil
+	if _, err := i.Install(context.Background(), p); err == nil || !strings.Contains(err.Error(), "UNIMPLEMENTED") {
+		t.Fatalf("identity change: %v", err)
+	}
+	if len(r.calls) > 0 {
+		t.Fatal("changed configuration reached system commands")
+	}
+}
+
+type rejectTransport struct{}
+
+func (rejectTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("network forbidden")
+}
+
+func TestInstallerChecksBeforeMutationAndRejectsBadArtifact(t *testing.T) {
+	for _, failure := range []string{"preflight", "hash", "role"} {
+		t.Run(failure, func(t *testing.T) {
+			i, p, r, host := installerFixture(t)
+			switch failure {
+			case "preflight":
+				host.uid = 1000
+			case "hash":
+				p.K3SBinary.Sha256 = strings.Repeat("0", 64)
+			case "role":
+				p.Role = "agent"
+			}
+			if _, err := i.Install(context.Background(), p); err == nil {
+				t.Fatal("invalid installation accepted")
+			}
+			if _, err := os.Stat(i.Files.Path(BinaryPath)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("binary was written")
+			}
+			if len(r.calls) != 0 {
+				t.Fatal("system commands before verification")
+			}
+			if failure != "hash" {
+				if _, err := os.Stat(i.Files.Path(IntentPath)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("failed preflight wrote intent")
+				}
+			}
+		})
+	}
+}
+
+func TestInstallerWorkerOmitsServerFiles(t *testing.T) {
+	i, p, _, _ := installerFixture(t)
+	p.Role = "agent"
+	p.Labels["brimble.app/role"] = "worker"
+	p.JoinUrl = "https://10.0.0.2:6443"
+	p.EtcdArchive = nil
+	p.CiliumChart = nil
+	i.Options.Role = Worker
+	if _, err := i.Install(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/usr/local/bin/brimble-etcdctl", "/etc/systemd/system/k3s.service", "/var/lib/rancher/k3s/server/audit-policy.yaml"} {
+		if _, err := os.Stat(i.Files.Path(path)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("worker installed %s", path)
+		}
+	}
+	data, err := os.ReadFile(i.Files.Path(ConfigPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err = json.Unmarshal(data, &config); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"cluster-init", "secrets-encryption", "disable", "node-taint"} {
+		if _, exists := config[key]; exists {
+			t.Fatalf("worker has server setting %s", key)
+		}
+	}
+}
+
+func TestHealthMapsEtcdNamesWithoutLosingLargeMemberIDs(t *testing.T) {
+	i, p, r, _ := installerFixture(t)
+	if _, err := i.Install(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	health, err := i.Health(context.Background())
+	if err != nil || len(health.GetEtcdMembers()) != 1 || health.EtcdMembers[0].Name != "node-1" || !health.EtcdMembers[0].Healthy {
+		t.Fatalf("health: %+v %v", health, err)
+	}
+	r.unhealthy = true
+	health, err = i.Health(context.Background())
+	if err != nil || health.EtcdMembers[0].Healthy {
+		t.Fatal("unhealthy member accepted")
+	}
+	r.notReady = true
+	health, _ = i.Health(context.Background())
+	if health.GetReady() {
+		t.Fatal("NotReady node accepted")
+	}
+}
+func TestInstallerWaitsForVoterAndCurrentCilium(t *testing.T) {
+	for _, mode := range []string{"learner", "cilium"} {
+		t.Run(mode, func(t *testing.T) {
+			i, p, r, _ := installerFixture(t)
+			if mode == "learner" {
+				r.learner = true
+			} else {
+				r.oldCilium = true
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			if _, err := i.Install(ctx, p); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("unready installation completed: %v", err)
+			}
+		})
+	}
+}
+
+type registrationRecorder struct{ request *nodepb.RegisterRequest }
+
+func (r *registrationRecorder) Register(_ context.Context, p *nodepb.RegisterRequest, _ ...grpc.CallOption) (*nodepb.RegisterResponse, error) {
+	r.request = p
+	return &nodepb.RegisterResponse{}, nil
+}
+func TestRegisterReportsFailedPreflight(t *testing.T) {
+	host := healthyProbe()
+	host.arch = "riscv64"
+	host.commands["hostname"] = "invalid_name"
+	r := &registrationRecorder{}
+	err := Register(context.Background(), r, host, checkOptions(), "test")
+	if err == nil || r.request == nil || r.request.Preflight.Passed || r.request.Arch != "riscv64" || len(r.request.Preflight.Failures) < 2 {
+		t.Fatalf("failed preflight not reported: %+v %v", r.request, err)
+	}
+}
+
+func TestChartRejectsWrongVersion(t *testing.T) {
+	data := archiveBytes(t, map[string]string{"cilium/Chart.yaml": "name: cilium\nversion: 99\n"})
+	if err := checkChart(data, "cilium", "1.20.5"); err == nil {
+		t.Fatal("wrong chart version accepted")
+	}
+}

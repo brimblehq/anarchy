@@ -502,8 +502,11 @@ type InstallPlan struct {
 	NodeIp                string            `protobuf:"bytes,20,opt,name=node_ip,json=nodeIp,proto3" json:"node_ip,omitempty"`
 	Labels                map[string]string `protobuf:"bytes,21,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	DedicatedControlPlane bool              `protobuf:"varint,22,opt,name=dedicated_control_plane,json=dedicatedControlPlane,proto3" json:"dedicated_control_plane,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	ControlPlanes         int32             `protobuf:"varint,23,opt,name=control_planes,json=controlPlanes,proto3" json:"control_planes,omitempty"`
+	// Fully qualified provider id from core; never infer it from a provider name.
+	ProviderId    string `protobuf:"bytes,24,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InstallPlan) Reset() {
@@ -688,6 +691,20 @@ func (x *InstallPlan) GetDedicatedControlPlane() bool {
 		return x.DedicatedControlPlane
 	}
 	return false
+}
+
+func (x *InstallPlan) GetControlPlanes() int32 {
+	if x != nil {
+		return x.ControlPlanes
+	}
+	return 0
+}
+
+func (x *InstallPlan) GetProviderId() string {
+	if x != nil {
+		return x.ProviderId
+	}
+	return ""
 }
 
 type Assignment struct {
@@ -1111,7 +1128,7 @@ const file_node_proto_rawDesc = "" +
 	"\bNodePool\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03min\x18\x02 \x01(\x05R\x03min\x12\x10\n" +
-	"\x03max\x18\x03 \x01(\x05R\x03max\"\xc6\a\n" +
+	"\x03max\x18\x03 \x01(\x05R\x03max\"\x8e\b\n" +
 	"\vInstallPlan\x12#\n" +
 	"\rassignment_id\x18\x01 \x01(\tR\fassignmentId\x12\x14\n" +
 	"\x05phase\x18\x02 \x01(\tR\x05phase\x12\x12\n" +
@@ -1142,7 +1159,10 @@ const file_node_proto_rawDesc = "" +
 	"\btls_sans\x18\x13 \x03(\tR\atlsSans\x12\x17\n" +
 	"\anode_ip\x18\x14 \x01(\tR\x06nodeIp\x12<\n" +
 	"\x06labels\x18\x15 \x03(\v2$.clusternode.InstallPlan.LabelsEntryR\x06labels\x126\n" +
-	"\x17dedicated_control_plane\x18\x16 \x01(\bR\x15dedicatedControlPlane\x1a9\n" +
+	"\x17dedicated_control_plane\x18\x16 \x01(\bR\x15dedicatedControlPlane\x12%\n" +
+	"\x0econtrol_planes\x18\x17 \x01(\x05R\rcontrolPlanes\x12\x1f\n" +
+	"\vprovider_id\x18\x18 \x01(\tR\n" +
+	"providerId\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe5\x01\n" +
