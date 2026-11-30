@@ -1,6 +1,6 @@
 # DNS component milestone (BRI-767)
 
-This is the DNS component executor for an **already installed, registered k3s control-plane server**. The separate [`node install` command](node-installer.md) enrolls machines and installs k3s with Cilium. This focused command does not install k3s or enroll a machine. The ordinary CLI release process includes both commands.
+This is the DNS component executor for an **already installed, registered k3s control-plane server**. The separate [`node install` command](node-installer.md) enrolls machines and composes DNS with telemetry. This focused command does not install k3s or enroll a machine. The ordinary CLI release process includes both commands.
 
 ```sh
 sudo brimble node components \

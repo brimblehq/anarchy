@@ -1,0 +1,45 @@
+package nodecomponents
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/brimblehq/anarchy/internal/nodepb"
+)
+
+type componentRecorder struct{ plans []*nodepb.InstallPlan }
+
+func (r *componentRecorder) Apply(_ context.Context, p *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error) {
+	r.plans = append(r.plans, p)
+	var results []*nodepb.ComponentStatus
+	for _, c := range p.Components {
+		results = append(results, &nodepb.ComponentStatus{Name: c.Name, Version: c.Version, Image: c.Image, Ready: true})
+	}
+	return results, nil
+}
+func (r *componentRecorder) Observe(ctx context.Context, p *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error) {
+	return r.Apply(ctx, p)
+}
+func TestRuntimeKeepsBatchAndRefusesUnsupportedComponents(t *testing.T) {
+	p := dnsPlan()
+	p.Components = append(p.Components, &nodepb.Component{Name: "node-exporter-chart", Version: "1"}, &nodepb.Component{Name: "cluster-autoscaler", Version: "1"})
+	dns := &componentRecorder{}
+	telemetry := &componentRecorder{}
+	runtime := RuntimeComponents{DNS: dns, Telemetry: telemetry}
+	results, err := runtime.Apply(context.Background(), p)
+	if err == nil || !strings.Contains(err.Error(), "UNIMPLEMENTED") {
+		t.Fatalf("unsupported batch succeeded: %v", err)
+	}
+	if len(results) != 3 || !results[0].Ready || !results[1].Ready || results[2].Ready {
+		t.Fatalf("incorrect partial results: %+v", results)
+	}
+	for _, r := range []*componentRecorder{dns, telemetry} {
+		if len(r.plans) != 1 || r.plans[0].AssignmentId != p.AssignmentId || len(r.plans[0].Components) != 1 {
+			t.Fatal("lost assignment identity or failed partitioning")
+		}
+	}
+	if len(p.Components) != 3 {
+		t.Fatal("original batch mutated")
+	}
+}

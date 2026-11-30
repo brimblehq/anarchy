@@ -10,11 +10,12 @@ import (
 	"github.com/brimblehq/anarchy/internal/nodecomponents"
 	"github.com/brimblehq/anarchy/internal/nodeinstall"
 	"github.com/brimblehq/anarchy/internal/nodepb"
+	"github.com/brimblehq/anarchy/internal/nodetelemetry"
 	"github.com/spf13/cobra"
 )
 
 func newNodeInstallCmd() *cobra.Command {
-	var role, address, tokenFile, caFile string
+	var role, address, tokenFile, caFile, observabilityFile string
 	var byo, dedicated bool
 	var timeout time.Duration
 	cmd := &cobra.Command{Use: "install", Short: "Register and install an assigned k3s node", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -26,6 +27,14 @@ func newNodeInstallCmd() *cobra.Command {
 		}
 		if timeout <= 0 {
 			return fmt.Errorf("--install-timeout must be positive")
+		}
+		var telemetry *nodetelemetry.Config
+		if observabilityFile != "" {
+			var err error
+			telemetry, err = nodetelemetry.ReadConfig(observabilityFile)
+			if err != nil {
+				return err
+			}
 		}
 		token, err := nodecomponents.ReadToken(tokenFile)
 		if err != nil {
@@ -46,7 +55,7 @@ func newNodeInstallCmd() *cobra.Command {
 		}
 		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options}
 		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
-		manager := nodecomponents.Manager{Kubectl: kubectl}
+		manager := nodecomponents.RuntimeComponents{DNS: nodecomponents.Manager{Kubectl: kubectl}, Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry}}
 		worker := nodecomponents.Worker{Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, OnStatus: func(results []*nodepb.ComponentStatus) {
 			for _, result := range results {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s version=%s ready=%t: %s\n", result.GetName(), result.GetVersion(), result.GetReady(), result.GetDetail())
@@ -61,5 +70,6 @@ func newNodeInstallCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&byo, "bring-your-own", false, "Own machine: do not require cloud-init/provider identity (node token still required)")
 	cmd.Flags().BoolVar(&dedicated, "require-virtualization", false, "Check virtualization support on dedicated hosts")
 	cmd.Flags().DurationVar(&timeout, "install-timeout", 15*time.Minute, "Time limit for an assigned installation")
+	cmd.Flags().StringVar(&observabilityFile, "observability-config", "", "Private file with external telemetry endpoints and credential file paths")
 	return cmd
 }
