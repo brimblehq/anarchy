@@ -1,0 +1,57 @@
+package nodeinstall
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/brimblehq/anarchy/internal/nodepb"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+type Registrar interface {
+	Register(context.Context, *nodepb.RegisterRequest, ...grpc.CallOption) (*nodepb.RegisterResponse, error)
+}
+
+// Register checks before changing anything and delivers failures too, including unsupported architectures/names.
+func Register(ctx context.Context, client Registrar, host Probe, options Options, cliVersion string) error {
+	result, err := Preflight(ctx, host, options)
+	if err != nil {
+		return err
+	}
+	_, arch, _, _ := host.Platform()
+	name, _ := host.Run(ctx, "hostname")
+	name = strings.ToLower(strings.TrimSpace(name))
+	request := &nodepb.RegisterRequest{NodeName: name, Arch: arch, CliVersion: cliVersion, Preflight: &nodepb.Preflight{Passed: result.Passed(), Failures: result.Failures()}}
+	delay := time.Second
+	for {
+		callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, err := client.Register(callCtx, request)
+		cancel()
+		if err == nil {
+			if !result.Passed() {
+				return fmt.Errorf("preflight failed and was reported; nothing was changed: %s", strings.Join(result.Failures(), "; "))
+			}
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		switch status.Code(err) {
+		case codes.Unauthenticated, codes.Unavailable, codes.DeadlineExceeded:
+		default:
+			return fmt.Errorf("node registration failed: %w", err)
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		delay = min(30*time.Second, delay*2)
+	}
+}

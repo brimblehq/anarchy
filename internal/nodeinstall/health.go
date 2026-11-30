@@ -1,0 +1,143 @@
+package nodeinstall
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/brimblehq/anarchy/internal/nodepb"
+)
+
+func (LocalRunner) Run(ctx context.Context, input []byte, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, name, args...)
+	command.Stdin = bytes.NewReader(input)
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	data, err := command.Output()
+	if err != nil {
+		return data, fmt.Errorf("%s failed: %w", name, err)
+	}
+	return data, nil
+}
+
+type nodeView struct {
+	Metadata struct {
+		Name string `json:"name"`
+	} `json:"metadata"`
+	Status struct {
+		Conditions []struct{ Type, Status string }  `json:"conditions"`
+		Addresses  []struct{ Type, Address string } `json:"addresses"`
+	} `json:"status"`
+}
+
+func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
+	health := &nodepb.Health{}
+	data, err := os.ReadFile(i.Files.Path(IntentPath))
+	if err != nil {
+		return health, err
+	}
+	var record installation
+	if err := json.Unmarshal(data, &record); err != nil {
+		return health, err
+	}
+	version, err := i.Commands.Run(ctx, nil, i.Files.Path(BinaryPath), "--version")
+	if err != nil {
+		return health, nil
+	}
+	for _, field := range strings.Fields(string(version)) {
+		if releaseVersion.MatchString(field) {
+			health.K3SVersion = field
+			break
+		}
+	}
+	kubeconfig := "/etc/rancher/k3s/k3s.yaml"
+	if record.Role == Worker {
+		kubeconfig = "/var/lib/rancher/k3s/agent/kubelet.kubeconfig"
+	}
+	kubectl := func(args ...string) ([]byte, error) {
+		base := []string{"kubectl", "--kubeconfig", i.Files.Path(kubeconfig), "--request-timeout=10s"}
+		return i.Commands.Run(ctx, nil, i.Files.Path(BinaryPath), append(base, args...)...)
+	}
+	nodeData, nodeErr := kubectl("get", "node", record.NodeName, "-o", "json")
+	var current nodeView
+	if nodeErr == nil && json.Unmarshal(nodeData, &current) == nil && current.Metadata.Name == record.NodeName {
+		for _, condition := range current.Status.Conditions {
+			if condition.Type == "Ready" && condition.Status == "True" {
+				health.Ready = true
+			}
+		}
+	}
+	if record.Role == Worker {
+		return health, nil
+	}
+	ca, err := os.ReadFile(i.Files.Path("/var/lib/rancher/k3s/server/tls/server-ca.crt"))
+	if err == nil {
+		health.CaCertificate = string(ca)
+	}
+	base := []string{"--endpoints=https://127.0.0.1:2379", "--cacert=" + i.Files.Path("/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt"), "--cert=" + i.Files.Path("/var/lib/rancher/k3s/server/tls/etcd/client.crt"), "--key=" + i.Files.Path("/var/lib/rancher/k3s/server/tls/etcd/client.key")}
+	membersData, err := i.Commands.Run(ctx, nil, i.Files.Path("/usr/local/bin/brimble-etcdctl"), append(base, "member", "list", "-w", "json")...)
+	if err != nil {
+		return health, nil
+	}
+	var members struct {
+		Members []struct {
+			ID         uint64   `json:"ID"`
+			Name       string   `json:"name"`
+			Learner    bool     `json:"isLearner"`
+			ClientURLs []string `json:"clientURLs"`
+		} `json:"members"`
+	}
+	if json.Unmarshal(membersData, &members) != nil {
+		return health, nil
+	}
+	healthData, _ := i.Commands.Run(ctx, nil, i.Files.Path("/usr/local/bin/brimble-etcdctl"), append(base, "endpoint", "health", "--cluster", "-w", "json")...)
+	var endpoints []struct {
+		Endpoint string `json:"endpoint"`
+		Health   bool   `json:"health"`
+	}
+	_ = json.Unmarshal(healthData, &endpoints)
+	endpointHealth := map[string]bool{}
+	for _, endpoint := range endpoints {
+		endpointHealth[endpoint.Endpoint] = endpoint.Health
+	}
+	allNodesData, err := kubectl("get", "nodes", "-o", "json")
+	if err != nil {
+		return health, nil
+	}
+	var allNodes struct {
+		Items []nodeView `json:"items"`
+	}
+	if json.Unmarshal(allNodesData, &allNodes) != nil {
+		return health, nil
+	}
+	namesByIP := map[string]string{}
+	for _, node := range allNodes.Items {
+		for _, address := range node.Status.Addresses {
+			if address.Type == "InternalIP" {
+				namesByIP[address.Address] = node.Metadata.Name
+			}
+		}
+	}
+	for _, member := range members.Members {
+		name := member.Name
+		healthy := false
+		for _, endpoint := range member.ClientURLs {
+			if parsed, err := url.Parse(endpoint); err == nil {
+				if nodeName, ok := namesByIP[parsed.Hostname()]; ok {
+					name = nodeName
+				}
+			}
+			healthy = healthy || endpointHealth[endpoint]
+		}
+		health.EtcdMembers = append(health.EtcdMembers, &nodepb.EtcdMember{Name: name, Learner: member.Learner, Healthy: healthy})
+	}
+	return health, nil
+}

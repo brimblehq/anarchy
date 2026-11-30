@@ -23,9 +23,15 @@ type Components interface {
 	Observe(context.Context, *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error)
 }
 
+type NodeInstaller interface {
+	Install(context.Context, *nodepb.InstallPlan) (*nodepb.Health, error)
+	Health(context.Context) (*nodepb.Health, error)
+}
+
 type Worker struct {
 	Agent                           Agent
 	Components                      Components
+	NodeInstaller                   NodeInstaller
 	Poll, InstallTimeout, Heartbeat time.Duration
 	Once                            bool
 	OnStatus                        func([]*nodepb.ComponentStatus)
@@ -72,13 +78,14 @@ func (w Worker) Run(ctx context.Context) error {
 			return fmt.Errorf("unknown assignment action")
 		}
 		if plan != nil {
-			if plan.GetPhase() != "components" {
+			if plan.GetPhase() != "components" && (plan.GetPhase() != "install" || w.NodeInstaller == nil) {
 				return fmt.Errorf("UNIMPLEMENTED: node components cannot execute %q; the node installer must finish first", plan.GetPhase())
 			}
 			if plan.GetAssignmentId() == "" {
 				return fmt.Errorf("component assignment has no id")
 			}
 			var observed []*nodepb.ComponentStatus
+			var health *nodepb.Health
 			var workErr error
 			if assignment.GetAction() == nodepb.Assignment_RUN {
 				accepted, err := w.report(ctx, &nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: "running"})
@@ -91,7 +98,11 @@ func (w Worker) Run(ctx context.Context) error {
 				if !accepted {
 					continue
 				}
-				observed, workErr = w.apply(ctx, plan)
+				if plan.GetPhase() == "install" {
+					health, workErr = w.install(ctx, plan)
+				} else {
+					observed, workErr = w.apply(ctx, plan)
+				}
 			} else {
 				observed, workErr = w.Components.Observe(ctx, plan)
 			}
@@ -99,10 +110,18 @@ func (w Worker) Run(ctx context.Context) error {
 			if workErr != nil {
 				state, detail = "failed", "component installation or observation failed"
 			}
-			if !allReady(plan, observed) {
+			if plan.GetPhase() == "install" {
+				detail = "assigned k3s node is ready"
+				if health == nil || !health.GetReady() || health.GetK3SVersion() != plan.GetK3SVersion() {
+					state, detail = "failed", "assigned node version and readiness have not been verified"
+				}
+			} else if !allReady(plan, observed) {
 				state, detail = "failed", "a managed component is missing, unpinned or not ready"
 			}
-			accepted, err := w.report(ctx, &nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: state, Detail: detail, Components: observed})
+			if workErr != nil {
+				detail = "installation failed: " + workErr.Error()
+			}
+			accepted, err := w.report(ctx, &nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: state, Detail: detail, Components: observed, Health: health})
 			if w.OnStatus != nil {
 				w.OnStatus(observed)
 			}
@@ -120,6 +139,11 @@ func (w Worker) Run(ctx context.Context) error {
 					return errors.New(detail)
 				}
 				return nil
+			}
+		}
+		if w.NodeInstaller != nil {
+			if health, err := w.NodeInstaller.Health(ctx); err == nil {
+				_, _ = w.report(ctx, &nodepb.ReportRequest{Health: health})
 			}
 		}
 		if err := sleep(ctx, poll); err != nil {
@@ -154,6 +178,26 @@ func allReady(plan *nodepb.InstallPlan, observed []*nodepb.ComponentStatus) bool
 
 // apply keeps checking assignment ownership while kubectl is running. A stale assignment cancels its subprocess.
 func (w Worker) apply(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error) {
+	var observed []*nodepb.ComponentStatus
+	err := w.owned(ctx, plan, func(ctx context.Context) error {
+		var err error
+		observed, err = w.Components.Apply(ctx, plan)
+		return err
+	})
+	return observed, err
+}
+
+func (w Worker) install(ctx context.Context, plan *nodepb.InstallPlan) (*nodepb.Health, error) {
+	var health *nodepb.Health
+	err := w.owned(ctx, plan, func(ctx context.Context) error {
+		var err error
+		health, err = w.NodeInstaller.Install(ctx, plan)
+		return err
+	})
+	return health, err
+}
+
+func (w Worker) owned(ctx context.Context, plan *nodepb.InstallPlan, work func(context.Context) error) error {
 	timeout := w.InstallTimeout
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
@@ -182,10 +226,10 @@ func (w Worker) apply(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb.
 			}
 		}
 	}()
-	observed, err := w.Components.Apply(workCtx, plan)
+	err := work(workCtx)
 	cancel()
 	wg.Wait()
-	return observed, err
+	return err
 }
 
 func sleep(ctx context.Context, duration time.Duration) error {

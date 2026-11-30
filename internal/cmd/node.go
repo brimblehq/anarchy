@@ -37,7 +37,7 @@ func newNodeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			worker := nodecomponents.Worker{Agent: nodepb.NewNodeAgentClient(conn), Components: nodecomponents.Manager{Kubectl: nodecomponents.LocalKubectl{K3s: k3s, Kubeconfig: kubeconfig}}, Once: once, InstallTimeout: timeout,
 				OnStatus: func(results []*nodepb.ComponentStatus) {
 					if flagOutput == "json" {
@@ -64,5 +64,8 @@ func newNodeCmd() *cobra.Command {
 	drain.Flags().StringVar(&drainNode, "node", "", "Node about to be drained")
 	components.AddCommand(drain)
 	node.AddCommand(components)
+	node.AddCommand(newNodeCheckCmd())
+	node.AddCommand(newNodeInstallCmd())
+	node.AddCommand(newNodeNetworkCmd())
 	return node
 }

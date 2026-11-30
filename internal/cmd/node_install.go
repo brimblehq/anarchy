@@ -1,0 +1,65 @@
+package cmd
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"runtime"
+	"time"
+
+	"github.com/brimblehq/anarchy/internal/nodecomponents"
+	"github.com/brimblehq/anarchy/internal/nodeinstall"
+	"github.com/brimblehq/anarchy/internal/nodepb"
+	"github.com/spf13/cobra"
+)
+
+func newNodeInstallCmd() *cobra.Command {
+	var role, address, tokenFile, caFile string
+	var byo, dedicated bool
+	var timeout time.Duration
+	cmd := &cobra.Command{Use: "install", Short: "Register and install an assigned k3s node", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+			return fmt.Errorf("node install must run as root on Linux")
+		}
+		if role != "server" && role != "worker" {
+			return fmt.Errorf("--role must be server or worker, from this machine's role label")
+		}
+		if timeout <= 0 {
+			return fmt.Errorf("--install-timeout must be positive")
+		}
+		token, err := nodecomponents.ReadToken(tokenFile)
+		if err != nil {
+			return err
+		}
+		conn, err := nodecomponents.Connect(address, token, caFile)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = conn.Close() }()
+		options := nodeinstall.Options{Role: nodeinstall.Role(role), ServiceAddress: address, RequireInstanceData: !byo, RequireVirtualization: dedicated}
+		client := nodepb.NewNodeAgentClient(conn)
+		registrationCtx, cancel := context.WithTimeout(cmd.Context(), 15*time.Minute)
+		err = nodeinstall.Register(registrationCtx, client, nodeinstall.LocalProbe{}, options, version)
+		cancel()
+		if err != nil {
+			return err
+		}
+		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options}
+		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
+		manager := nodecomponents.Manager{Kubectl: kubectl}
+		worker := nodecomponents.Worker{Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, OnStatus: func(results []*nodepb.ComponentStatus) {
+			for _, result := range results {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s version=%s ready=%t: %s\n", result.GetName(), result.GetVersion(), result.GetReady(), result.GetDetail())
+			}
+		}}
+		return worker.Run(cmd.Context())
+	}}
+	cmd.Flags().StringVar(&role, "role", "", "Machine role label: server or worker")
+	cmd.Flags().StringVar(&address, "service-address", "", "TLS NodeAgent API address (host:port)")
+	cmd.Flags().StringVar(&tokenFile, "token-file", "", "Private file containing the one-time machine token")
+	cmd.Flags().StringVar(&caFile, "ca-file", "", "Optional PEM CA for the node API")
+	cmd.Flags().BoolVar(&byo, "bring-your-own", false, "Own machine: do not require cloud-init/provider identity (node token still required)")
+	cmd.Flags().BoolVar(&dedicated, "require-virtualization", false, "Check virtualization support on dedicated hosts")
+	cmd.Flags().DurationVar(&timeout, "install-timeout", 15*time.Minute, "Time limit for an assigned installation")
+	return cmd
+}
