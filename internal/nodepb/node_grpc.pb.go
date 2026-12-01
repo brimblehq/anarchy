@@ -19,6 +19,7 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	NodeAgent_Enroll_FullMethodName          = "/clusternode.NodeAgent/Enroll"
 	NodeAgent_Register_FullMethodName        = "/clusternode.NodeAgent/Register"
 	NodeAgent_GetAssignment_FullMethodName   = "/clusternode.NodeAgent/GetAssignment"
 	NodeAgent_Report_FullMethodName          = "/clusternode.NodeAgent/Report"
@@ -35,6 +36,10 @@ const (
 // Every call carries the machine's bootstrap token as "authorization: Bearer <token>". UNAUTHENTICATED right after
 // boot can mean the cluster service hasn't recorded the machine yet: retry with backoff.
 type NodeAgentClient interface {
+	// Enroll is how a bring-your-own machine joins: authenticate with the cluster's join token instead of a machine
+	// token. It returns the machine's own token for every later call. Safe to repeat with the same WireGuard key: the
+	// same machine gets a fresh token.
+	Enroll(ctx context.Context, in *EnrollRequest, opts ...grpc.CallOption) (*EnrollResponse, error)
 	// Register reports what pre-flight found. Safe to repeat.
 	Register(ctx context.Context, in *RegisterRequest, opts ...grpc.CallOption) (*RegisterResponse, error)
 	// GetAssignment says what to do now: wait, run a plan, or stop because the machine was released.
@@ -58,6 +63,16 @@ type nodeAgentClient struct {
 
 func NewNodeAgentClient(cc grpc.ClientConnInterface) NodeAgentClient {
 	return &nodeAgentClient{cc}
+}
+
+func (c *nodeAgentClient) Enroll(ctx context.Context, in *EnrollRequest, opts ...grpc.CallOption) (*EnrollResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EnrollResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_Enroll_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *nodeAgentClient) Register(ctx context.Context, in *RegisterRequest, opts ...grpc.CallOption) (*RegisterResponse, error) {
@@ -128,6 +143,10 @@ func (c *nodeAgentClient) GetNetwork(ctx context.Context, in *GetNetworkRequest,
 // Every call carries the machine's bootstrap token as "authorization: Bearer <token>". UNAUTHENTICATED right after
 // boot can mean the cluster service hasn't recorded the machine yet: retry with backoff.
 type NodeAgentServer interface {
+	// Enroll is how a bring-your-own machine joins: authenticate with the cluster's join token instead of a machine
+	// token. It returns the machine's own token for every later call. Safe to repeat with the same WireGuard key: the
+	// same machine gets a fresh token.
+	Enroll(context.Context, *EnrollRequest) (*EnrollResponse, error)
 	// Register reports what pre-flight found. Safe to repeat.
 	Register(context.Context, *RegisterRequest) (*RegisterResponse, error)
 	// GetAssignment says what to do now: wait, run a plan, or stop because the machine was released.
@@ -153,6 +172,9 @@ type NodeAgentServer interface {
 // pointer dereference when methods are called.
 type UnimplementedNodeAgentServer struct{}
 
+func (UnimplementedNodeAgentServer) Enroll(context.Context, *EnrollRequest) (*EnrollResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Enroll not implemented")
+}
 func (UnimplementedNodeAgentServer) Register(context.Context, *RegisterRequest) (*RegisterResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Register not implemented")
 }
@@ -190,6 +212,24 @@ func RegisterNodeAgentServer(s grpc.ServiceRegistrar, srv NodeAgentServer) {
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&NodeAgent_ServiceDesc, srv)
+}
+
+func _NodeAgent_Enroll_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EnrollRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).Enroll(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_Enroll_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).Enroll(ctx, req.(*EnrollRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _NodeAgent_Register_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -307,6 +347,10 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "clusternode.NodeAgent",
 	HandlerType: (*NodeAgentServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "Enroll",
+			Handler:    _NodeAgent_Enroll_Handler,
+		},
 		{
 			MethodName: "Register",
 			Handler:    _NodeAgent_Register_Handler,
