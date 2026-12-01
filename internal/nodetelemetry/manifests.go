@@ -110,9 +110,9 @@ func secretEnv(name, key string) map[string]any {
 }
 
 func collectorConfig(config *Config, agent bool) map[string]any {
-	processors := map[string]any{"batch": map[string]any{}, "memory_limiter": map[string]any{"check_interval": "5s", "limit_percentage": 80, "spike_limit_percentage": 25}, "resource": map[string]any{"attributes": []any{map[string]string{"key": "k8s.cluster.name", "value": config.ClusterID, "action": "upsert"}, map[string]string{"key": "brimble.tenant", "value": config.Tenant, "action": "upsert"}}}}
+	processors := map[string]any{"batch": map[string]any{"send_batch_size": 1024, "send_batch_max_size": 2048, "timeout": "10s"}, "memory_limiter": map[string]any{"check_interval": "5s", "limit_percentage": 80, "spike_limit_percentage": 25}, "resource": map[string]any{"attributes": []any{map[string]string{"key": "k8s.cluster.name", "value": config.ClusterID, "action": "upsert"}, map[string]string{"key": "brimble.tenant", "value": config.Tenant, "action": "upsert"}}}}
 	logsExporter := map[string]any{"endpoint": config.LogsEndpoint, "headers": map[string]string{"Authorization": "Bearer ${env:BRIMBLE_LOGS_TOKEN}"}}
-	metricsExporter := map[string]any{"endpoint": config.MetricsEndpoint, "headers": map[string]string{"Authorization": "Bearer ${env:BRIMBLE_METRICS_TOKEN}"}, "external_labels": map[string]string{"cluster": config.ClusterID, "tenant": config.Tenant}}
+	metricsExporter := map[string]any{"endpoint": config.MetricsEndpoint, "headers": map[string]string{"Authorization": "Bearer ${env:BRIMBLE_METRICS_TOKEN}"}, "external_labels": map[string]string{"cluster": config.ClusterID, "tenant": config.Tenant}, "remote_write_queue": map[string]any{"enabled": true, "queue_size": 1000, "num_consumers": 1}}
 	if config.CAFile != "" {
 		tls := map[string]string{"ca_file": "/etc/brimble-telemetry/ca.crt"}
 		logsExporter["tls"] = tls
