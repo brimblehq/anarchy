@@ -15,6 +15,43 @@ service NodeAgent {
   // Report sends progress for the current assignment plus the node's health. Send it as a heartbeat every 15s,
   // with an empty status, for as long as the machine is in the cluster.
   rpc Report (ReportRequest) returns (ReportResponse) {}
+  // GetSnapshotTask offers a control plane an etcd snapshot to take, or an empty task. Poll it about once a minute,
+  // separately from install assignments.
+  rpc GetSnapshotTask (GetSnapshotTaskRequest) returns (SnapshotTask) {}
+  // ReportSnapshot says how a snapshot task ended. Safe to repeat.
+  rpc ReportSnapshot (ReportSnapshotRequest) returns (ReportSnapshotResponse) {}
+}
+
+message GetSnapshotTaskRequest {}
+
+// SnapshotTask: take an etcd snapshot, encrypt it with age to recipient, and PUT it to upload_url.
+message SnapshotTask {
+  // Empty when there is nothing to do.
+  string snapshot_id = 1;
+  // Secret: a pre-signed URL for this one object. Never log it.
+  string upload_url = 2;
+  // age X25519 recipient ("age1..."). Nodes can encrypt but never decrypt.
+  string recipient = 3;
+  // Refuse to upload more than this many bytes of ciphertext.
+  int64 max_bytes = 4;
+}
+
+message ReportSnapshotRequest {
+  string snapshot_id = 1;
+  // succeeded or failed.
+  string status = 2;
+  string detail = 3;
+  // Of the uploaded ciphertext.
+  int64 size_bytes = 4;
+  string sha256 = 5;
+  string k3s_version = 6;
+  // SHA-256 of the cluster's k3s server token, so a restore can refuse another cluster's snapshot.
+  string token_fingerprint = 7;
+}
+
+message ReportSnapshotResponse {
+  // False when the task is no longer current (expired or reassigned): discard the result.
+  bool accepted = 1;
 }
 
 message Preflight {

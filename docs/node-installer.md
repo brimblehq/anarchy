@@ -54,6 +54,17 @@ Metrics cover nodes, Kubernetes object state, Cilium/Hubble, DNS, kubelet/cAdvis
 
 The full installer composes DNS, telemetry and scaling executors under the existing single component assignment. Unknown components still return `UNIMPLEMENTED`. Autoscaler/headroom installation requires the configuration and prerequisites in [node-scaling-components.md](node-scaling-components.md); the production scaling backend and its live validation remain unfinished. The separate `node components` command retains its DNS-only scope; use `node install` for the combined runtime.
 
+## etcd snapshots (control planes)
+
+On `--role server`, `node install` also polls the cluster service's `NodeAgent/GetSnapshotTask` about once a minute (BRI-792). For each task it:
+1. runs `k3s etcd-snapshot save --name brimble-<id>`;
+2. encrypts the file with age to the cluster's public recipient;
+3. uploads it with the task's one-object pre-signed HTTPS URL;
+4. deletes its local copies;
+5. reports the ciphertext size and SHA-256, the k3s version and the SHA-256 of `/var/lib/rancher/k3s/server/token`.
+
+The node never receives storage credentials or the decryption key, and the upload URL is never logged or reported back; failure reports strip it. Plain-HTTP URLs, invalid IDs or recipients, and ciphertext over the task's size limit are refused before or during the snapshot. Temporary files live in `/var/lib/rancher/brimble/snapshots` (0700). k3s's own scheduled local snapshots (every 6 hours, keep 8) are unchanged. Scheduling, verification, retention and alerts are in Heracle's `docs/etcd-snapshots.md`.
+
 ## Optional live network verification
 
 ```sh

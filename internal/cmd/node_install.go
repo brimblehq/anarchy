@@ -11,6 +11,7 @@ import (
 	"github.com/brimblehq/anarchy/internal/nodeinstall"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"github.com/brimblehq/anarchy/internal/nodescaling"
+	"github.com/brimblehq/anarchy/internal/nodesnapshot"
 	"github.com/brimblehq/anarchy/internal/nodetelemetry"
 	"github.com/spf13/cobra"
 )
@@ -65,6 +66,15 @@ func newNodeInstallCmd() *cobra.Command {
 		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options}
 		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
 		manager := nodecomponents.RuntimeComponents{DNS: nodecomponents.Manager{Kubectl: kubectl}, Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry}, Scaling: nodescaling.Manager{Kubectl: kubectl, Config: scaling}}
+		// Control planes also take the encrypted etcd snapshots the cluster service schedules (BRI-792).
+		snapshots, stopSnapshots := context.WithCancel(cmd.Context())
+		defer stopSnapshots()
+		if role == "server" {
+			taker := nodesnapshot.Taker{Agent: client, Commands: nodesnapshot.LocalCommands{}, K3s: nodeinstall.BinaryPath, Logf: func(format string, args ...any) {
+				fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...)
+			}}
+			go func() { _ = taker.Run(snapshots) }()
+		}
 		worker := nodecomponents.Worker{Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, OnStatus: func(results []*nodepb.ComponentStatus) {
 			for _, result := range results {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s version=%s ready=%t: %s\n", result.GetName(), result.GetVersion(), result.GetReady(), result.GetDetail())

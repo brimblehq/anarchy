@@ -19,9 +19,11 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	NodeAgent_Register_FullMethodName      = "/clusternode.NodeAgent/Register"
-	NodeAgent_GetAssignment_FullMethodName = "/clusternode.NodeAgent/GetAssignment"
-	NodeAgent_Report_FullMethodName        = "/clusternode.NodeAgent/Report"
+	NodeAgent_Register_FullMethodName        = "/clusternode.NodeAgent/Register"
+	NodeAgent_GetAssignment_FullMethodName   = "/clusternode.NodeAgent/GetAssignment"
+	NodeAgent_Report_FullMethodName          = "/clusternode.NodeAgent/Report"
+	NodeAgent_GetSnapshotTask_FullMethodName = "/clusternode.NodeAgent/GetSnapshotTask"
+	NodeAgent_ReportSnapshot_FullMethodName  = "/clusternode.NodeAgent/ReportSnapshot"
 )
 
 // NodeAgentClient is the client API for NodeAgent service.
@@ -39,6 +41,11 @@ type NodeAgentClient interface {
 	// Report sends progress for the current assignment plus the node's health. Send it as a heartbeat every 15s,
 	// with an empty status, for as long as the machine is in the cluster.
 	Report(ctx context.Context, in *ReportRequest, opts ...grpc.CallOption) (*ReportResponse, error)
+	// GetSnapshotTask offers a control plane an etcd snapshot to take, or an empty task. Poll it about once a minute,
+	// separately from install assignments.
+	GetSnapshotTask(ctx context.Context, in *GetSnapshotTaskRequest, opts ...grpc.CallOption) (*SnapshotTask, error)
+	// ReportSnapshot says how a snapshot task ended. Safe to repeat.
+	ReportSnapshot(ctx context.Context, in *ReportSnapshotRequest, opts ...grpc.CallOption) (*ReportSnapshotResponse, error)
 }
 
 type nodeAgentClient struct {
@@ -79,6 +86,26 @@ func (c *nodeAgentClient) Report(ctx context.Context, in *ReportRequest, opts ..
 	return out, nil
 }
 
+func (c *nodeAgentClient) GetSnapshotTask(ctx context.Context, in *GetSnapshotTaskRequest, opts ...grpc.CallOption) (*SnapshotTask, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SnapshotTask)
+	err := c.cc.Invoke(ctx, NodeAgent_GetSnapshotTask_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeAgentClient) ReportSnapshot(ctx context.Context, in *ReportSnapshotRequest, opts ...grpc.CallOption) (*ReportSnapshotResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReportSnapshotResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_ReportSnapshot_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NodeAgentServer is the server API for NodeAgent service.
 // All implementations must embed UnimplementedNodeAgentServer
 // for forward compatibility.
@@ -94,6 +121,11 @@ type NodeAgentServer interface {
 	// Report sends progress for the current assignment plus the node's health. Send it as a heartbeat every 15s,
 	// with an empty status, for as long as the machine is in the cluster.
 	Report(context.Context, *ReportRequest) (*ReportResponse, error)
+	// GetSnapshotTask offers a control plane an etcd snapshot to take, or an empty task. Poll it about once a minute,
+	// separately from install assignments.
+	GetSnapshotTask(context.Context, *GetSnapshotTaskRequest) (*SnapshotTask, error)
+	// ReportSnapshot says how a snapshot task ended. Safe to repeat.
+	ReportSnapshot(context.Context, *ReportSnapshotRequest) (*ReportSnapshotResponse, error)
 	mustEmbedUnimplementedNodeAgentServer()
 }
 
@@ -112,6 +144,12 @@ func (UnimplementedNodeAgentServer) GetAssignment(context.Context, *GetAssignmen
 }
 func (UnimplementedNodeAgentServer) Report(context.Context, *ReportRequest) (*ReportResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Report not implemented")
+}
+func (UnimplementedNodeAgentServer) GetSnapshotTask(context.Context, *GetSnapshotTaskRequest) (*SnapshotTask, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSnapshotTask not implemented")
+}
+func (UnimplementedNodeAgentServer) ReportSnapshot(context.Context, *ReportSnapshotRequest) (*ReportSnapshotResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReportSnapshot not implemented")
 }
 func (UnimplementedNodeAgentServer) mustEmbedUnimplementedNodeAgentServer() {}
 func (UnimplementedNodeAgentServer) testEmbeddedByValue()                   {}
@@ -188,6 +226,42 @@ func _NodeAgent_Report_Handler(srv interface{}, ctx context.Context, dec func(in
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeAgent_GetSnapshotTask_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSnapshotTaskRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).GetSnapshotTask(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_GetSnapshotTask_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).GetSnapshotTask(ctx, req.(*GetSnapshotTaskRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeAgent_ReportSnapshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReportSnapshotRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).ReportSnapshot(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_ReportSnapshot_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).ReportSnapshot(ctx, req.(*ReportSnapshotRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // NodeAgent_ServiceDesc is the grpc.ServiceDesc for NodeAgent service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -206,6 +280,14 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Report",
 			Handler:    _NodeAgent_Report_Handler,
+		},
+		{
+			MethodName: "GetSnapshotTask",
+			Handler:    _NodeAgent_GetSnapshotTask_Handler,
+		},
+		{
+			MethodName: "ReportSnapshot",
+			Handler:    _NodeAgent_ReportSnapshot_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
