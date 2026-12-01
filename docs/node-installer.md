@@ -54,6 +54,17 @@ Metrics cover nodes, Kubernetes object state, Cilium/Hubble, DNS, kubelet/cAdvis
 
 The full installer composes DNS, telemetry and scaling executors under the existing single component assignment. Unknown components still return `UNIMPLEMENTED`. Autoscaler/headroom installation requires the configuration and prerequisites in [node-scaling-components.md](node-scaling-components.md); the production scaling backend and its live validation remain unfinished. The separate `node components` command retains its DNS-only scope; use `node install` for the combined runtime.
 
+## WireGuard network (bring-your-own machines)
+
+With `--bring-your-own`, `node install` puts the machine on its cluster's WireGuard network before installing k3s:
+1. It creates a key in `/etc/brimble/wireguard/private.key` (0600; only the public key is sent) and registers it with `--wireguard-endpoint` (default: the primary address and UDP 51820).
+2. It asks `NodeAgent/GetNetwork` for its private address and peers, retrying until the cluster service has them.
+3. It installs `wireguard-tools` with apt if `wg` is missing.
+4. It creates `wg0` with `ip`, passes the configuration (which holds the private key) to `wg syncconf` on stdin, and brings the interface up with MTU 1420.
+5. It enables `brimble-wireguard.service`, which runs `brimble node wireguard-up` at boot to restore the saved network before k3s starts, and keeps polling for peer changes.
+
+Configuration from the cluster service is checked before use: keys, endpoints, allowed addresses, port and MTU. Anything that could add lines to the WireGuard configuration is refused. Clusters on a provider network skip all of this. Machines on different networks must pass a `--wireguard-endpoint` the other machines can reach over UDP. Self-enrollment with join tokens, BYO storage and load-balancer defaults, and `node uninstall` are not built yet.
+
 ## etcd snapshots (control planes)
 
 On `--role server`, `node install` also polls the cluster service's `NodeAgent/GetSnapshotTask` about once a minute (BRI-792). For each task it:

@@ -9,6 +9,7 @@ import (
 
 	"github.com/brimblehq/anarchy/internal/nodecomponents"
 	"github.com/brimblehq/anarchy/internal/nodeinstall"
+	"github.com/brimblehq/anarchy/internal/nodenetwork"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"github.com/brimblehq/anarchy/internal/nodescaling"
 	"github.com/brimblehq/anarchy/internal/nodesnapshot"
@@ -17,7 +18,7 @@ import (
 )
 
 func newNodeInstallCmd() *cobra.Command {
-	var role, address, tokenFile, caFile, observabilityFile, scalingFile string
+	var role, address, tokenFile, caFile, observabilityFile, scalingFile, wireguardEndpoint string
 	var byo, dedicated bool
 	var timeout time.Duration
 	cmd := &cobra.Command{Use: "install", Short: "Register and install an assigned k3s node", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -57,11 +58,30 @@ func newNodeInstallCmd() *cobra.Command {
 		defer func() { _ = conn.Close() }()
 		options := nodeinstall.Options{Role: nodeinstall.Role(role), ServiceAddress: address, RequireInstanceData: !byo, RequireVirtualization: dedicated}
 		client := nodepb.NewNodeAgentClient(conn)
+		network := nodenetwork.Manager{Agent: client, Commands: nodenetwork.LocalCommands{}, Logf: func(format string, args ...any) {
+			fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...)
+		}}
+		// Bring-your-own machines join the cluster's WireGuard network; only the public key leaves the machine.
+		if byo {
+			if options.WireGuardPublicKey, err = network.Key(); err != nil {
+				return err
+			}
+			if options.WireGuardEndpoint = wireguardEndpoint; options.WireGuardEndpoint == "" {
+				if options.WireGuardEndpoint, err = nodenetwork.DefaultEndpoint(); err != nil {
+					return err
+				}
+			}
+		}
 		registrationCtx, cancel := context.WithTimeout(cmd.Context(), 15*time.Minute)
 		err = nodeinstall.Register(registrationCtx, client, nodeinstall.LocalProbe{}, options, version)
 		cancel()
 		if err != nil {
 			return err
+		}
+		if byo {
+			if err := joinNetwork(cmd.Context(), network); err != nil {
+				return err
+			}
 		}
 		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options}
 		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
@@ -88,6 +108,7 @@ func newNodeInstallCmd() *cobra.Command {
 	cmd.Flags().StringVar(&caFile, "ca-file", "", "Optional PEM CA for the node API")
 	cmd.Flags().BoolVar(&byo, "bring-your-own", false, "Own machine: do not require cloud-init/provider identity (node token still required)")
 	cmd.Flags().BoolVar(&dedicated, "require-virtualization", false, "Check virtualization support on dedicated hosts")
+	cmd.Flags().StringVar(&wireguardEndpoint, "wireguard-endpoint", "", "Bring-your-own: host:port other nodes reach this machine's WireGuard on (UDP); default this machine's primary address and port 51820")
 	cmd.Flags().DurationVar(&timeout, "install-timeout", 15*time.Minute, "Time limit for an assigned installation")
 	cmd.Flags().StringVar(&observabilityFile, "observability-config", "", "Private file with external telemetry endpoints and credential file paths")
 	cmd.Flags().StringVar(&scalingFile, "autoscaler-config", "", "Private per-cluster externalgrpc address and mTLS credential-file paths")

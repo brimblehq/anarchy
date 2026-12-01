@@ -20,6 +20,27 @@ service NodeAgent {
   rpc GetSnapshotTask (GetSnapshotTaskRequest) returns (SnapshotTask) {}
   // ReportSnapshot says how a snapshot task ended. Safe to repeat.
   rpc ReportSnapshot (ReportSnapshotRequest) returns (ReportSnapshotResponse) {}
+  // GetNetwork returns this node's WireGuard configuration for clusters on a Brimble-managed private network, or
+  // enabled=false. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
+  rpc GetNetwork (GetNetworkRequest) returns (NetworkConfig) {}
+}
+
+message GetNetworkRequest {}
+
+message NetworkConfig {
+  bool enabled = 1;
+  // This node's private address with the network's prefix length, e.g. "100.96.0.2/16".
+  string address = 2;
+  int32 listen_port = 3;
+  int32 mtu = 4;
+  repeated WireGuardPeer peers = 5;
+}
+
+message WireGuardPeer {
+  string public_key = 1;
+  // host:port the peer listens on.
+  string endpoint = 2;
+  repeated string allowed_ips = 3;
 }
 
 message GetSnapshotTaskRequest {}
@@ -66,6 +87,10 @@ message RegisterRequest {
   string arch = 2;
   string cli_version = 3;
   Preflight preflight = 4;
+  // WireGuard public key (base64) the machine generated; its private key never leaves the machine.
+  string wireguard_public_key = 5;
+  // host:port other nodes can reach this machine's WireGuard on (UDP).
+  string wireguard_endpoint = 6;
 }
 
 message RegisterResponse {

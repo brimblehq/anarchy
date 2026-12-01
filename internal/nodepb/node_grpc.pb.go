@@ -24,6 +24,7 @@ const (
 	NodeAgent_Report_FullMethodName          = "/clusternode.NodeAgent/Report"
 	NodeAgent_GetSnapshotTask_FullMethodName = "/clusternode.NodeAgent/GetSnapshotTask"
 	NodeAgent_ReportSnapshot_FullMethodName  = "/clusternode.NodeAgent/ReportSnapshot"
+	NodeAgent_GetNetwork_FullMethodName      = "/clusternode.NodeAgent/GetNetwork"
 )
 
 // NodeAgentClient is the client API for NodeAgent service.
@@ -46,6 +47,9 @@ type NodeAgentClient interface {
 	GetSnapshotTask(ctx context.Context, in *GetSnapshotTaskRequest, opts ...grpc.CallOption) (*SnapshotTask, error)
 	// ReportSnapshot says how a snapshot task ended. Safe to repeat.
 	ReportSnapshot(ctx context.Context, in *ReportSnapshotRequest, opts ...grpc.CallOption) (*ReportSnapshotResponse, error)
+	// GetNetwork returns this node's WireGuard configuration for clusters on a Brimble-managed private network, or
+	// enabled=false. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
+	GetNetwork(ctx context.Context, in *GetNetworkRequest, opts ...grpc.CallOption) (*NetworkConfig, error)
 }
 
 type nodeAgentClient struct {
@@ -106,6 +110,16 @@ func (c *nodeAgentClient) ReportSnapshot(ctx context.Context, in *ReportSnapshot
 	return out, nil
 }
 
+func (c *nodeAgentClient) GetNetwork(ctx context.Context, in *GetNetworkRequest, opts ...grpc.CallOption) (*NetworkConfig, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(NetworkConfig)
+	err := c.cc.Invoke(ctx, NodeAgent_GetNetwork_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NodeAgentServer is the server API for NodeAgent service.
 // All implementations must embed UnimplementedNodeAgentServer
 // for forward compatibility.
@@ -126,6 +140,9 @@ type NodeAgentServer interface {
 	GetSnapshotTask(context.Context, *GetSnapshotTaskRequest) (*SnapshotTask, error)
 	// ReportSnapshot says how a snapshot task ended. Safe to repeat.
 	ReportSnapshot(context.Context, *ReportSnapshotRequest) (*ReportSnapshotResponse, error)
+	// GetNetwork returns this node's WireGuard configuration for clusters on a Brimble-managed private network, or
+	// enabled=false. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
+	GetNetwork(context.Context, *GetNetworkRequest) (*NetworkConfig, error)
 	mustEmbedUnimplementedNodeAgentServer()
 }
 
@@ -150,6 +167,9 @@ func (UnimplementedNodeAgentServer) GetSnapshotTask(context.Context, *GetSnapsho
 }
 func (UnimplementedNodeAgentServer) ReportSnapshot(context.Context, *ReportSnapshotRequest) (*ReportSnapshotResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReportSnapshot not implemented")
+}
+func (UnimplementedNodeAgentServer) GetNetwork(context.Context, *GetNetworkRequest) (*NetworkConfig, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetNetwork not implemented")
 }
 func (UnimplementedNodeAgentServer) mustEmbedUnimplementedNodeAgentServer() {}
 func (UnimplementedNodeAgentServer) testEmbeddedByValue()                   {}
@@ -262,6 +282,24 @@ func _NodeAgent_ReportSnapshot_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeAgent_GetNetwork_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetNetworkRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).GetNetwork(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_GetNetwork_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).GetNetwork(ctx, req.(*GetNetworkRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // NodeAgent_ServiceDesc is the grpc.ServiceDesc for NodeAgent service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -288,6 +326,10 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReportSnapshot",
 			Handler:    _NodeAgent_ReportSnapshot_Handler,
+		},
+		{
+			MethodName: "GetNetwork",
+			Handler:    _NodeAgent_GetNetwork_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
