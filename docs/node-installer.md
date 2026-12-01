@@ -52,6 +52,8 @@ An owner-private JSON file supplies external HTTPS endpoints and per-cluster cre
 
 Metrics cover nodes, Kubernetes object state, Cilium/Hubble, DNS, kubelet/cAdvisor, API servers and etcd. Agents collect pod and API audit logs; the cluster collector collects Kubernetes events. Workload rollout, chart version, collector image, pod readiness, hosting-node readiness and credential/configuration checksum are observed before reporting ready. Readiness does not prove that an external backend accepted or stored telemetry. Prometheus, Loki, Grafana, alert routing, backend deployment and cert-manager are not installed by this command.
 
+Core's telemetry first-boot integration supplies these private files on newly provisioned nodes. Its gateway binds the credential to a trusted cluster/tenant, prefixes stored metric names with `brimble_k8s_` and filters log identity attributes; do not configure nodes with the platform backend administrator credential. Collection batches are bounded to 2048 points and the remote-write queue has one consumer to preserve ordering. This is a bounded in-memory queue, not a durable-delivery guarantee. See Heracle's `docs/cluster-observability.md` for the receiver contract and live acceptance checks.
+
 The full installer composes DNS, telemetry and scaling executors under the existing single component assignment. Unknown components still return `UNIMPLEMENTED`. Autoscaler/headroom installation requires the configuration and prerequisites in [node-scaling-components.md](node-scaling-components.md); the production scaling backend and its live validation remain unfinished. The separate `node components` command retains its DNS-only scope; use `node install` for the combined runtime.
 
 ## etcd snapshots (control planes)
