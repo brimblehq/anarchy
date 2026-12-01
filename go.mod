@@ -3,6 +3,7 @@ module github.com/brimblehq/anarchy
 go 1.25.1
 
 require (
+	filippo.io/age v1.2.1
 	github.com/briandowns/spinner v1.23.2
 	github.com/charmbracelet/huh v1.0.0
 	github.com/charmbracelet/lipgloss v1.1.0
