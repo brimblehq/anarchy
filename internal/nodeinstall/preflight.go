@@ -53,6 +53,9 @@ type Options struct {
 	JoinURL               string
 	RequireInstanceData   bool
 	RequireVirtualization bool
+	// WireGuardPublicKey and WireGuardEndpoint join the cluster's WireGuard network (bring-your-own machines).
+	WireGuardPublicKey string
+	WireGuardEndpoint  string
 }
 
 // Probe intentionally has no mutation methods. Check-only and failed preflight never install or repair anything.

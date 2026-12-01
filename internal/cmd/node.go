@@ -67,5 +67,6 @@ func newNodeCmd() *cobra.Command {
 	node.AddCommand(newNodeCheckCmd())
 	node.AddCommand(newNodeInstallCmd())
 	node.AddCommand(newNodeNetworkCmd())
+	node.AddCommand(newNodeWireGuardUpCmd())
 	return node
 }
