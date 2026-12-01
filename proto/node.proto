@@ -56,6 +56,9 @@ message NodePool {
   string name = 1;
   int32 min = 2;
   int32 max = 3;
+  int32 headroom_pods = 4;
+  int32 headroom_cpu_millis = 5;
+  int32 headroom_memory_mib = 6;
 }
 
 message InstallPlan {
@@ -90,6 +93,9 @@ message InstallPlan {
   int32 control_planes = 23;
   // Fully qualified provider id from core; never infer it from a provider name.
   string provider_id = 24;
+  string pod_cidr = 25;
+  string service_cidr = 26;
+  uint32 cilium_mtu = 27;
 }
 
 message Assignment {

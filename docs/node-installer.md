@@ -18,6 +18,18 @@ Artifacts come from the release plan over HTTPS and must match SHA-256 before in
 
 Control planes disable flannel, kube-proxy, the bundled network-policy controller, Traefik and ServiceLB in favor of Cilium and later managed components. They enable secrets encryption, local etcd snapshots and API audit logging. Secret/token request bodies are excluded from audit logs. The installer checks the node's actual k3s version and Ready condition, its own healthy voting etcd membership and the pinned Cilium rollout before reporting success. The first server permits one available Cilium operator while peers are still joining. API calls, assignment ownership heartbeats and subprocesses are bounded/cancelable. Continuous health reporting resumes after installation. Automated node removal, upgrades and resizing are outside this work.
 
+## API certificate names and network settings
+
+Heracle can now receive `api_endpoint_host` in the cluster spec, for example `api.customer.example` (no scheme or port), and includes it in each control plane's existing `tls_sans` plan field. The installer already writes that list as k3s `tls-san`; there is no second certificate installer. This prepares the certificate to recognize the stable name. It does not allocate DNS, configure the edge proxy, or prove that the endpoint is reachable; BRI-754 still owns that routing work.
+
+Optional `pod_cidr`, `service_cidr` and `cilium_mtu` flow through the same spec/plan. Omitted CIDRs retain k3s's existing IPv4 defaults (`10.42.0.0/16` for pods and `10.43.0.0/16` for Services); zero MTU retains Cilium's automatic detection. Explicit ranges must be canonical, non-overlapping unicast IPv4 networks and must not contain a node address. Pod ranges need enough /24 allocations for the control planes and maximum worker counts. Custom Service ranges also set the cluster DNS address to that range's tenth address, so DNS does not keep an address from the old default range. This option does not add dual-stack pod/service support.
+
+Server plans render explicit ranges as k3s `cluster-cidr`/`service-cidr`; agents omit those server-only settings. The first server passes an explicit MTU through the existing Cilium chart's `MTU` value. This overrides Cilium's detected network MTU; it does not change the host interface MTU, and needs real-provider testing. The existing Kubernetes IPAM mode and local API balancer remain in use. Endpoint/network changes after creation are refused until a lifecycle operation implements them. The installer intent also records the network settings so an MTU change cannot silently rewrite a healthy installation. Deploy the updated Heracle and pinned CLI together before using the new options; older protobuf clients ignore unknown fields.
+
+For BRI-766 evidence, use `brimble node verify-network --require-cross-node --image <digest-pinned-image>`. This reuses the existing allow/deny/allow drill but refuses a same-node fallback and requires two Ready nodes before creating test resources. The flag does not itself prove MTU compatibility or provider-wide connectivity.
+
+References: [k3s network options](https://docs.k3s.io/installation/network-options), [Cilium 1.20 Helm reference](https://docs.cilium.io/en/stable/helm-reference/). These source changes and authored regression tests have not been run live; local tests/builds remain paused.
+
 ## Collectors and external endpoints
 
 Only in-cluster collectors are installed: node-exporter, kube-state-metrics, an OpenTelemetry agent DaemonSet and an OpenTelemetry cluster Deployment. The cluster collector and kube-state-metrics run on control planes. Charts are checksum-pinned and embedded in k3s HelmChart resources; the collector image is digest-pinned. Node-exporter and kube-state-metrics currently use their pinned chart's default image tags, not separately cataloged image digests.
@@ -40,7 +52,7 @@ An owner-private JSON file supplies external HTTPS endpoints and per-cluster cre
 
 Metrics cover nodes, Kubernetes object state, Cilium/Hubble, DNS, kubelet/cAdvisor, API servers and etcd. Agents collect pod and API audit logs; the cluster collector collects Kubernetes events. Workload rollout, chart version, collector image, pod readiness, hosting-node readiness and credential/configuration checksum are observed before reporting ready. Readiness does not prove that an external backend accepted or stored telemetry. Prometheus, Loki, Grafana, alert routing, backend deployment and cert-manager are not installed by this command.
 
-The full installer composes DNS and telemetry executors under the existing single component assignment. Unknown components still return `UNIMPLEMENTED`; cluster-autoscaler and headroom executors are still required before the full launch catalog can complete a create. The separate `node components` command retains its DNS-only scope; use `node install` for the combined runtime.
+The full installer composes DNS, telemetry and scaling executors under the existing single component assignment. Unknown components still return `UNIMPLEMENTED`. Autoscaler/headroom installation requires the configuration and prerequisites in [node-scaling-components.md](node-scaling-components.md); the production scaling backend and its live validation remain unfinished. The separate `node components` command retains its DNS-only scope; use `node install` for the combined runtime.
 
 ## Optional live network verification
 

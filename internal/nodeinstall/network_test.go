@@ -53,6 +53,9 @@ func (k *networkSimulator) Run(_ context.Context, input []byte, args ...string) 
 		return []byte("allowed"), nil
 	}
 	if key == "get nodes -o json" {
+		if k.mode == "single-node" {
+			return []byte(`{"items":[{"metadata":{"name":"worker-1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`), nil
+		}
 		return []byte(`{"items":[{"metadata":{"name":"worker-1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"cp-1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`), nil
 	}
 	if strings.HasPrefix(key, "get pod server") {
@@ -62,6 +65,17 @@ func (k *networkSimulator) Run(_ context.Context, input []byte, args ...string) 
 		return nil, errors.New("delete refused")
 	}
 	return nil, nil
+}
+
+func TestCrossNodeVerificationRequiresTwoNodesBeforeMutation(t *testing.T) {
+	k := &networkSimulator{mode: "single-node"}
+	err := VerifyCrossNodeNetwork(context.Background(), k, "busybox:1.37@sha256:"+strings.Repeat("a", 64), time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "two Ready nodes") {
+		t.Fatalf("got %v", err)
+	}
+	if k.created {
+		t.Fatal("verification mutated the cluster before checking node count")
+	}
 }
 func TestNetworkVerificationAndCleanup(t *testing.T) {
 	for _, mode := range []string{"success", "exec-error", "namespace-error", "cleanup-error"} {

@@ -413,12 +413,15 @@ func (x *Component) GetBundled() bool {
 }
 
 type NodePool struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Min           int32                  `protobuf:"varint,2,opt,name=min,proto3" json:"min,omitempty"`
-	Max           int32                  `protobuf:"varint,3,opt,name=max,proto3" json:"max,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Name              string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Min               int32                  `protobuf:"varint,2,opt,name=min,proto3" json:"min,omitempty"`
+	Max               int32                  `protobuf:"varint,3,opt,name=max,proto3" json:"max,omitempty"`
+	HeadroomPods      int32                  `protobuf:"varint,4,opt,name=headroom_pods,json=headroomPods,proto3" json:"headroom_pods,omitempty"`
+	HeadroomCpuMillis int32                  `protobuf:"varint,5,opt,name=headroom_cpu_millis,json=headroomCpuMillis,proto3" json:"headroom_cpu_millis,omitempty"`
+	HeadroomMemoryMib int32                  `protobuf:"varint,6,opt,name=headroom_memory_mib,json=headroomMemoryMib,proto3" json:"headroom_memory_mib,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *NodePool) Reset() {
@@ -472,6 +475,27 @@ func (x *NodePool) GetMax() int32 {
 	return 0
 }
 
+func (x *NodePool) GetHeadroomPods() int32 {
+	if x != nil {
+		return x.HeadroomPods
+	}
+	return 0
+}
+
+func (x *NodePool) GetHeadroomCpuMillis() int32 {
+	if x != nil {
+		return x.HeadroomCpuMillis
+	}
+	return 0
+}
+
+func (x *NodePool) GetHeadroomMemoryMib() int32 {
+	if x != nil {
+		return x.HeadroomMemoryMib
+	}
+	return 0
+}
+
 type InstallPlan struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Echo assignment_id in every Report for this plan.
@@ -505,6 +529,9 @@ type InstallPlan struct {
 	ControlPlanes         int32             `protobuf:"varint,23,opt,name=control_planes,json=controlPlanes,proto3" json:"control_planes,omitempty"`
 	// Fully qualified provider id from core; never infer it from a provider name.
 	ProviderId    string `protobuf:"bytes,24,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	PodCidr       string `protobuf:"bytes,25,opt,name=pod_cidr,json=podCidr,proto3" json:"pod_cidr,omitempty"`
+	ServiceCidr   string `protobuf:"bytes,26,opt,name=service_cidr,json=serviceCidr,proto3" json:"service_cidr,omitempty"`
+	CiliumMtu     uint32 `protobuf:"varint,27,opt,name=cilium_mtu,json=ciliumMtu,proto3" json:"cilium_mtu,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -705,6 +732,27 @@ func (x *InstallPlan) GetProviderId() string {
 		return x.ProviderId
 	}
 	return ""
+}
+
+func (x *InstallPlan) GetPodCidr() string {
+	if x != nil {
+		return x.PodCidr
+	}
+	return ""
+}
+
+func (x *InstallPlan) GetServiceCidr() string {
+	if x != nil {
+		return x.ServiceCidr
+	}
+	return ""
+}
+
+func (x *InstallPlan) GetCiliumMtu() uint32 {
+	if x != nil {
+		return x.CiliumMtu
+	}
+	return 0
 }
 
 type Assignment struct {
@@ -1124,11 +1172,14 @@ const file_node_proto_rawDesc = "" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12+\n" +
 	"\x05chart\x18\x03 \x01(\v2\x15.clusternode.ArtifactR\x05chart\x12\x14\n" +
 	"\x05image\x18\x04 \x01(\tR\x05image\x12\x18\n" +
-	"\abundled\x18\x05 \x01(\bR\abundled\"B\n" +
+	"\abundled\x18\x05 \x01(\bR\abundled\"\xc7\x01\n" +
 	"\bNodePool\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03min\x18\x02 \x01(\x05R\x03min\x12\x10\n" +
-	"\x03max\x18\x03 \x01(\x05R\x03max\"\x8e\b\n" +
+	"\x03max\x18\x03 \x01(\x05R\x03max\x12#\n" +
+	"\rheadroom_pods\x18\x04 \x01(\x05R\fheadroomPods\x12.\n" +
+	"\x13headroom_cpu_millis\x18\x05 \x01(\x05R\x11headroomCpuMillis\x12.\n" +
+	"\x13headroom_memory_mib\x18\x06 \x01(\x05R\x11headroomMemoryMib\"\xeb\b\n" +
 	"\vInstallPlan\x12#\n" +
 	"\rassignment_id\x18\x01 \x01(\tR\fassignmentId\x12\x14\n" +
 	"\x05phase\x18\x02 \x01(\tR\x05phase\x12\x12\n" +
@@ -1162,7 +1213,11 @@ const file_node_proto_rawDesc = "" +
 	"\x17dedicated_control_plane\x18\x16 \x01(\bR\x15dedicatedControlPlane\x12%\n" +
 	"\x0econtrol_planes\x18\x17 \x01(\x05R\rcontrolPlanes\x12\x1f\n" +
 	"\vprovider_id\x18\x18 \x01(\tR\n" +
-	"providerId\x1a9\n" +
+	"providerId\x12\x19\n" +
+	"\bpod_cidr\x18\x19 \x01(\tR\apodCidr\x12!\n" +
+	"\fservice_cidr\x18\x1a \x01(\tR\vserviceCidr\x12\x1d\n" +
+	"\n" +
+	"cilium_mtu\x18\x1b \x01(\rR\tciliumMtu\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe5\x01\n" +

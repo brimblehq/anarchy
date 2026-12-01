@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
+	"github.com/brimblehq/anarchy/internal/nodescaling"
 	"github.com/brimblehq/anarchy/internal/nodetelemetry"
 	"google.golang.org/protobuf/proto"
 )
@@ -14,6 +15,7 @@ import (
 type RuntimeComponents struct {
 	DNS       Components
 	Telemetry Components
+	Scaling   Components
 }
 
 func (r RuntimeComponents) Apply(ctx context.Context, p *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error) {
@@ -26,7 +28,7 @@ func (r RuntimeComponents) run(ctx context.Context, p *nodepb.InstallPlan, apply
 	if p == nil || p.GetPhase() != "components" || len(p.GetComponents()) == 0 {
 		return nil, fmt.Errorf("component assignment required")
 	}
-	groups := [][]*nodepb.Component{nil, nil}
+	groups := [][]*nodepb.Component{nil, nil, nil}
 	results := map[string]*nodepb.ComponentStatus{}
 	var failures []error
 	for _, c := range p.GetComponents() {
@@ -39,13 +41,15 @@ func (r RuntimeComponents) run(ctx context.Context, p *nodepb.InstallPlan, apply
 			groups[0] = append(groups[0], c)
 		case nodetelemetry.Supports(c.GetName()):
 			groups[1] = append(groups[1], c)
+		case nodescaling.Supports(c.GetName()):
+			groups[2] = append(groups[2], c)
 		default:
 			err := fmt.Errorf("UNIMPLEMENTED: no installer for component %s", c.GetName())
 			results[c.GetName()].Detail = err.Error()
 			failures = append(failures, err)
 		}
 	}
-	for index, executor := range []Components{r.DNS, r.Telemetry} {
+	for index, executor := range []Components{r.DNS, r.Telemetry, r.Scaling} {
 		if len(groups[index]) == 0 {
 			continue
 		}

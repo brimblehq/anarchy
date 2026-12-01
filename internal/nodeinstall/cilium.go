@@ -22,6 +22,9 @@ func CiliumManifest(plan *nodepb.InstallPlan, chart []byte) ([]byte, error) {
 	}
 	tolerations = append(tolerations, map[string]any{"key": "node.kubernetes.io/unreachable", "operator": "Exists", "effect": "NoExecute", "tolerationSeconds": 300})
 	values := map[string]any{"kubeProxyReplacement": true, "k8sServiceHost": "127.0.0.1", "k8sServicePort": 6444, "ipam": map[string]any{"mode": "kubernetes"}, "image": map[string]any{"useDigest": true}, "operator": map[string]any{"replicas": operators, "tolerations": tolerations, "image": map[string]any{"useDigest": true}, "prometheus": map[string]any{"enabled": true}}, "prometheus": map[string]any{"enabled": true}, "hubble": map[string]any{"enabled": true, "metrics": map[string]any{"enabled": []string{"dns", "drop", "tcp", "flow", "icmp", "httpV2"}}, "relay": map[string]any{"enabled": false}, "ui": map[string]any{"enabled": false}}}
+	if plan.GetCiliumMtu() != 0 {
+		values["MTU"] = plan.GetCiliumMtu()
+	}
 	encoded, err := json.Marshal(values)
 	if err != nil {
 		return nil, err

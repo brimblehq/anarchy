@@ -35,11 +35,14 @@ type Installer struct {
 
 type installation struct {
 	InstallRecord
-	ConfigHash string `json:"configHash"`
-	BinaryHash string `json:"binaryHash"`
-	ImagesHash string `json:"imagesHash"`
-	EtcdHash   string `json:"etcdHash"`
-	CiliumHash string `json:"ciliumHash"`
+	ConfigHash  string `json:"configHash"`
+	BinaryHash  string `json:"binaryHash"`
+	ImagesHash  string `json:"imagesHash"`
+	EtcdHash    string `json:"etcdHash"`
+	CiliumHash  string `json:"ciliumHash"`
+	PodCIDR     string `json:"podCidr,omitempty"`
+	ServiceCIDR string `json:"serviceCidr,omitempty"`
+	CiliumMTU   uint32 `json:"ciliumMtu,omitempty"`
 }
 
 func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*nodepb.Health, error) {
@@ -54,7 +57,7 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		return nil, err
 	}
 	configHash := sha256.Sum256(config)
-	intent := installation{InstallRecord: InstallRecord{Owner: "brimble-node-installer-v1", Role: i.Options.Role, ClusterID: plan.GetClusterId(), NodeName: plan.GetNodeName(), K3sVersion: plan.GetK3SVersion()}, ConfigHash: hex.EncodeToString(configHash[:]), BinaryHash: plan.GetK3SBinary().GetSha256(), ImagesHash: plan.GetK3SAirgapImages().GetSha256(), EtcdHash: plan.GetEtcdArchive().GetSha256(), CiliumHash: plan.GetCiliumChart().GetSha256()}
+	intent := installation{InstallRecord: InstallRecord{Owner: "brimble-node-installer-v1", Role: i.Options.Role, ClusterID: plan.GetClusterId(), NodeName: plan.GetNodeName(), K3sVersion: plan.GetK3SVersion()}, ConfigHash: hex.EncodeToString(configHash[:]), BinaryHash: plan.GetK3SBinary().GetSha256(), ImagesHash: plan.GetK3SAirgapImages().GetSha256(), EtcdHash: plan.GetEtcdArchive().GetSha256(), CiliumHash: plan.GetCiliumChart().GetSha256(), PodCIDR: plan.GetPodCidr(), ServiceCIDR: plan.GetServiceCidr(), CiliumMTU: plan.GetCiliumMtu()}
 	if old, err := os.ReadFile(i.Files.Path(IntentPath)); err == nil {
 		var existing installation
 		if json.Unmarshal(old, &existing) != nil || existing != intent {

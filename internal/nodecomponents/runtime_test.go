@@ -23,7 +23,7 @@ func (r *componentRecorder) Observe(ctx context.Context, p *nodepb.InstallPlan) 
 }
 func TestRuntimeKeepsBatchAndRefusesUnsupportedComponents(t *testing.T) {
 	p := dnsPlan()
-	p.Components = append(p.Components, &nodepb.Component{Name: "node-exporter-chart", Version: "1"}, &nodepb.Component{Name: "cluster-autoscaler", Version: "1"})
+	p.Components = append(p.Components, &nodepb.Component{Name: "node-exporter-chart", Version: "1"}, &nodepb.Component{Name: "unknown-component", Version: "1"})
 	dns := &componentRecorder{}
 	telemetry := &componentRecorder{}
 	runtime := RuntimeComponents{DNS: dns, Telemetry: telemetry}
@@ -41,5 +41,16 @@ func TestRuntimeKeepsBatchAndRefusesUnsupportedComponents(t *testing.T) {
 	}
 	if len(p.Components) != 3 {
 		t.Fatal("original batch mutated")
+	}
+}
+
+func TestRuntimeIncludesScalingWithoutChangingAssignment(t *testing.T) {
+	plan := dnsPlan()
+	plan.Components = append(plan.Components, &nodepb.Component{Name: "cluster-autoscaler", Version: "1.36.2"}, &nodepb.Component{Name: "headroom-pause", Version: "3.10.2"})
+	scaling := &componentRecorder{}
+	runtime := RuntimeComponents{DNS: &componentRecorder{}, Scaling: scaling}
+	results, err := runtime.Apply(context.Background(), plan)
+	if err != nil || len(results) != 3 || !results[2].GetReady() || len(scaling.plans) != 1 || scaling.plans[0].AssignmentId != plan.AssignmentId || len(scaling.plans[0].Components) != 2 {
+		t.Fatalf("lost scaling assignment/results: %v %+v", err, results)
 	}
 }

@@ -34,6 +34,9 @@ func ValidatePlan(plan *nodepb.InstallPlan, role Role, requireProviderID bool) e
 	if role != Server && role != Worker {
 		return fmt.Errorf("invalid expected role")
 	}
+	if err := validateNetworkConfig(plan); err != nil {
+		return err
+	}
 	server := plan.GetRole() == "server-init" || plan.GetRole() == "server-join"
 	if !server && plan.GetRole() != "agent" || server != (role == Server) || plan.GetLabels()["brimble.app/role"] != string(role) || plan.GetLabels()["brimble.app/cluster"] != plan.GetClusterId() {
 		return fmt.Errorf("assignment role or cluster labels do not match this machine")
@@ -101,6 +104,17 @@ func BuildConfig(plan *nodepb.InstallPlan) ([]byte, error) {
 		config["server"] = plan.GetJoinUrl()
 	}
 	if plan.GetRole() != "agent" {
+		if plan.GetPodCidr() != "" {
+			config["cluster-cidr"] = plan.GetPodCidr()
+		}
+		if plan.GetServiceCidr() != "" {
+			dns, err := serviceDNS(plan.GetServiceCidr())
+			if err != nil {
+				return nil, err
+			}
+			config["service-cidr"] = plan.GetServiceCidr()
+			config["cluster-dns"] = dns
+		}
 		config["flannel-backend"] = "none"
 		config["disable-network-policy"] = true
 		config["disable-kube-proxy"] = true

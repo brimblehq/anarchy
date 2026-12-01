@@ -23,6 +23,15 @@ var testImage = regexp.MustCompile(`^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$`)
 // VerifyNetwork uses disposable pods and requires allow -> deny -> allow to prove policy enforcement.
 // It never drains or modifies an existing node or namespace.
 func VerifyNetwork(ctx context.Context, k NetworkKubernetes, image string, poll time.Duration) (err error) {
+	return verifyNetwork(ctx, k, image, poll, false)
+}
+
+// VerifyCrossNodeNetwork refuses a single-node fallback when proving cross-node connectivity.
+func VerifyCrossNodeNetwork(ctx context.Context, k NetworkKubernetes, image string, poll time.Duration) error {
+	return verifyNetwork(ctx, k, image, poll, true)
+}
+
+func verifyNetwork(ctx context.Context, k NetworkKubernetes, image string, poll time.Duration, requireCrossNode bool) (err error) {
 	if k == nil || !testImage.MatchString(image) {
 		return fmt.Errorf("kubectl and a digest-pinned BusyBox-compatible image are required")
 	}
@@ -51,6 +60,9 @@ func VerifyNetwork(ctx context.Context, k NetworkKubernetes, image string, poll 
 	sort.Strings(ready)
 	if len(ready) == 0 {
 		return fmt.Errorf("no Ready nodes for network verification")
+	}
+	if requireCrossNode && len(ready) < 2 {
+		return fmt.Errorf("cross-node verification requires at least two Ready nodes")
 	}
 	random := make([]byte, 8)
 	if _, err = rand.Read(random); err != nil {
