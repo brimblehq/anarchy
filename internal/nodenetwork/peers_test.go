@@ -12,6 +12,7 @@ func TestPeerStatusReadsHandshakesAndEndpointsWithoutTheDump(t *testing.T) {
 	m := &reporting{outputs: map[string]string{
 		"latest-handshakes": peerKey + "\t1764676800\n" + quiet + "\t0\n",
 		"endpoints":         peerKey + "\t198.51.100.7:40001\n" + quiet + "\t(none)\n",
+		"transfer":          peerKey + "\t4096\t8192\n" + quiet + "\t0\t148\n",
 	}}
 	peers, err := Manager{Commands: m}.PeerStatus(context.Background())
 	if err != nil {
@@ -20,7 +21,10 @@ func TestPeerStatusReadsHandshakesAndEndpointsWithoutTheDump(t *testing.T) {
 	if len(peers) != 2 || peers[0].GetPublicKey() != peerKey || peers[0].GetLatestHandshake() != 1764676800 || peers[0].GetEndpoint() != "198.51.100.7:40001" {
 		t.Fatalf("first peer %+v", peers)
 	}
-	if peers[1].GetLatestHandshake() != 0 || peers[1].GetEndpoint() != "" {
+	if peers[0].GetReceivedBytes() != 4096 || peers[0].GetSentBytes() != 8192 {
+		t.Fatalf("transfer not read: %+v", peers[0])
+	}
+	if peers[1].GetLatestHandshake() != 0 || peers[1].GetEndpoint() != "" || peers[1].GetReceivedBytes() != 0 || peers[1].GetSentBytes() != 148 {
 		t.Fatalf("a peer never heard from: %+v", peers[1])
 	}
 	for _, args := range m.asked {
@@ -38,11 +42,20 @@ func TestPeerStatusRefusesOutputItDoesNotUnderstand(t *testing.T) {
 		"negative":     peerKey + "\t-5\n",
 		"private line": "PrivateKey = abc\n",
 	} {
-		if _, err := parsePeerStatus([]byte(handshakes), nil); err == nil {
+		if _, err := parsePeerStatus([]byte(handshakes), nil, nil); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if peers, err := parsePeerStatus(nil, nil); err != nil || len(peers) != 0 {
+	for name, transfer := range map[string]string{
+		"one count": peerKey + "\t4096\n",
+		"negative":  peerKey + "\t-1\t5\n",
+		"words":     peerKey + "\tlots\t5\n",
+	} {
+		if _, err := parsePeerStatus([]byte(peerKey+"\t1764676800\n"), nil, []byte(transfer)); err == nil {
+			t.Errorf("transfer %s: accepted", name)
+		}
+	}
+	if peers, err := parsePeerStatus(nil, nil, nil); err != nil || len(peers) != 0 {
 		t.Fatalf("no peers: %v %v", peers, err)
 	}
 }

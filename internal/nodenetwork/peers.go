@@ -11,9 +11,10 @@ import (
 	"github.com/brimblehq/anarchy/internal/nodepb"
 )
 
-// PeerStatus is what wg0 sees of each peer: its last handshake, and where its packets last came from. The cluster
-// service uses it to tell which nodes can't reach each other and to learn the outside address of a peer behind NAT.
-// It runs `wg show` per field, never `wg show dump`, whose output includes the private key.
+// PeerStatus is what wg0 sees of each peer: its last handshake, where its packets last came from, and the bytes
+// exchanged with it. The cluster service uses it to tell which nodes can't reach each other, including tunnels that
+// handshake but carry nothing one way, and to learn the outside address of a peer behind NAT. It runs `wg show`
+// per field, never `wg show dump`, whose output includes the private key.
 func (m Manager) PeerStatus(ctx context.Context) ([]*nodepb.WireGuardPeerStatus, error) {
 	handshakes, err := m.Commands.Run(ctx, nil, "wg", "show", Interface, "latest-handshakes")
 	if err != nil {
@@ -23,12 +24,17 @@ func (m Manager) PeerStatus(ctx context.Context) ([]*nodepb.WireGuardPeerStatus,
 	if err != nil {
 		return nil, fmt.Errorf("read WireGuard endpoints: %w", err)
 	}
-	return parsePeerStatus(handshakes, endpoints)
+	transfer, err := m.Commands.Run(ctx, nil, "wg", "show", Interface, "transfer")
+	if err != nil {
+		return nil, fmt.Errorf("read WireGuard transfer: %w", err)
+	}
+	return parsePeerStatus(handshakes, endpoints, transfer)
 }
 
-// parsePeerStatus reads `wg show <interface> latest-handshakes` and `... endpoints`: one "<key>\t<value>" line per
-// peer, where a peer with no handshake shows 0 and one with no endpoint shows "(none)".
-func parsePeerStatus(handshakes, endpoints []byte) ([]*nodepb.WireGuardPeerStatus, error) {
+// parsePeerStatus reads `wg show <interface> latest-handshakes`, `... endpoints` and `... transfer`: one
+// "<key>\t<value>" line per peer, where a peer with no handshake shows 0, one with no endpoint shows "(none)", and
+// transfer's value is "<received>\t<sent>" bytes.
+func parsePeerStatus(handshakes, endpoints, transfer []byte) ([]*nodepb.WireGuardPeerStatus, error) {
 	var peers []*nodepb.WireGuardPeerStatus
 	byKey := map[string]*nodepb.WireGuardPeerStatus{}
 	err := eachPeerLine(handshakes, func(key, value string) error {
@@ -49,7 +55,36 @@ func parsePeerStatus(handshakes, endpoints []byte) ([]*nodepb.WireGuardPeerStatu
 		}
 		return nil
 	})
-	return peers, err
+	if err != nil {
+		return nil, err
+	}
+	err = eachPeerLine(transfer, func(key, value string) error {
+		received, sent, err := parseTransfer(value)
+		if err != nil {
+			return err
+		}
+		if peer, ok := byKey[key]; ok {
+			peer.ReceivedBytes, peer.SentBytes = received, sent
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return peers, nil
+}
+
+func parseTransfer(value string) (received, sent int64, err error) {
+	fields := strings.Fields(value)
+	if len(fields) != 2 {
+		return 0, 0, fmt.Errorf("WireGuard reported transfer %q", value)
+	}
+	received, receivedErr := strconv.ParseInt(fields[0], 10, 64)
+	sent, sentErr := strconv.ParseInt(fields[1], 10, 64)
+	if receivedErr != nil || sentErr != nil || received < 0 || sent < 0 {
+		return 0, 0, fmt.Errorf("WireGuard reported transfer %q", value)
+	}
+	return received, sent, nil
 }
 
 func eachPeerLine(output []byte, read func(key, value string) error) error {
