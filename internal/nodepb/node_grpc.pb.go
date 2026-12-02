@@ -52,8 +52,8 @@ type NodeAgentClient interface {
 	GetSnapshotTask(ctx context.Context, in *GetSnapshotTaskRequest, opts ...grpc.CallOption) (*SnapshotTask, error)
 	// ReportSnapshot says how a snapshot task ended. Safe to repeat.
 	ReportSnapshot(ctx context.Context, in *ReportSnapshotRequest, opts ...grpc.CallOption) (*ReportSnapshotResponse, error)
-	// GetNetwork returns this node's WireGuard configuration for clusters on a Brimble-managed private network, or
-	// enabled=false. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
+	// GetNetwork returns this node's WireGuard configuration. Every cluster runs on its own Brimble-managed WireGuard
+	// network. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
 	GetNetwork(ctx context.Context, in *GetNetworkRequest, opts ...grpc.CallOption) (*NetworkConfig, error)
 }
 
@@ -159,8 +159,8 @@ type NodeAgentServer interface {
 	GetSnapshotTask(context.Context, *GetSnapshotTaskRequest) (*SnapshotTask, error)
 	// ReportSnapshot says how a snapshot task ended. Safe to repeat.
 	ReportSnapshot(context.Context, *ReportSnapshotRequest) (*ReportSnapshotResponse, error)
-	// GetNetwork returns this node's WireGuard configuration for clusters on a Brimble-managed private network, or
-	// enabled=false. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
+	// GetNetwork returns this node's WireGuard configuration. Every cluster runs on its own Brimble-managed WireGuard
+	// network. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
 	GetNetwork(context.Context, *GetNetworkRequest) (*NetworkConfig, error)
 	mustEmbedUnimplementedNodeAgentServer()
 }

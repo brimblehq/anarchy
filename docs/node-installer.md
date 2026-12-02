@@ -56,16 +56,19 @@ The file-based configuration above remains for legacy installations. New managed
 
 The full installer composes DNS, telemetry and scaling executors under the existing single component assignment. Unknown components still return `UNIMPLEMENTED`. Autoscaler/headroom installation requires the configuration and prerequisites in [node-scaling-components.md](node-scaling-components.md); the production scaling backend and its live validation remain unfinished. The separate `node components` command retains its DNS-only scope; use `node install` for the combined runtime.
 
-## WireGuard network (bring-your-own machines)
+## WireGuard network
 
-With `--bring-your-own`, `node install` puts the machine on its cluster's WireGuard network before installing k3s:
-1. It creates a key in `/etc/brimble/wireguard/private.key` (0600; only the public key is sent) and registers it with `--wireguard-endpoint` (default: the primary address and UDP 51820).
+Every cluster runs on its own WireGuard network. `node install` joins it before installing k3s, for both managed and bring-your-own machines:
+1. It creates a key in `/etc/brimble/wireguard/private.key` (0600; only the public key is sent). Managed machines omit the endpoint so Heracle uses the public IP recorded by Core and UDP 51820. Bring-your-own machines register `--wireguard-endpoint` (default: the primary address and UDP 51820); managed machines cannot override it.
 2. It asks `NodeAgent/GetNetwork` for its private address and peers, retrying until the cluster service has them.
-3. It installs `wireguard-tools` with apt if `wg` is missing.
+3. It installs `wireguard-tools` and `iptables` with apt if `wg` or `iptables-restore` is missing.
 4. It creates `wg0` with `ip`, passes the configuration (which holds the private key) to `wg syncconf` on stdin, and brings the interface up with MTU 1420.
-5. It enables `brimble-wireguard.service`, which runs `brimble node wireguard-up` at boot to restore the saved network before k3s starts, and keeps polling for peer changes.
+5. It filters what arrives on `wg0` through the `BRIMBLE-WG0` iptables chain: replies to its own connections, ping, and the ports the cluster service lists; everything else is dropped. The chain is replaced in one `iptables-restore --noflush`, and `INPUT` jumps to it once.
+6. It enables `brimble-wireguard.service`, which runs `brimble node wireguard-up` at boot to restore the saved network before k3s starts, and keeps polling for peer changes.
 
-Configuration from the cluster service is checked before use: keys, endpoints, allowed addresses, port and MTU. Anything that could add lines to the WireGuard configuration is refused. Clusters on a provider network skip all of this. Machines on different networks must pass a `--wireguard-endpoint` the other machines can reach over UDP. BYO storage and load-balancer defaults, and `node uninstall` are not built yet.
+Configuration from the cluster service is checked before use: keys, endpoints, allowed addresses, port, MTU and allowed ports (TCP or UDP, 1..65535). Anything that could add lines to the WireGuard configuration or the firewall rules is refused, and so is a network with no address. Bring-your-own machines on different networks must supply an endpoint other machines can reach over UDP; registration returns a warning for a private or carrier-grade NAT endpoint, and the CLI prints it. `--bring-your-own` controls enrollment and the cloud-init identity check.
+
+Every health report also carries what `wg0` sees of each peer: its last handshake, where its packets last came from, and the bytes received from and sent to it (`wg show wg0 latest-handshakes`, `endpoints` and `transfer`, never `wg show dump`, which prints the private key). The byte counts let the cluster service catch a tunnel that handshakes but carries nothing one way. The cluster service uses it to say which nodes can't reach each other and to learn the outside address of a machine behind NAT. A node whose WireGuard can't be read reports no peers. There is no NAT relay or live multi-machine acceptance in this change.
 
 ## Self-enrollment (bring-your-own machines)
 
@@ -120,7 +123,7 @@ A disabled plan explicitly removes the four telemetry components. Removal delete
 1. It stops and disables `brimble-node`, `k3s` or `k3s-agent`, and `brimble-wireguard`.
 2. It ends the cluster's containers: every process under k3s's containerd shims. Other containers on the machine (Docker, Podman) are left alone.
 3. It unmounts Kubernetes' mounts (deepest first) and deletes `wg0` and Cilium's interfaces.
-4. It removes Kubernetes and Cilium firewall rules and keeps every other rule.
+4. It removes Kubernetes, Cilium and `BRIMBLE-WG0` firewall rules and keeps every other rule.
 5. It deletes a fixed list of paths: k3s, `brimble-etcdctl`, `/etc/rancher/k3s`, `/etc/rancher/node`, `/var/lib/rancher` (cluster data, etcd, local volumes, backups, telemetry buffers), `/var/lib/kubelet`, `/run/k3s`, Cilium's state and CNI config, `/etc/brimble` (tokens, WireGuard keys), `/etc/brimble-telemetry` and the unit files.
 6. Last, it deletes the CLI itself, unless you pass `--keep-cli`.
 

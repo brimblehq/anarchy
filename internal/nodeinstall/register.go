@@ -17,10 +17,10 @@ type Registrar interface {
 }
 
 // Register checks before changing anything and delivers failures too, including unsupported architectures/names.
-func Register(ctx context.Context, client Registrar, host Probe, options Options, cliVersion string) error {
+func Register(ctx context.Context, client Registrar, host Probe, options Options, cliVersion string) ([]string, error) {
 	result, err := Preflight(ctx, host, options)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_, arch, _, _ := host.Platform()
 	name, _ := host.Run(ctx, "hostname")
@@ -29,27 +29,27 @@ func Register(ctx context.Context, client Registrar, host Probe, options Options
 	delay := time.Second
 	for {
 		callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		_, err := client.Register(callCtx, request)
+		response, err := client.Register(callCtx, request)
 		cancel()
 		if err == nil {
 			if !result.Passed() {
-				return fmt.Errorf("preflight failed and was reported; nothing was changed: %s", strings.Join(result.Failures(), "; "))
+				return nil, fmt.Errorf("preflight failed and was reported; nothing was changed: %s", strings.Join(result.Failures(), "; "))
 			}
-			return nil
+			return response.GetWarnings(), nil
 		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 		switch status.Code(err) {
 		case codes.Unauthenticated, codes.Unavailable, codes.DeadlineExceeded:
 		default:
-			return fmt.Errorf("node registration failed: %w", err)
+			return nil, fmt.Errorf("node registration failed: %w", err)
 		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-timer.C:
 		}
 		delay = min(30*time.Second, delay*2)

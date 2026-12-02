@@ -229,6 +229,33 @@ func TestHealthMapsEtcdNamesWithoutLosingLargeMemberIDs(t *testing.T) {
 		t.Fatal("NotReady node accepted")
 	}
 }
+
+type peerReport struct {
+	peers []*nodepb.WireGuardPeerStatus
+	err   error
+}
+
+func (p peerReport) PeerStatus(context.Context) ([]*nodepb.WireGuardPeerStatus, error) {
+	return p.peers, p.err
+}
+
+func TestHealthReportsWireGuardPeersBestEffort(t *testing.T) {
+	i, p, _, _ := installerFixture(t)
+	if _, err := i.Install(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	seen := []*nodepb.WireGuardPeerStatus{{PublicKey: "peer", LatestHandshake: 1764676800, Endpoint: "198.51.100.7:40001"}}
+	i.Peers = peerReport{peers: seen}
+	health, err := i.Health(context.Background())
+	if err != nil || len(health.GetWireguardPeers()) != 1 || health.GetWireguardPeers()[0].GetEndpoint() != "198.51.100.7:40001" {
+		t.Fatalf("health: %+v %v", health.GetWireguardPeers(), err)
+	}
+	i.Peers = peerReport{err: errors.New("wg: not found")}
+	health, err = i.Health(context.Background())
+	if err != nil || len(health.GetWireguardPeers()) != 0 || len(health.GetEtcdMembers()) != 1 {
+		t.Fatalf("an unreadable WireGuard spoiled the rest of the report: %+v %v", health, err)
+	}
+}
 func TestInstallerWaitsForVoterAndCurrentCilium(t *testing.T) {
 	for _, mode := range []string{"learner", "cilium"} {
 		t.Run(mode, func(t *testing.T) {
@@ -247,18 +274,21 @@ func TestInstallerWaitsForVoterAndCurrentCilium(t *testing.T) {
 	}
 }
 
-type registrationRecorder struct{ request *nodepb.RegisterRequest }
+type registrationRecorder struct {
+	request  *nodepb.RegisterRequest
+	warnings []string
+}
 
 func (r *registrationRecorder) Register(_ context.Context, p *nodepb.RegisterRequest, _ ...grpc.CallOption) (*nodepb.RegisterResponse, error) {
 	r.request = p
-	return &nodepb.RegisterResponse{}, nil
+	return &nodepb.RegisterResponse{Warnings: r.warnings}, nil
 }
 func TestRegisterReportsFailedPreflight(t *testing.T) {
 	host := healthyProbe()
 	host.arch = "riscv64"
 	host.commands["hostname"] = "invalid_name"
 	r := &registrationRecorder{}
-	err := Register(context.Background(), r, host, checkOptions(), "test")
+	_, err := Register(context.Background(), r, host, checkOptions(), "test")
 	if err == nil || r.request == nil || r.request.Preflight.Passed || r.request.Arch != "riscv64" || len(r.request.Preflight.Failures) < 2 {
 		t.Fatalf("failed preflight not reported: %+v %v", r.request, err)
 	}
@@ -268,11 +298,28 @@ func TestRegisterSendsTheWireGuardPublicKeyAndEndpoint(t *testing.T) {
 	r := &registrationRecorder{}
 	options := checkOptions()
 	options.WireGuardPublicKey, options.WireGuardEndpoint = "cHVibGljLWtleS1ub3Qtc2VjcmV0LTMyLWJ5dGVzISE=", "203.0.113.7:51820"
-	if err := Register(context.Background(), r, healthyProbe(), options, "test"); err != nil {
+	r.warnings = []string{"the endpoint is private"}
+	warnings, err := Register(context.Background(), r, healthyProbe(), options, "test")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(warnings) != 1 || warnings[0] != "the endpoint is private" {
+		t.Fatalf("the cluster service's warnings were lost: %q", warnings)
 	}
 	if r.request.GetWireguardPublicKey() != options.WireGuardPublicKey || r.request.GetWireguardEndpoint() != options.WireGuardEndpoint {
 		t.Fatalf("registration sent %q %q", r.request.GetWireguardPublicKey(), r.request.GetWireguardEndpoint())
+	}
+}
+
+func TestManagedRegisterLeavesEndpointForCoreToSupply(t *testing.T) {
+	r := &registrationRecorder{}
+	options := checkOptions()
+	options.WireGuardPublicKey = "cHVibGljLWtleS1ub3Qtc2VjcmV0LTMyLWJ5dGVzISE="
+	if _, err := Register(context.Background(), r, healthyProbe(), options, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if r.request.GetWireguardPublicKey() != options.WireGuardPublicKey || r.request.GetWireguardEndpoint() != "" {
+		t.Fatalf("managed registration sent %q %q", r.request.GetWireguardPublicKey(), r.request.GetWireguardEndpoint())
 	}
 }
 

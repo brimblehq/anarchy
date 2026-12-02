@@ -15,16 +15,12 @@ import (
 
 // joinNetwork waits for the cluster service to hand out this machine's WireGuard network, applies it before k3s
 // installs (k3s's node IP lives on it), keeps it in step as nodes join and leave, and restores it at every boot.
-// Clusters on a provider network return at once.
 func joinNetwork(ctx context.Context, network nodenetwork.Manager) error {
 	var applied string
 	delay := 2 * time.Second
 	for {
-		enabled, err := network.Sync(ctx, &applied)
+		err := network.Sync(ctx, &applied)
 		if err == nil {
-			if !enabled {
-				return nil
-			}
 			break
 		}
 		if grpcStatus, ok := status.FromError(err); !ok || !retryable(grpcStatus.Code()) {

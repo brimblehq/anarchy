@@ -37,7 +37,10 @@ const links = `1: lo: <LOOPBACK,UP> mtu 65536
 const rules = `*filter
 :INPUT ACCEPT [0:0]
 :KUBE-FIREWALL - [0:0]
+:BRIMBLE-WG0 - [0:0]
+-A INPUT -i wg0 -j BRIMBLE-WG0
 -A INPUT -j KUBE-FIREWALL
+-A BRIMBLE-WG0 -j DROP
 -A INPUT -m comment --comment "cilium-feeder: CILIUM_INPUT" -j CILIUM_INPUT
 -A INPUT -p tcp --dport 22 -j ACCEPT
 COMMIT
@@ -109,7 +112,7 @@ func TestUninstallRemovesOnlyWhatTheInstallerAdded(t *testing.T) {
 		t.Fatalf("touched something the installer didn't add:\n%s", ran)
 	}
 	kept := m.restored["iptables-restore"]
-	if strings.Contains(kept, "KUBE-") || strings.Contains(strings.ToLower(kept), "cilium") || !strings.Contains(kept, "--dport 22 -j ACCEPT") {
+	if strings.Contains(kept, "KUBE-") || strings.Contains(strings.ToLower(kept), "cilium") || strings.Contains(kept, "BRIMBLE-WG0") || !strings.Contains(kept, "--dport 22 -j ACCEPT") {
 		t.Fatalf("firewall rules kept:\n%s", kept)
 	}
 	if !slices.Contains(m.removed, "/var/lib/rancher") || !slices.Contains(m.removed, "/etc/brimble") || m.removed[len(m.removed)-1] != "/usr/local/bin/brimble" {
