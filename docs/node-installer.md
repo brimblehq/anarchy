@@ -56,16 +56,16 @@ The file-based configuration above remains for legacy installations. New managed
 
 The full installer composes DNS, telemetry and scaling executors under the existing single component assignment. Unknown components still return `UNIMPLEMENTED`. Autoscaler/headroom installation requires the configuration and prerequisites in [node-scaling-components.md](node-scaling-components.md); the production scaling backend and its live validation remain unfinished. The separate `node components` command retains its DNS-only scope; use `node install` for the combined runtime.
 
-## WireGuard network (bring-your-own machines)
+## WireGuard network
 
-With `--bring-your-own`, `node install` puts the machine on its cluster's WireGuard network before installing k3s:
-1. It creates a key in `/etc/brimble/wireguard/private.key` (0600; only the public key is sent) and registers it with `--wireguard-endpoint` (default: the primary address and UDP 51820).
+`node install` asks the cluster whether to set up WireGuard before installing k3s, for both managed and bring-your-own machines:
+1. It creates a key in `/etc/brimble/wireguard/private.key` (0600; only the public key is sent). Managed machines omit the endpoint so Heracle uses the public IP recorded by Core and UDP 51820. Bring-your-own machines register `--wireguard-endpoint` (default: the primary address and UDP 51820); managed machines cannot override it.
 2. It asks `NodeAgent/GetNetwork` for its private address and peers, retrying until the cluster service has them.
 3. It installs `wireguard-tools` with apt if `wg` is missing.
 4. It creates `wg0` with `ip`, passes the configuration (which holds the private key) to `wg syncconf` on stdin, and brings the interface up with MTU 1420.
 5. It enables `brimble-wireguard.service`, which runs `brimble node wireguard-up` at boot to restore the saved network before k3s starts, and keeps polling for peer changes.
 
-Configuration from the cluster service is checked before use: keys, endpoints, allowed addresses, port and MTU. Anything that could add lines to the WireGuard configuration is refused. Clusters on a provider network skip all of this. Machines on different networks must pass a `--wireguard-endpoint` the other machines can reach over UDP. BYO storage and load-balancer defaults, and `node uninstall` are not built yet.
+Configuration from the cluster service is checked before use: keys, endpoints, allowed addresses, port and MTU. Anything that could add lines to the WireGuard configuration is refused. When `GetNetwork` returns disabled, installation continues without changing network interfaces or installing a boot unit. Bring-your-own machines on different networks must supply an endpoint other machines can reach over UDP. `--bring-your-own` controls enrollment and the cloud-init identity check; the cluster controls WireGuard. There is no NAT relay or live multi-machine acceptance in this change.
 
 ## Self-enrollment (bring-your-own machines)
 

@@ -1,4 +1,4 @@
-// Package nodenetwork puts a bring-your-own machine on its cluster's Brimble-managed WireGuard network.
+// Package nodenetwork puts a machine on its cluster's Brimble-managed WireGuard network.
 //
 // The machine generates its own key; only the public half leaves it. The cluster service assigns the private address
 // and the peer list (NodeAgent/GetNetwork). The interface is managed with iproute2 and wireguard-tools, and the

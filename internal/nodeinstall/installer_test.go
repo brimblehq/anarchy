@@ -276,6 +276,18 @@ func TestRegisterSendsTheWireGuardPublicKeyAndEndpoint(t *testing.T) {
 	}
 }
 
+func TestManagedRegisterLeavesEndpointForCoreToSupply(t *testing.T) {
+	r := &registrationRecorder{}
+	options := checkOptions()
+	options.WireGuardPublicKey = "cHVibGljLWtleS1ub3Qtc2VjcmV0LTMyLWJ5dGVzISE="
+	if err := Register(context.Background(), r, healthyProbe(), options, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if r.request.GetWireguardPublicKey() != options.WireGuardPublicKey || r.request.GetWireguardEndpoint() != "" {
+		t.Fatalf("managed registration sent %q %q", r.request.GetWireguardPublicKey(), r.request.GetWireguardEndpoint())
+	}
+}
+
 func TestChartRejectsWrongVersion(t *testing.T) {
 	data := archiveBytes(t, map[string]string{"cilium/Chart.yaml": "name: cilium\nversion: 99\n"})
 	if err := checkChart(data, "cilium", "1.20.5"); err == nil {

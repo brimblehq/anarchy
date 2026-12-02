@@ -57,18 +57,11 @@ func newNodeInstallCmd() *cobra.Command {
 		logf := func(format string, args ...any) { fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...) }
 		options := nodeinstall.Options{ServiceAddress: address, RequireInstanceData: !byo, RequireVirtualization: dedicated}
 		network := nodenetwork.Manager{Commands: nodenetwork.LocalCommands{}, Logf: logf}
-		// Bring-your-own machines join the cluster's WireGuard network; only the public key leaves the machine.
-		var err error
-		if byo {
-			if options.WireGuardPublicKey, err = network.Key(); err != nil {
-				return err
-			}
-			if options.WireGuardEndpoint = wireguardEndpoint; options.WireGuardEndpoint == "" {
-				if options.WireGuardEndpoint, err = nodenetwork.DefaultEndpoint(); err != nil {
-					return err
-				}
-			}
+		identity, err := networkIdentity(network, byo, wireguardEndpoint)
+		if err != nil {
+			return err
 		}
+		options.WireGuardPublicKey, options.WireGuardEndpoint = identity.PublicKey, identity.Endpoint
 		if role, err = enrollIfNeeded(cmd.Context(), byo, role, tokenFile, joinTokenFile, address, caFile, options, logf); err != nil {
 			return err
 		}
@@ -90,10 +83,8 @@ func newNodeInstallCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if byo {
-			if err := joinNetwork(cmd.Context(), network); err != nil {
-				return err
-			}
+		if err := joinNetwork(cmd.Context(), network); err != nil {
+			return err
 		}
 		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options}
 		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
