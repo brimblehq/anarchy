@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/brimblehq/anarchy/internal/nodenetwork"
 )
 
 // Runner runs a command on the machine; Files reads and removes paths. Both are faked in tests.
@@ -192,17 +194,18 @@ func (r Remover) removeInterfaces(ctx context.Context) error {
 			continue
 		}
 		name, _, _ := strings.Cut(strings.TrimSuffix(fields[1], ":"), "@")
-		if name == "wg0" || strings.HasPrefix(name, "cilium_") || strings.HasPrefix(name, "lxc") {
+		if name == nodenetwork.Interface || strings.HasPrefix(name, "cilium_") || strings.HasPrefix(name, "lxc") {
 			r.run(ctx, "ip", "link", "delete", name)
 		}
 	}
 	return nil
 }
 
-// removeFirewallRules drops Kubernetes and Cilium rules and keeps every other rule, like k3s's own killall script.
+// removeFirewallRules drops Kubernetes, Cilium and Brimble's WireGuard rules and keeps every other rule, like k3s's
+// own killall script.
 func (r Remover) removeFirewallRules(ctx context.Context, tool string) error {
 	if r.DryRun {
-		r.Logf("%s-save | drop KUBE-, CNI- and Cilium rules | %s-restore", tool, tool)
+		r.Logf("%s-save | drop KUBE-, CNI-, Cilium and %s rules | %s-restore", tool, nodenetwork.Chain, tool)
 		return nil
 	}
 	rules, err := r.Commands.Run(ctx, nil, tool+"-save")
@@ -212,12 +215,12 @@ func (r Remover) removeFirewallRules(ctx context.Context, tool string) error {
 	var kept []string
 	for _, line := range strings.Split(string(rules), "\n") {
 		lower := strings.ToLower(line)
-		if strings.Contains(line, "KUBE-") || strings.Contains(line, "CNI-") || strings.Contains(lower, "cilium") {
+		if strings.Contains(line, "KUBE-") || strings.Contains(line, "CNI-") || strings.Contains(lower, "cilium") || strings.Contains(line, nodenetwork.Chain) {
 			continue
 		}
 		kept = append(kept, line)
 	}
-	r.Logf("%s-restore without Kubernetes and Cilium rules", tool)
+	r.Logf("%s-restore without Kubernetes, Cilium and %s rules", tool, nodenetwork.Chain)
 	if _, err := r.Commands.Run(ctx, []byte(strings.Join(kept, "\n")), tool+"-restore"); err != nil {
 		return fmt.Errorf("restore %s rules: %w", tool, err)
 	}

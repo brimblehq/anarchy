@@ -112,31 +112,28 @@ func (m Manager) privateKey() (*ecdh.PrivateKey, error) {
 	return private, nil
 }
 
-// Sync fetches the network once and applies it when it changed. It returns whether the cluster uses WireGuard.
-func (m Manager) Sync(ctx context.Context, applied *string) (bool, error) {
+// Sync fetches the network once and applies it when it changed.
+func (m Manager) Sync(ctx context.Context, applied *string) error {
 	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	config, err := m.Agent.GetNetwork(callCtx, &nodepb.GetNetworkRequest{})
 	cancel()
 	if err != nil {
-		return false, err
-	}
-	if !config.GetEnabled() {
-		return false, nil
+		return err
 	}
 	fingerprint, err := fingerprintOf(config)
 	if err != nil {
-		return true, err
+		return err
 	}
 	if applied != nil && *applied == fingerprint {
-		return true, nil
+		return nil
 	}
 	if err := m.Apply(ctx, config); err != nil {
-		return true, err
+		return err
 	}
 	if applied != nil {
 		*applied = fingerprint
 	}
-	return true, nil
+	return nil
 }
 
 // Run keeps the interface in step with the cluster until ctx ends: peers come and go as nodes join and leave.
@@ -147,7 +144,7 @@ func (m Manager) Run(ctx context.Context) error {
 	}
 	var applied string
 	for {
-		if _, err := m.Sync(ctx, &applied); err != nil && ctx.Err() == nil {
+		if err := m.Sync(ctx, &applied); err != nil && ctx.Err() == nil {
 			m.logf("WireGuard network sync failed: %v", err)
 		}
 		select {
@@ -201,6 +198,9 @@ func (m Manager) Apply(ctx context.Context, config *nodepb.NetworkConfig) error 
 	if _, err := m.Commands.Run(ctx, nil, "ip", "link", "set", "dev", Interface, "mtu", strconv.Itoa(int(config.GetMtu())), "up"); err != nil {
 		return fmt.Errorf("bring up %s: %w", Interface, err)
 	}
+	if err := m.applyFirewall(ctx, config.GetAllowedPorts()); err != nil {
+		return err
+	}
 	data, err := protojson.Marshal(config)
 	if err != nil {
 		return err
@@ -234,25 +234,39 @@ func (m Manager) InstallUnit(ctx context.Context, unitPath, brimble string) erro
 	return err
 }
 
+// tools are the programs the network needs, with the Debian/Ubuntu package that provides each.
+var tools = []struct{ command, pkg string }{{"wg", "wireguard-tools"}, {"iptables-restore", "iptables"}}
+
 func (m Manager) ensureTools(ctx context.Context) error {
-	if _, err := m.Commands.Run(ctx, nil, "wg", "--version"); err == nil {
+	missing := m.missingPackages(ctx)
+	if len(missing) == 0 {
 		return nil
 	}
 	if _, err := m.Commands.Run(ctx, nil, "apt-get", "--version"); err != nil {
-		return errors.New("wireguard-tools is not installed and apt-get is unavailable: install the `wg` tool and retry")
+		return fmt.Errorf("%s not installed and apt-get is unavailable: install it and retry", strings.Join(missing, " and "))
 	}
 	for _, args := range [][]string{
 		{"DEBIAN_FRONTEND=noninteractive", "apt-get", "update"},
-		{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--no-install-recommends", "wireguard-tools"},
+		append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--no-install-recommends"}, missing...),
 	} {
 		if _, err := m.Commands.Run(ctx, nil, "env", args...); err != nil {
-			return fmt.Errorf("install wireguard-tools: %w", err)
+			return fmt.Errorf("install %s: %w", strings.Join(missing, " and "), err)
 		}
 	}
-	if _, err := m.Commands.Run(ctx, nil, "wg", "--version"); err != nil {
-		return errors.New("wireguard-tools was installed but `wg` still does not run")
+	if still := m.missingPackages(ctx); len(still) > 0 {
+		return fmt.Errorf("%s was installed but its tool still does not run", strings.Join(still, " and "))
 	}
 	return nil
+}
+
+func (m Manager) missingPackages(ctx context.Context) []string {
+	var missing []string
+	for _, tool := range tools {
+		if _, err := m.Commands.Run(ctx, nil, tool.command, "--version"); err != nil {
+			missing = append(missing, tool.pkg)
+		}
+	}
+	return missing
 }
 
 func (m Manager) dir() string {
@@ -279,6 +293,9 @@ func checkConfig(config *nodepb.NetworkConfig) (netip.Prefix, error) {
 	}
 	if mtu := config.GetMtu(); mtu < 1280 || mtu > 9000 {
 		return netip.Prefix{}, errors.New("the MTU must be 1280..9000")
+	}
+	if err := checkPorts(config.GetAllowedPorts()); err != nil {
+		return netip.Prefix{}, err
 	}
 	for _, peer := range config.GetPeers() {
 		if !base64Key.MatchString(peer.GetPublicKey()) {

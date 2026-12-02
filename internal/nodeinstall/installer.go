@@ -31,6 +31,13 @@ type Installer struct {
 	Fetcher  Fetcher
 	Options  Options
 	Poll     time.Duration
+	// Peers reports what this node's WireGuard sees of the other nodes, sent with every health report.
+	Peers PeerReporter
+}
+
+// PeerReporter is the WireGuard network (nodenetwork.Manager implements it).
+type PeerReporter interface {
+	PeerStatus(ctx context.Context) ([]*nodepb.WireGuardPeerStatus, error)
 }
 
 type installation struct {

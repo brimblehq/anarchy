@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,12 +22,14 @@ type call struct {
 
 func (c call) String() string { return strings.TrimSpace(c.name + " " + strings.Join(c.args, " ")) }
 
-// machine fakes the commands a real host would run. hasInterface, hasWG and hasApt describe its starting state.
+// machine fakes the commands a real host would run. The has fields describe its starting state.
 type machine struct {
 	calls        []call
 	hasInterface bool
 	hasWG        bool
+	hasIPTables  bool
 	hasApt       bool
+	hasJump      bool
 }
 
 func (m *machine) Run(_ context.Context, input []byte, name string, args ...string) ([]byte, error) {
@@ -36,12 +39,22 @@ func (m *machine) Run(_ context.Context, input []byte, name string, args ...stri
 		if !m.hasWG {
 			return nil, errors.New("wg: not found")
 		}
+	case name == "iptables-restore" && len(args) == 1 && args[0] == "--version":
+		if !m.hasIPTables {
+			return nil, errors.New("iptables-restore: not found")
+		}
+	case name == "iptables" && slices.Contains(args, "-C"):
+		if !m.hasJump {
+			return nil, errors.New("iptables: Bad rule")
+		}
+	case name == "iptables" && slices.Contains(args, "-I"):
+		m.hasJump = true
 	case name == "apt-get":
 		if !m.hasApt {
 			return nil, errors.New("apt-get: not found")
 		}
 	case name == "env" && strings.Contains(strings.Join(args, " "), "install -y"):
-		m.hasWG = true
+		m.hasWG, m.hasIPTables = true, true
 	case name == "ip" && len(args) >= 2 && args[0] == "link" && args[1] == "show":
 		if !m.hasInterface {
 			return nil, errors.New("Device \"wg0\" does not exist.")
@@ -72,9 +85,11 @@ func (a *agent) GetNetwork(context.Context, *nodepb.GetNetworkRequest, ...grpc.C
 var peerKey = base64.StdEncoding.EncodeToString([]byte(strings.Repeat("p", 32)))
 
 func config() *nodepb.NetworkConfig {
-	return &nodepb.NetworkConfig{Enabled: true, Address: "100.96.0.2/16", ListenPort: 51820, Mtu: 1420, Peers: []*nodepb.WireGuardPeer{
-		{PublicKey: peerKey, Endpoint: "203.0.113.10:51820", AllowedIps: []string{"100.96.0.1/32"}},
-	}}
+	return &nodepb.NetworkConfig{
+		Address: "100.96.0.2/16", ListenPort: 51820, Mtu: 1420,
+		Peers:        []*nodepb.WireGuardPeer{{PublicKey: peerKey, Endpoint: "203.0.113.10:51820", AllowedIps: []string{"100.96.0.1/32"}}},
+		AllowedPorts: []*nodepb.PortRange{{Protocol: "tcp", First: 6443, Last: 6443}, {Protocol: "udp", First: 8472, Last: 8472}},
+	}
 }
 
 func newManager(t *testing.T, m *machine, a *agent) Manager {
@@ -99,25 +114,29 @@ func TestKeyIsCreatedOnceAndOnlyThePublicHalfIsReturned(t *testing.T) {
 }
 
 func TestApplyCreatesTheInterfaceAndKeepsTheKeyOffTheCommandLine(t *testing.T) {
-	m := &machine{hasWG: true}
+	m := &machine{hasWG: true, hasIPTables: true}
 	manager := newManager(t, m, &agent{})
 	if err := manager.Apply(context.Background(), config()); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
 		"wg --version",
+		"iptables-restore --version",
 		"ip link show dev wg0",
 		"ip link add dev wg0 type wireguard",
 		"ip address replace 100.96.0.2/16 dev wg0",
 		"wg syncconf wg0 /dev/stdin",
 		"ip link set dev wg0 mtu 1420 up",
+		"iptables-restore -w --noflush",
+		"iptables -w -C INPUT -i wg0 -j BRIMBLE-WG0",
+		"iptables -w -I INPUT 1 -i wg0 -j BRIMBLE-WG0",
 	}
 	if got := m.commands(); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("commands:\n%s", strings.Join(got, "\n"))
 	}
 	stored, _ := os.ReadFile(filepath.Join(manager.Dir, keyFile))
 	private := strings.TrimSpace(string(stored))
-	conf := m.calls[4].input
+	conf := m.calls[5].input
 	for _, line := range []string{"PrivateKey = " + private, "ListenPort = 51820", "PublicKey = " + peerKey, "Endpoint = 203.0.113.10:51820", "AllowedIPs = 100.96.0.1/32", "PersistentKeepalive = 25"} {
 		if !strings.Contains(conf, line) {
 			t.Fatalf("configuration lacks %q:\n%s", line, conf)
@@ -136,12 +155,19 @@ func TestApplyInstallsWireGuardToolsWhenMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(m.commands(), "\n")
-	if !strings.Contains(joined, "env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wireguard-tools") {
-		t.Fatalf("wireguard-tools was not installed:\n%s", joined)
+	if !strings.Contains(joined, "env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wireguard-tools iptables") {
+		t.Fatalf("wireguard-tools and iptables were not installed:\n%s", joined)
+	}
+	m = &machine{hasApt: true, hasInterface: true, hasWG: true}
+	if err := newManager(t, m, &agent{}).Apply(context.Background(), config()); err != nil {
+		t.Fatal(err)
+	}
+	if joined := strings.Join(m.commands(), "\n"); !strings.Contains(joined, "--no-install-recommends iptables\n") {
+		t.Fatalf("only the missing package should be installed:\n%s", joined)
 	}
 	m = &machine{}
-	if err := newManager(t, m, &agent{}).Apply(context.Background(), config()); err == nil || !strings.Contains(err.Error(), "install the `wg` tool") {
-		t.Fatalf("missing wg without apt: %v", err)
+	if err := newManager(t, m, &agent{}).Apply(context.Background(), config()); err == nil || !strings.Contains(err.Error(), "wireguard-tools and iptables not installed") {
+		t.Fatalf("missing tools without apt: %v", err)
 	}
 }
 
@@ -154,9 +180,13 @@ func TestApplyRefusesConfigurationThatCouldInjectLines(t *testing.T) {
 		"bad address":         func(c *nodepb.NetworkConfig) { c.Address = "100.96.0.2" },
 		"port out of range":   func(c *nodepb.NetworkConfig) { c.ListenPort = 70000 },
 		"mtu out of range":    func(c *nodepb.NetworkConfig) { c.Mtu = 100 },
+		"protocol injection":  func(c *nodepb.NetworkConfig) { c.AllowedPorts[0].Protocol = "tcp -j ACCEPT\n-A INPUT" },
+		"icmp port range":     func(c *nodepb.NetworkConfig) { c.AllowedPorts[0].Protocol = "icmp" },
+		"reversed ports":      func(c *nodepb.NetworkConfig) { c.AllowedPorts[0].First, c.AllowedPorts[0].Last = 9000, 8000 },
+		"port zero":           func(c *nodepb.NetworkConfig) { c.AllowedPorts[0].First = 0 },
 	} {
 		t.Run(name, func(t *testing.T) {
-			m := &machine{hasWG: true}
+			m := &machine{hasWG: true, hasIPTables: true}
 			bad := config()
 			spoil(bad)
 			if err := newManager(t, m, &agent{}).Apply(context.Background(), bad); err == nil || len(m.calls) != 0 {
@@ -167,35 +197,34 @@ func TestApplyRefusesConfigurationThatCouldInjectLines(t *testing.T) {
 }
 
 func TestSyncAppliesOnlyChanges(t *testing.T) {
-	m := &machine{hasWG: true, hasInterface: true}
+	m := &machine{hasWG: true, hasIPTables: true, hasInterface: true}
 	a := &agent{config: config()}
 	manager := newManager(t, m, a)
 	var applied string
-	enabled, err := manager.Sync(context.Background(), &applied)
-	if err != nil || !enabled || len(m.calls) == 0 {
-		t.Fatalf("first sync: %v %v %d", enabled, err, len(m.calls))
+	if err := manager.Sync(context.Background(), &applied); err != nil || len(m.calls) == 0 {
+		t.Fatalf("first sync: %v %d", err, len(m.calls))
 	}
 	m.calls = nil
-	if _, err := manager.Sync(context.Background(), &applied); err != nil || len(m.calls) != 0 {
+	if err := manager.Sync(context.Background(), &applied); err != nil || len(m.calls) != 0 {
 		t.Fatalf("an unchanged network was reapplied: %v", m.commands())
 	}
 	a.config.Peers = append(a.config.Peers, &nodepb.WireGuardPeer{PublicKey: peerKey, Endpoint: "203.0.113.11:51820", AllowedIps: []string{"100.96.0.3/32"}})
-	if _, err := manager.Sync(context.Background(), &applied); err != nil || len(m.calls) == 0 {
+	if err := manager.Sync(context.Background(), &applied); err != nil || len(m.calls) == 0 {
 		t.Fatalf("a new peer was not applied: %v", err)
 	}
 	a.config = &nodepb.NetworkConfig{}
 	m.calls = nil
-	if enabled, err := manager.Sync(context.Background(), &applied); enabled || err != nil || len(m.calls) != 0 {
-		t.Fatalf("provider network: %v %v %v", enabled, err, m.commands())
+	if err := manager.Sync(context.Background(), &applied); err == nil || len(m.calls) != 0 {
+		t.Fatalf("an empty network was applied: %v %v", err, m.commands())
 	}
 	a.err = errors.New("unavailable")
-	if _, err := manager.Sync(context.Background(), &applied); err == nil {
+	if err := manager.Sync(context.Background(), &applied); err == nil {
 		t.Fatal("a failed call was not reported")
 	}
 }
 
 func TestUpRestoresTheSavedNetworkAndUnitRunsItBeforeK3s(t *testing.T) {
-	m := &machine{hasWG: true, hasInterface: true}
+	m := &machine{hasWG: true, hasIPTables: true, hasInterface: true}
 	manager := newManager(t, m, &agent{})
 	if err := manager.Up(context.Background()); err != nil || len(m.calls) != 0 {
 		t.Fatalf("nothing saved yet: %v %v", err, m.commands())

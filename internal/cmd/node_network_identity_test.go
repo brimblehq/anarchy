@@ -28,20 +28,15 @@ func TestNetworkIdentityForManagedAndOwnMachines(t *testing.T) {
 	}
 }
 
-type disabledNetwork struct{ called bool }
+type emptyNetwork struct{}
 
-func (a *disabledNetwork) GetNetwork(context.Context, *nodepb.GetNetworkRequest, ...grpc.CallOption) (*nodepb.NetworkConfig, error) {
-	a.called = true
+func (emptyNetwork) GetNetwork(context.Context, *nodepb.GetNetworkRequest, ...grpc.CallOption) (*nodepb.NetworkConfig, error) {
 	return &nodepb.NetworkConfig{}, nil
 }
 
-func TestClusterDecidesWhetherToJoinWireGuard(t *testing.T) {
-	agent := &disabledNetwork{}
-	// No Commands are supplied: a disabled network must return without changing the host or installing a unit.
-	if err := joinNetwork(context.Background(), nodenetwork.Manager{Agent: agent}); err != nil {
-		t.Fatal(err)
-	}
-	if !agent.called {
-		t.Fatal("the cluster was not asked for its network")
+func TestJoinNetworkStopsOnANetworkItCannotApply(t *testing.T) {
+	// No Commands are supplied: a network that fails its checks must stop the install before touching the host.
+	if err := joinNetwork(context.Background(), nodenetwork.Manager{Agent: emptyNetwork{}, Dir: t.TempDir()}); err == nil {
+		t.Fatal("an empty network was accepted")
 	}
 }

@@ -78,15 +78,18 @@ func newNodeInstallCmd() *cobra.Command {
 		client := nodepb.NewNodeAgentClient(conn)
 		network.Agent = client
 		registrationCtx, cancel := context.WithTimeout(cmd.Context(), 15*time.Minute)
-		err = nodeinstall.Register(registrationCtx, client, nodeinstall.LocalProbe{}, options, version)
+		warnings, err := nodeinstall.Register(registrationCtx, client, nodeinstall.LocalProbe{}, options, version)
 		cancel()
 		if err != nil {
 			return err
 		}
+		for _, warning := range warnings {
+			fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", warning)
+		}
 		if err := joinNetwork(cmd.Context(), network); err != nil {
 			return err
 		}
-		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options}
+		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options, Peers: network}
 		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
 		manager := nodecomponents.RuntimeComponents{DNS: nodecomponents.Manager{Kubectl: kubectl}, Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry}, Scaling: nodescaling.Manager{Kubectl: kubectl, Config: scaling}}
 		// Control planes also take the encrypted etcd snapshots the cluster service schedules (BRI-792).

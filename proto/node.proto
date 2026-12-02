@@ -24,15 +24,15 @@ service NodeAgent {
   rpc GetSnapshotTask (GetSnapshotTaskRequest) returns (SnapshotTask) {}
   // ReportSnapshot says how a snapshot task ended. Safe to repeat.
   rpc ReportSnapshot (ReportSnapshotRequest) returns (ReportSnapshotResponse) {}
-  // GetNetwork returns this node's WireGuard configuration for clusters on a Brimble-managed private network, or
-  // enabled=false. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
+  // GetNetwork returns this node's WireGuard configuration. Every cluster runs on its own Brimble-managed WireGuard
+  // network. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
   rpc GetNetwork (GetNetworkRequest) returns (NetworkConfig) {}
 }
 
 message EnrollRequest {
   // The hostname, which becomes the Kubernetes node name.
   string node_name = 1;
-  // Required: bring-your-own clusters use the WireGuard network.
+  // Required: every cluster runs on its WireGuard network.
   string wireguard_public_key = 2;
   string wireguard_endpoint = 3;
 }
@@ -50,12 +50,23 @@ message EnrollResponse {
 message GetNetworkRequest {}
 
 message NetworkConfig {
-  bool enabled = 1;
+  reserved 1;
+  reserved "enabled";
   // This node's private address with the network's prefix length, e.g. "100.96.0.2/16".
   string address = 2;
   int32 listen_port = 3;
   int32 mtu = 4;
   repeated WireGuardPeer peers = 5;
+  // The only ports peers may open on this node through the WireGuard interface. Drop everything else arriving on it.
+  repeated PortRange allowed_ports = 6;
+}
+
+message PortRange {
+  // tcp or udp
+  string protocol = 1;
+  int32 first = 2;
+  // Equal to first for a single port.
+  int32 last = 3;
 }
 
 message WireGuardPeer {
@@ -109,15 +120,18 @@ message RegisterRequest {
   string arch = 2;
   string cli_version = 3;
   Preflight preflight = 4;
-  // WireGuard public key (base64) the machine generated; its private key never leaves the machine.
+  // Required: the WireGuard public key (base64) the machine generated; its private key never leaves the machine.
   string wireguard_public_key = 5;
-  // host:port other nodes can reach this machine's WireGuard on (UDP).
+  // host:port other nodes can reach this machine's WireGuard on (UDP). Bring-your-own machines only: a machine Core
+  // created is reached on the public IP Core recorded.
   string wireguard_endpoint = 6;
 }
 
 message RegisterResponse {
   string cluster_id = 1;
   string machine_id = 2;
+  // Problems the machine can still run with, for the installer to show, e.g. a private WireGuard endpoint.
+  repeated string warnings = 3;
 }
 
 message GetAssignmentRequest {}
@@ -220,6 +234,17 @@ message Health {
   // Servers: etcd membership as this server sees it, and the cluster CA certificate (public, PEM).
   repeated EtcdMember etcd_members = 3;
   string ca_certificate = 4;
+  // What this node's WireGuard sees of each peer, so the cluster service can tell which nodes can't reach each other
+  // and learn the public address of a peer behind NAT.
+  repeated WireGuardPeerStatus wireguard_peers = 5;
+}
+
+message WireGuardPeerStatus {
+  string public_key = 1;
+  // Unix seconds of the last completed handshake; 0 if there has been none.
+  int64 latest_handshake = 2;
+  // host:port this node last received the peer's packets from; empty if none yet.
+  string endpoint = 3;
 }
 
 message ReportRequest {

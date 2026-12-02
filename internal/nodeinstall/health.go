@@ -38,6 +38,19 @@ type nodeView struct {
 	} `json:"status"`
 }
 
+// peerStatus is best effort, like the rest of the health report. A node that sends no peers is one the cluster service
+// says nothing about, rather than blaming every peer.
+func (i Installer) peerStatus(ctx context.Context) []*nodepb.WireGuardPeerStatus {
+	if i.Peers == nil {
+		return nil
+	}
+	peers, err := i.Peers.PeerStatus(ctx)
+	if err != nil {
+		return nil
+	}
+	return peers
+}
+
 func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	health := &nodepb.Health{}
 	data, err := os.ReadFile(i.Files.Path(IntentPath))
@@ -75,6 +88,7 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 			}
 		}
 	}
+	health.WireguardPeers = i.peerStatus(ctx)
 	if record.Role == Worker {
 		return health, nil
 	}
