@@ -1724,7 +1724,11 @@ type WireGuardPeerStatus struct {
 	// Unix seconds of the last completed handshake; 0 if there has been none.
 	LatestHandshake int64 `protobuf:"varint,2,opt,name=latest_handshake,json=latestHandshake,proto3" json:"latest_handshake,omitempty"`
 	// host:port this node last received the peer's packets from; empty if none yet.
-	Endpoint      string `protobuf:"bytes,3,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
+	Endpoint string `protobuf:"bytes,3,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
+	// Bytes received from and sent to the peer since wg0 came up. Keepalives make received bytes grow every 25
+	// seconds, so a fresh handshake with received bytes that stopped growing is a tunnel that only works one way.
+	ReceivedBytes int64 `protobuf:"varint,4,opt,name=received_bytes,json=receivedBytes,proto3" json:"received_bytes,omitempty"`
+	SentBytes     int64 `protobuf:"varint,5,opt,name=sent_bytes,json=sentBytes,proto3" json:"sent_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1778,6 +1782,20 @@ func (x *WireGuardPeerStatus) GetEndpoint() string {
 		return x.Endpoint
 	}
 	return ""
+}
+
+func (x *WireGuardPeerStatus) GetReceivedBytes() int64 {
+	if x != nil {
+		return x.ReceivedBytes
+	}
+	return 0
+}
+
+func (x *WireGuardPeerStatus) GetSentBytes() int64 {
+	if x != nil {
+		return x.SentBytes
+	}
+	return 0
 }
 
 type ReportRequest struct {
@@ -2160,12 +2178,15 @@ const file_node_proto_rawDesc = "" +
 	"\x05ready\x18\x02 \x01(\bR\x05ready\x12:\n" +
 	"\fetcd_members\x18\x03 \x03(\v2\x17.clusternode.EtcdMemberR\vetcdMembers\x12%\n" +
 	"\x0eca_certificate\x18\x04 \x01(\tR\rcaCertificate\x12I\n" +
-	"\x0fwireguard_peers\x18\x05 \x03(\v2 .clusternode.WireGuardPeerStatusR\x0ewireguardPeers\"{\n" +
+	"\x0fwireguard_peers\x18\x05 \x03(\v2 .clusternode.WireGuardPeerStatusR\x0ewireguardPeers\"\xc1\x01\n" +
 	"\x13WireGuardPeerStatus\x12\x1d\n" +
 	"\n" +
 	"public_key\x18\x01 \x01(\tR\tpublicKey\x12)\n" +
 	"\x10latest_handshake\x18\x02 \x01(\x03R\x0flatestHandshake\x12\x1a\n" +
-	"\bendpoint\x18\x03 \x01(\tR\bendpoint\"\xfe\x01\n" +
+	"\bendpoint\x18\x03 \x01(\tR\bendpoint\x12%\n" +
+	"\x0ereceived_bytes\x18\x04 \x01(\x03R\rreceivedBytes\x12\x1d\n" +
+	"\n" +
+	"sent_bytes\x18\x05 \x01(\x03R\tsentBytes\"\xfe\x01\n" +
 	"\rReportRequest\x12-\n" +
 	"\x12telemetry_revision\x18\x06 \x01(\x03R\x11telemetryRevision\x12#\n" +
 	"\rassignment_id\x18\x01 \x01(\tR\fassignmentId\x12\x16\n" +

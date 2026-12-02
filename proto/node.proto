@@ -245,6 +245,10 @@ message WireGuardPeerStatus {
   int64 latest_handshake = 2;
   // host:port this node last received the peer's packets from; empty if none yet.
   string endpoint = 3;
+  // Bytes received from and sent to the peer since wg0 came up. Keepalives make received bytes grow every 25
+  // seconds, so a fresh handshake with received bytes that stopped growing is a tunnel that only works one way.
+  int64 received_bytes = 4;
+  int64 sent_bytes = 5;
 }
 
 message ReportRequest {
