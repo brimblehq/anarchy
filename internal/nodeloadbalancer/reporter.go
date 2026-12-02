@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	pollInterval = 30 * time.Second
-	maxServices  = 256
-	maxPages     = 128
+	pollInterval          = 30 * time.Second
+	unimplementedInterval = 10 * time.Minute
+	maxServices           = 256
+	maxPages              = 128
 )
 
 type serviceReader interface {
@@ -33,11 +34,13 @@ type Reporter struct {
 	Logf    func(string, ...any)
 }
 
-// An old or unconfigured Heracle does not own ServiceLB, so don't retry its RPC.
 func (r Reporter) Run(ctx context.Context) {
-	ticker := time.NewTicker(pollInterval)
-	defer ticker.Stop()
+	r.run(ctx, waitForPoll)
+}
+
+func (r Reporter) run(ctx context.Context, wait func(context.Context, time.Duration) bool) {
 	var acknowledged string
+	delay := pollInterval
 	for {
 		if ctx.Err() != nil {
 			return
@@ -46,18 +49,29 @@ func (r Reporter) Run(ctx context.Context) {
 		revision, err := r.report(pollCtx, acknowledged)
 		cancel()
 		if status.Code(err) == codes.Unimplemented {
-			return
+			// A newer or reconfigured Heracle can enable reporting without a node restart.
+			delay = unimplementedInterval
 		}
 		if err == nil {
 			acknowledged = revision
+			delay = pollInterval
 		} else if ctx.Err() == nil && r.Logf != nil {
 			r.Logf("report load balancer services: %v", err)
 		}
-		select {
-		case <-ctx.Done():
+		if !wait(ctx, delay) {
 			return
-		case <-ticker.C:
 		}
+	}
+}
+
+func waitForPoll(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 

@@ -3,9 +3,46 @@ package nodeloadbalancer
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/brimblehq/anarchy/internal/nodepb"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
+
+type reporterResponses []codes.Code
+
+func (a *reporterResponses) ReportLoadBalancerServices(_ context.Context, snapshot *nodepb.LoadBalancerServiceSnapshot, _ ...grpc.CallOption) (*nodepb.LoadBalancerServiceReceipt, error) {
+	if len(*a) == 0 {
+		return nil, fmt.Errorf("unexpected inventory report")
+	}
+	code := (*a)[0]
+	*a = (*a)[1:]
+	if code != codes.OK {
+		return nil, status.Error(code, "test report response")
+	}
+	return &nodepb.LoadBalancerServiceReceipt{ResourceVersion: snapshot.GetResourceVersion()}, nil
+}
+
+func TestReporterBacksOffUntilHeracleAcceptsReports(t *testing.T) {
+	const page = `{"metadata":{"resourceVersion":"50"},"items":[]}`
+	pages := &servicePages{pages: []string{page, page, page, page}}
+	responses := reporterResponses{codes.Unimplemented, codes.Unimplemented, codes.Unavailable, codes.OK}
+	reporter := Reporter{Kubectl: pages, Agent: &responses}
+	var delays []time.Duration
+	reporter.run(context.Background(), func(_ context.Context, delay time.Duration) bool {
+		delays = append(delays, delay)
+		return len(delays) < 4
+	})
+	want := []time.Duration{10 * time.Minute, 10 * time.Minute, 10 * time.Minute, 30 * time.Second}
+	if !slices.Equal(delays, want) || len(responses) != 0 {
+		t.Fatalf("delays = %v, outstanding responses = %v, want delays %v", delays, responses, want)
+	}
+}
 
 type servicePages struct {
 	pages []string
