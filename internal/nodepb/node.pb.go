@@ -70,7 +70,7 @@ func (x Assignment_Action) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Assignment_Action.Descriptor instead.
 func (Assignment_Action) EnumDescriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{12, 0}
+	return file_node_proto_rawDescGZIP(), []int{13, 0}
 }
 
 type GetSnapshotTaskRequest struct {
@@ -777,12 +777,16 @@ type InstallPlan struct {
 	DedicatedControlPlane bool              `protobuf:"varint,22,opt,name=dedicated_control_plane,json=dedicatedControlPlane,proto3" json:"dedicated_control_plane,omitempty"`
 	ControlPlanes         int32             `protobuf:"varint,23,opt,name=control_planes,json=controlPlanes,proto3" json:"control_planes,omitempty"`
 	// Fully qualified provider id from core; never infer it from a provider name.
-	ProviderId    string `protobuf:"bytes,24,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
-	PodCidr       string `protobuf:"bytes,25,opt,name=pod_cidr,json=podCidr,proto3" json:"pod_cidr,omitempty"`
-	ServiceCidr   string `protobuf:"bytes,26,opt,name=service_cidr,json=serviceCidr,proto3" json:"service_cidr,omitempty"`
-	CiliumMtu     uint32 `protobuf:"varint,27,opt,name=cilium_mtu,json=ciliumMtu,proto3" json:"cilium_mtu,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ProviderId  string `protobuf:"bytes,24,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	PodCidr     string `protobuf:"bytes,25,opt,name=pod_cidr,json=podCidr,proto3" json:"pod_cidr,omitempty"`
+	ServiceCidr string `protobuf:"bytes,26,opt,name=service_cidr,json=serviceCidr,proto3" json:"service_cidr,omitempty"`
+	CiliumMtu   uint32 `protobuf:"varint,27,opt,name=cilium_mtu,json=ciliumMtu,proto3" json:"cilium_mtu,omitempty"`
+	// Secret-bearing block: only the assigned components server receives it, over TLS.
+	Telemetry         *TelemetryConfig `protobuf:"bytes,28,opt,name=telemetry,proto3" json:"telemetry,omitempty"`
+	RemoveComponents  []string         `protobuf:"bytes,29,rep,name=remove_components,json=removeComponents,proto3" json:"remove_components,omitempty"`
+	TelemetryRevision int64            `protobuf:"varint,30,opt,name=telemetry_revision,json=telemetryRevision,proto3" json:"telemetry_revision,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *InstallPlan) Reset() {
@@ -1004,6 +1008,103 @@ func (x *InstallPlan) GetCiliumMtu() uint32 {
 	return 0
 }
 
+func (x *InstallPlan) GetTelemetry() *TelemetryConfig {
+	if x != nil {
+		return x.Telemetry
+	}
+	return nil
+}
+
+func (x *InstallPlan) GetRemoveComponents() []string {
+	if x != nil {
+		return x.RemoveComponents
+	}
+	return nil
+}
+
+func (x *InstallPlan) GetTelemetryRevision() int64 {
+	if x != nil {
+		return x.TelemetryRevision
+	}
+	return 0
+}
+
+type TelemetryConfig struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Tenant          string                 `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	MetricsEndpoint string                 `protobuf:"bytes,2,opt,name=metrics_endpoint,json=metricsEndpoint,proto3" json:"metrics_endpoint,omitempty"`
+	LogsEndpoint    string                 `protobuf:"bytes,3,opt,name=logs_endpoint,json=logsEndpoint,proto3" json:"logs_endpoint,omitempty"`
+	MetricsToken    string                 `protobuf:"bytes,4,opt,name=metrics_token,json=metricsToken,proto3" json:"metrics_token,omitempty"`
+	LogsToken       string                 `protobuf:"bytes,5,opt,name=logs_token,json=logsToken,proto3" json:"logs_token,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *TelemetryConfig) Reset() {
+	*x = TelemetryConfig{}
+	mi := &file_node_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TelemetryConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TelemetryConfig) ProtoMessage() {}
+
+func (x *TelemetryConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_node_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TelemetryConfig.ProtoReflect.Descriptor instead.
+func (*TelemetryConfig) Descriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *TelemetryConfig) GetTenant() string {
+	if x != nil {
+		return x.Tenant
+	}
+	return ""
+}
+
+func (x *TelemetryConfig) GetMetricsEndpoint() string {
+	if x != nil {
+		return x.MetricsEndpoint
+	}
+	return ""
+}
+
+func (x *TelemetryConfig) GetLogsEndpoint() string {
+	if x != nil {
+		return x.LogsEndpoint
+	}
+	return ""
+}
+
+func (x *TelemetryConfig) GetMetricsToken() string {
+	if x != nil {
+		return x.MetricsToken
+	}
+	return ""
+}
+
+func (x *TelemetryConfig) GetLogsToken() string {
+	if x != nil {
+		return x.LogsToken
+	}
+	return ""
+}
+
 type Assignment struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	Action            Assignment_Action      `protobuf:"varint,1,opt,name=action,proto3,enum=clusternode.Assignment_Action" json:"action,omitempty"`
@@ -1015,7 +1116,7 @@ type Assignment struct {
 
 func (x *Assignment) Reset() {
 	*x = Assignment{}
-	mi := &file_node_proto_msgTypes[12]
+	mi := &file_node_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1027,7 +1128,7 @@ func (x *Assignment) String() string {
 func (*Assignment) ProtoMessage() {}
 
 func (x *Assignment) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[12]
+	mi := &file_node_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1040,7 +1141,7 @@ func (x *Assignment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Assignment.ProtoReflect.Descriptor instead.
 func (*Assignment) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{12}
+	return file_node_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Assignment) GetAction() Assignment_Action {
@@ -1075,7 +1176,7 @@ type EtcdMember struct {
 
 func (x *EtcdMember) Reset() {
 	*x = EtcdMember{}
-	mi := &file_node_proto_msgTypes[13]
+	mi := &file_node_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1087,7 +1188,7 @@ func (x *EtcdMember) String() string {
 func (*EtcdMember) ProtoMessage() {}
 
 func (x *EtcdMember) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[13]
+	mi := &file_node_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1100,7 +1201,7 @@ func (x *EtcdMember) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EtcdMember.ProtoReflect.Descriptor instead.
 func (*EtcdMember) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{13}
+	return file_node_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *EtcdMember) GetName() string {
@@ -1137,7 +1238,7 @@ type Health struct {
 
 func (x *Health) Reset() {
 	*x = Health{}
-	mi := &file_node_proto_msgTypes[14]
+	mi := &file_node_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1149,7 +1250,7 @@ func (x *Health) String() string {
 func (*Health) ProtoMessage() {}
 
 func (x *Health) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[14]
+	mi := &file_node_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1162,7 +1263,7 @@ func (x *Health) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Health.ProtoReflect.Descriptor instead.
 func (*Health) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{14}
+	return file_node_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Health) GetK3SVersion() string {
@@ -1194,8 +1295,9 @@ func (x *Health) GetCaCertificate() string {
 }
 
 type ReportRequest struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	AssignmentId string                 `protobuf:"bytes,1,opt,name=assignment_id,json=assignmentId,proto3" json:"assignment_id,omitempty"`
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	TelemetryRevision int64                  `protobuf:"varint,6,opt,name=telemetry_revision,json=telemetryRevision,proto3" json:"telemetry_revision,omitempty"`
+	AssignmentId      string                 `protobuf:"bytes,1,opt,name=assignment_id,json=assignmentId,proto3" json:"assignment_id,omitempty"`
 	// running, succeeded, failed; empty for a heartbeat.
 	Status string  `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	Detail string  `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
@@ -1208,7 +1310,7 @@ type ReportRequest struct {
 
 func (x *ReportRequest) Reset() {
 	*x = ReportRequest{}
-	mi := &file_node_proto_msgTypes[15]
+	mi := &file_node_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1220,7 +1322,7 @@ func (x *ReportRequest) String() string {
 func (*ReportRequest) ProtoMessage() {}
 
 func (x *ReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[15]
+	mi := &file_node_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1233,7 +1335,14 @@ func (x *ReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportRequest.ProtoReflect.Descriptor instead.
 func (*ReportRequest) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{15}
+	return file_node_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ReportRequest) GetTelemetryRevision() int64 {
+	if x != nil {
+		return x.TelemetryRevision
+	}
+	return 0
 }
 
 func (x *ReportRequest) GetAssignmentId() string {
@@ -1273,6 +1382,7 @@ func (x *ReportRequest) GetComponents() []*ComponentStatus {
 
 type ComponentStatus struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Removed       bool                   `protobuf:"varint,6,opt,name=removed,proto3" json:"removed,omitempty"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Version       string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
 	Image         string                 `protobuf:"bytes,3,opt,name=image,proto3" json:"image,omitempty"`
@@ -1284,7 +1394,7 @@ type ComponentStatus struct {
 
 func (x *ComponentStatus) Reset() {
 	*x = ComponentStatus{}
-	mi := &file_node_proto_msgTypes[16]
+	mi := &file_node_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1296,7 +1406,7 @@ func (x *ComponentStatus) String() string {
 func (*ComponentStatus) ProtoMessage() {}
 
 func (x *ComponentStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[16]
+	mi := &file_node_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1309,7 +1419,14 @@ func (x *ComponentStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComponentStatus.ProtoReflect.Descriptor instead.
 func (*ComponentStatus) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{16}
+	return file_node_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ComponentStatus) GetRemoved() bool {
+	if x != nil {
+		return x.Removed
+	}
+	return false
 }
 
 func (x *ComponentStatus) GetName() string {
@@ -1357,7 +1474,7 @@ type ReportResponse struct {
 
 func (x *ReportResponse) Reset() {
 	*x = ReportResponse{}
-	mi := &file_node_proto_msgTypes[17]
+	mi := &file_node_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1369,7 +1486,7 @@ func (x *ReportResponse) String() string {
 func (*ReportResponse) ProtoMessage() {}
 
 func (x *ReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[17]
+	mi := &file_node_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1382,7 +1499,7 @@ func (x *ReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportResponse.ProtoReflect.Descriptor instead.
 func (*ReportResponse) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{17}
+	return file_node_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ReportResponse) GetAccepted() bool {
@@ -1449,7 +1566,8 @@ const file_node_proto_rawDesc = "" +
 	"\x03max\x18\x03 \x01(\x05R\x03max\x12#\n" +
 	"\rheadroom_pods\x18\x04 \x01(\x05R\fheadroomPods\x12.\n" +
 	"\x13headroom_cpu_millis\x18\x05 \x01(\x05R\x11headroomCpuMillis\x12.\n" +
-	"\x13headroom_memory_mib\x18\x06 \x01(\x05R\x11headroomMemoryMib\"\xeb\b\n" +
+	"\x13headroom_memory_mib\x18\x06 \x01(\x05R\x11headroomMemoryMib\"\x83\n" +
+	"\n" +
 	"\vInstallPlan\x12#\n" +
 	"\rassignment_id\x18\x01 \x01(\tR\fassignmentId\x12\x14\n" +
 	"\x05phase\x18\x02 \x01(\tR\x05phase\x12\x12\n" +
@@ -1487,10 +1605,20 @@ const file_node_proto_rawDesc = "" +
 	"\bpod_cidr\x18\x19 \x01(\tR\apodCidr\x12!\n" +
 	"\fservice_cidr\x18\x1a \x01(\tR\vserviceCidr\x12\x1d\n" +
 	"\n" +
-	"cilium_mtu\x18\x1b \x01(\rR\tciliumMtu\x1a9\n" +
+	"cilium_mtu\x18\x1b \x01(\rR\tciliumMtu\x12:\n" +
+	"\ttelemetry\x18\x1c \x01(\v2\x1c.clusternode.TelemetryConfigR\ttelemetry\x12+\n" +
+	"\x11remove_components\x18\x1d \x03(\tR\x10removeComponents\x12-\n" +
+	"\x12telemetry_revision\x18\x1e \x01(\x03R\x11telemetryRevision\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe5\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbd\x01\n" +
+	"\x0fTelemetryConfig\x12\x16\n" +
+	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12)\n" +
+	"\x10metrics_endpoint\x18\x02 \x01(\tR\x0fmetricsEndpoint\x12#\n" +
+	"\rlogs_endpoint\x18\x03 \x01(\tR\flogsEndpoint\x12#\n" +
+	"\rmetrics_token\x18\x04 \x01(\tR\fmetricsToken\x12\x1d\n" +
+	"\n" +
+	"logs_token\x18\x05 \x01(\tR\tlogsToken\"\xe5\x01\n" +
 	"\n" +
 	"Assignment\x126\n" +
 	"\x06action\x18\x01 \x01(\x0e2\x1e.clusternode.Assignment.ActionR\x06action\x12.\n" +
@@ -1511,16 +1639,18 @@ const file_node_proto_rawDesc = "" +
 	"k3sVersion\x12\x14\n" +
 	"\x05ready\x18\x02 \x01(\bR\x05ready\x12:\n" +
 	"\fetcd_members\x18\x03 \x03(\v2\x17.clusternode.EtcdMemberR\vetcdMembers\x12%\n" +
-	"\x0eca_certificate\x18\x04 \x01(\tR\rcaCertificate\"\xcf\x01\n" +
-	"\rReportRequest\x12#\n" +
+	"\x0eca_certificate\x18\x04 \x01(\tR\rcaCertificate\"\xfe\x01\n" +
+	"\rReportRequest\x12-\n" +
+	"\x12telemetry_revision\x18\x06 \x01(\x03R\x11telemetryRevision\x12#\n" +
 	"\rassignment_id\x18\x01 \x01(\tR\fassignmentId\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x16\n" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail\x12+\n" +
 	"\x06health\x18\x04 \x01(\v2\x13.clusternode.HealthR\x06health\x12<\n" +
 	"\n" +
 	"components\x18\x05 \x03(\v2\x1c.clusternode.ComponentStatusR\n" +
-	"components\"\x83\x01\n" +
-	"\x0fComponentStatus\x12\x12\n" +
+	"components\"\x9d\x01\n" +
+	"\x0fComponentStatus\x12\x18\n" +
+	"\aremoved\x18\x06 \x01(\bR\aremoved\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x14\n" +
 	"\x05image\x18\x03 \x01(\tR\x05image\x12\x14\n" +
@@ -1548,7 +1678,7 @@ func file_node_proto_rawDescGZIP() []byte {
 }
 
 var file_node_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_node_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_node_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_node_proto_goTypes = []any{
 	(Assignment_Action)(0),         // 0: clusternode.Assignment.Action
 	(*GetSnapshotTaskRequest)(nil), // 1: clusternode.GetSnapshotTaskRequest
@@ -1563,13 +1693,14 @@ var file_node_proto_goTypes = []any{
 	(*Component)(nil),              // 10: clusternode.Component
 	(*NodePool)(nil),               // 11: clusternode.NodePool
 	(*InstallPlan)(nil),            // 12: clusternode.InstallPlan
-	(*Assignment)(nil),             // 13: clusternode.Assignment
-	(*EtcdMember)(nil),             // 14: clusternode.EtcdMember
-	(*Health)(nil),                 // 15: clusternode.Health
-	(*ReportRequest)(nil),          // 16: clusternode.ReportRequest
-	(*ComponentStatus)(nil),        // 17: clusternode.ComponentStatus
-	(*ReportResponse)(nil),         // 18: clusternode.ReportResponse
-	nil,                            // 19: clusternode.InstallPlan.LabelsEntry
+	(*TelemetryConfig)(nil),        // 13: clusternode.TelemetryConfig
+	(*Assignment)(nil),             // 14: clusternode.Assignment
+	(*EtcdMember)(nil),             // 15: clusternode.EtcdMember
+	(*Health)(nil),                 // 16: clusternode.Health
+	(*ReportRequest)(nil),          // 17: clusternode.ReportRequest
+	(*ComponentStatus)(nil),        // 18: clusternode.ComponentStatus
+	(*ReportResponse)(nil),         // 19: clusternode.ReportResponse
+	nil,                            // 20: clusternode.InstallPlan.LabelsEntry
 }
 var file_node_proto_depIdxs = []int32{
 	5,  // 0: clusternode.RegisterRequest.preflight:type_name -> clusternode.Preflight
@@ -1580,27 +1711,28 @@ var file_node_proto_depIdxs = []int32{
 	9,  // 5: clusternode.InstallPlan.etcd_archive:type_name -> clusternode.Artifact
 	10, // 6: clusternode.InstallPlan.components:type_name -> clusternode.Component
 	11, // 7: clusternode.InstallPlan.node_pools:type_name -> clusternode.NodePool
-	19, // 8: clusternode.InstallPlan.labels:type_name -> clusternode.InstallPlan.LabelsEntry
-	0,  // 9: clusternode.Assignment.action:type_name -> clusternode.Assignment.Action
-	12, // 10: clusternode.Assignment.plan:type_name -> clusternode.InstallPlan
-	14, // 11: clusternode.Health.etcd_members:type_name -> clusternode.EtcdMember
-	15, // 12: clusternode.ReportRequest.health:type_name -> clusternode.Health
-	17, // 13: clusternode.ReportRequest.components:type_name -> clusternode.ComponentStatus
-	6,  // 14: clusternode.NodeAgent.Register:input_type -> clusternode.RegisterRequest
-	8,  // 15: clusternode.NodeAgent.GetAssignment:input_type -> clusternode.GetAssignmentRequest
-	16, // 16: clusternode.NodeAgent.Report:input_type -> clusternode.ReportRequest
-	1,  // 17: clusternode.NodeAgent.GetSnapshotTask:input_type -> clusternode.GetSnapshotTaskRequest
-	3,  // 18: clusternode.NodeAgent.ReportSnapshot:input_type -> clusternode.ReportSnapshotRequest
-	7,  // 19: clusternode.NodeAgent.Register:output_type -> clusternode.RegisterResponse
-	13, // 20: clusternode.NodeAgent.GetAssignment:output_type -> clusternode.Assignment
-	18, // 21: clusternode.NodeAgent.Report:output_type -> clusternode.ReportResponse
-	2,  // 22: clusternode.NodeAgent.GetSnapshotTask:output_type -> clusternode.SnapshotTask
-	4,  // 23: clusternode.NodeAgent.ReportSnapshot:output_type -> clusternode.ReportSnapshotResponse
-	19, // [19:24] is the sub-list for method output_type
-	14, // [14:19] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	20, // 8: clusternode.InstallPlan.labels:type_name -> clusternode.InstallPlan.LabelsEntry
+	13, // 9: clusternode.InstallPlan.telemetry:type_name -> clusternode.TelemetryConfig
+	0,  // 10: clusternode.Assignment.action:type_name -> clusternode.Assignment.Action
+	12, // 11: clusternode.Assignment.plan:type_name -> clusternode.InstallPlan
+	15, // 12: clusternode.Health.etcd_members:type_name -> clusternode.EtcdMember
+	16, // 13: clusternode.ReportRequest.health:type_name -> clusternode.Health
+	18, // 14: clusternode.ReportRequest.components:type_name -> clusternode.ComponentStatus
+	6,  // 15: clusternode.NodeAgent.Register:input_type -> clusternode.RegisterRequest
+	8,  // 16: clusternode.NodeAgent.GetAssignment:input_type -> clusternode.GetAssignmentRequest
+	17, // 17: clusternode.NodeAgent.Report:input_type -> clusternode.ReportRequest
+	1,  // 18: clusternode.NodeAgent.GetSnapshotTask:input_type -> clusternode.GetSnapshotTaskRequest
+	3,  // 19: clusternode.NodeAgent.ReportSnapshot:input_type -> clusternode.ReportSnapshotRequest
+	7,  // 20: clusternode.NodeAgent.Register:output_type -> clusternode.RegisterResponse
+	14, // 21: clusternode.NodeAgent.GetAssignment:output_type -> clusternode.Assignment
+	19, // 22: clusternode.NodeAgent.Report:output_type -> clusternode.ReportResponse
+	2,  // 23: clusternode.NodeAgent.GetSnapshotTask:output_type -> clusternode.SnapshotTask
+	4,  // 24: clusternode.NodeAgent.ReportSnapshot:output_type -> clusternode.ReportSnapshotResponse
+	20, // [20:25] is the sub-list for method output_type
+	15, // [15:20] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_node_proto_init() }
@@ -1614,7 +1746,7 @@ func file_node_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_node_proto_rawDesc), len(file_node_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   19,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

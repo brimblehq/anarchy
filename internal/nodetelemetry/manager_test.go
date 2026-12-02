@@ -119,6 +119,42 @@ func allTelemetryReady(results []*nodepb.ComponentStatus) bool {
 	}
 	return true
 }
+
+func TestObserveRejectsLegacyPipelineWithUnchangedCredentials(t *testing.T) {
+	m, p, k := telemetryFixture(t)
+	baseline, err := m.Observe(context.Background(), p)
+	if err != nil || !allTelemetryReady(baseline) {
+		t.Fatalf("current pipeline is not ready: %v", err)
+	}
+	credentials, err := m.Config.credentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal([]any{m.Config, credentials})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyChecksum := fmt.Sprintf("%x", sha256.Sum256(encoded))
+	for _, workload := range k.workloads {
+		annotations := workload["spec"].(map[string]any)["template"].(map[string]any)["metadata"].(map[string]any)["annotations"].(map[string]string)
+		if _, ok := annotations["brimble.app/telemetry-config"]; ok {
+			annotations["brimble.app/telemetry-config"] = legacyChecksum
+		}
+	}
+	for _, pod := range k.pods {
+		annotations := pod["metadata"].(map[string]any)["annotations"].(map[string]string)
+		if _, ok := annotations["brimble.app/telemetry-config"]; ok {
+			annotations["brimble.app/telemetry-config"] = legacyChecksum
+		}
+	}
+	results, err := m.Observe(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allTelemetryReady(results) {
+		t.Fatal("legacy in-memory collectors acknowledged the persistent pipeline before rollout")
+	}
+}
 func TestObserveRequiresActualWorkloadsPodsAndCurrentCredentials(t *testing.T) {
 	for _, mode := range []string{"ready", "missing", "wrong-version", "stale", "node-down", "wrong-image", "rotated-credentials", "missing-cache"} {
 		t.Run(mode, func(t *testing.T) {

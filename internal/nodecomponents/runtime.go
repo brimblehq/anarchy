@@ -18,6 +18,11 @@ type RuntimeComponents struct {
 	Scaling   Components
 }
 
+type componentRemover interface {
+	Remove(context.Context, *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error)
+	ObserveRemoved(context.Context, *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error)
+}
+
 func (r RuntimeComponents) Apply(ctx context.Context, p *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error) {
 	return r.run(ctx, p, true)
 }
@@ -29,6 +34,11 @@ func (r RuntimeComponents) run(ctx context.Context, p *nodepb.InstallPlan, apply
 		return nil, fmt.Errorf("component assignment required")
 	}
 	groups := [][]*nodepb.Component{nil, nil, nil}
+	if len(p.GetRemoveComponents()) > 0 {
+		if err := nodetelemetry.ValidateRemoval(p); err != nil {
+			return nil, err
+		}
+	}
 	results := map[string]*nodepb.ComponentStatus{}
 	var failures []error
 	for _, c := range p.GetComponents() {
@@ -83,6 +93,23 @@ func (r RuntimeComponents) run(ctx context.Context, p *nodepb.InstallPlan, apply
 	ordered := make([]*nodepb.ComponentStatus, 0, len(p.GetComponents()))
 	for _, c := range p.GetComponents() {
 		ordered = append(ordered, results[c.GetName()])
+	}
+	if len(p.GetRemoveComponents()) > 0 {
+		remover, ok := r.Telemetry.(componentRemover)
+		if !ok {
+			return ordered, fmt.Errorf("telemetry removal executor is unavailable")
+		}
+		var removed []*nodepb.ComponentStatus
+		var err error
+		if apply {
+			removed, err = remover.Remove(ctx, p)
+		} else {
+			removed, err = remover.ObserveRemoved(ctx, p)
+		}
+		ordered = append(ordered, removed...)
+		if err != nil {
+			failures = append(failures, err)
+		}
 	}
 	return ordered, errors.Join(failures...)
 }

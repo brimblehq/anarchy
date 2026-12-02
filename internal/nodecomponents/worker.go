@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
+	"github.com/brimblehq/anarchy/internal/nodetelemetry"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -88,7 +89,7 @@ func (w Worker) Run(ctx context.Context) error {
 			var health *nodepb.Health
 			var workErr error
 			if assignment.GetAction() == nodepb.Assignment_RUN {
-				accepted, err := w.report(ctx, &nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: "running"})
+				accepted, err := w.report(ctx, &nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: "running", TelemetryRevision: plan.GetTelemetryRevision()})
 				if err != nil {
 					if err := sleep(ctx, poll); err != nil {
 						return err
@@ -121,7 +122,7 @@ func (w Worker) Run(ctx context.Context) error {
 			if workErr != nil {
 				detail = "installation failed: " + workErr.Error()
 			}
-			accepted, err := w.report(ctx, &nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: state, Detail: detail, Components: observed, Health: health})
+			accepted, err := w.report(ctx, &nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: state, Detail: detail, Components: observed, Health: health, TelemetryRevision: plan.GetTelemetryRevision()})
 			if w.OnStatus != nil {
 				w.OnStatus(observed)
 			}
@@ -153,7 +154,7 @@ func (w Worker) Run(ctx context.Context) error {
 }
 
 func allReady(plan *nodepb.InstallPlan, observed []*nodepb.ComponentStatus) bool {
-	if len(plan.GetComponents()) == 0 || len(observed) != len(plan.GetComponents()) {
+	if len(plan.GetComponents()) == 0 || len(observed) != len(plan.GetComponents())+len(plan.GetRemoveComponents()) {
 		return false
 	}
 	seen := map[string]bool{}
@@ -167,6 +168,21 @@ func allReady(plan *nodepb.InstallPlan, observed []*nodepb.ComponentStatus) bool
 			if actual.GetName() == desired.GetName() && actual.GetVersion() == desired.GetVersion() && actual.GetImage() == desired.GetImage() && actual.GetReady() {
 				found = true
 				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	for _, name := range plan.GetRemoveComponents() {
+		if !nodetelemetry.Supports(name) || seen[name] {
+			return false
+		}
+		seen[name] = true
+		found := false
+		for _, actual := range observed {
+			if actual.GetName() == name && actual.GetRemoved() && !actual.GetReady() {
+				found = true
 			}
 		}
 		if !found {
@@ -218,7 +234,7 @@ func (w Worker) owned(ctx context.Context, plan *nodepb.InstallPlan, work func(c
 			case <-workCtx.Done():
 				return
 			case <-ticker.C:
-				accepted, err := w.report(workCtx, &nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: "running"})
+				accepted, err := w.report(workCtx, &nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: "running", TelemetryRevision: plan.GetTelemetryRevision()})
 				if err == nil && !accepted {
 					cancel()
 					return
