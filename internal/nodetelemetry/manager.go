@@ -93,6 +93,15 @@ func (m Manager) chart(c *nodepb.Component, download bool, ctx context.Context) 
 }
 
 func (m Manager) Apply(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error) {
+	if plan.GetTelemetry() != nil {
+		config, err := ConfigFromPlan(plan)
+		if err != nil {
+			return nil, err
+		}
+		m.Config = config
+	} else if plan.GetTelemetryRevision() > 0 {
+		return nil, fmt.Errorf("assigned telemetry credentials are missing")
+	}
 	image, err := m.validate(plan)
 	if err != nil {
 		return nil, err
@@ -230,6 +239,15 @@ type pod struct {
 }
 
 func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error) {
+	if plan.GetTelemetry() != nil {
+		config, err := ConfigFromPlan(plan)
+		if err != nil {
+			return nil, err
+		}
+		m.Config = config
+	} else if plan.GetTelemetryRevision() > 0 {
+		return nil, fmt.Errorf("assigned telemetry credentials are missing")
+	}
 	image, err := m.validate(plan)
 	if err != nil {
 		return nil, err

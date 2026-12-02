@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"github.com/brimblehq/anarchy/internal/nodepb"
 	"io"
 	"net/url"
 	"os"
@@ -25,6 +26,19 @@ type Config struct {
 }
 
 var identity = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,252}$`)
+
+func ConfigFromPlan(plan *nodepb.InstallPlan) (*Config, error) {
+	t := plan.GetTelemetry()
+	if t == nil {
+		return nil, fmt.Errorf("the assigned telemetry configuration is missing")
+	}
+	token := regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+	if !token.MatchString(t.GetMetricsToken()) || !token.MatchString(t.GetLogsToken()) || t.GetMetricsToken() == t.GetLogsToken() {
+		return nil, fmt.Errorf("invalid assigned telemetry credentials")
+	}
+	c := &Config{ClusterID: plan.GetClusterId(), Tenant: t.GetTenant(), MetricsEndpoint: t.GetMetricsEndpoint(), LogsEndpoint: t.GetLogsEndpoint(), credentialSnapshot: map[string]string{"metrics-token": t.GetMetricsToken(), "logs-token": t.GetLogsToken()}}
+	return c, c.Validate(plan.GetClusterId())
+}
 
 func ReadConfig(path string) (*Config, error) {
 	data, err := privateFile(path, 65536)
@@ -59,7 +73,7 @@ func (c *Config) Validate(clusterID string) error {
 			return fmt.Errorf("telemetry endpoints must be HTTPS URLs without embedded credentials or query strings")
 		}
 	}
-	if c.MetricsTokenFile == "" || c.LogsTokenFile == "" {
+	if c.credentialSnapshot == nil && (c.MetricsTokenFile == "" || c.LogsTokenFile == "") {
 		return fmt.Errorf("per-cluster metrics and logs credential files are required")
 	}
 	return nil

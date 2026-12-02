@@ -32,7 +32,7 @@ func baseManifest(config *Config) ([]byte, error) {
 	for key, value := range credentials {
 		data[key] = base64.StdEncoding.EncodeToString([]byte(value))
 	}
-	return json.Marshal(map[string]any{"apiVersion": "v1", "kind": "List", "items": []any{map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": Namespace, "labels": map[string]string{"app.kubernetes.io/managed-by": "brimble"}}}, map[string]any{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]string{"name": credentialsName, "namespace": Namespace}, "type": "Opaque", "data": data}}})
+	return json.Marshal(map[string]any{"apiVersion": "v1", "kind": "List", "items": []any{map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": Namespace, "labels": map[string]string{"app.kubernetes.io/managed-by": "brimble"}}}, map[string]any{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]any{"name": credentialsName, "namespace": Namespace, "labels": ownership(config.ClusterID, credentialsName)}, "type": "Opaque", "data": data}}})
 }
 
 func configChecksum(config *Config) (string, error) {
@@ -102,7 +102,7 @@ func RenderChart(chart Chart, config *Config, image *nodepb.Component, agent boo
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(map[string]any{"apiVersion": "helm.cattle.io/v1", "kind": "HelmChart", "metadata": map[string]string{"name": chart.Release, "namespace": "kube-system"}, "spec": map[string]any{"chart": chart.ChartName, "version": chart.Component.GetVersion(), "targetNamespace": Namespace, "chartContent": base64.StdEncoding.EncodeToString(chart.Data), "valuesContent": string(encoded)}})
+	return json.Marshal(map[string]any{"apiVersion": "helm.cattle.io/v1", "kind": "HelmChart", "metadata": map[string]any{"name": chart.Release, "namespace": "kube-system", "labels": ownership(config.ClusterID, chart.Release)}, "spec": map[string]any{"chart": chart.ChartName, "version": chart.Component.GetVersion(), "targetNamespace": Namespace, "chartContent": base64.StdEncoding.EncodeToString(chart.Data), "valuesContent": string(encoded)}})
 }
 
 func secretEnv(name, key string) map[string]any {

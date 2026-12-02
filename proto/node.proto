@@ -133,6 +133,18 @@ message InstallPlan {
   string pod_cidr = 25;
   string service_cidr = 26;
   uint32 cilium_mtu = 27;
+  // Secret-bearing block: only the assigned components server receives it, over TLS.
+  TelemetryConfig telemetry = 28;
+  repeated string remove_components = 29;
+  int64 telemetry_revision = 30;
+}
+
+message TelemetryConfig {
+  string tenant = 1;
+  string metrics_endpoint = 2;
+  string logs_endpoint = 3;
+  string metrics_token = 4;
+  string logs_token = 5;
 }
 
 message Assignment {
@@ -162,6 +174,7 @@ message Health {
 }
 
 message ReportRequest {
+  int64 telemetry_revision = 6;
   string assignment_id = 1;
   // running, succeeded, failed; empty for a heartbeat.
   string status = 2;
@@ -172,6 +185,7 @@ message ReportRequest {
 }
 
 message ComponentStatus {
+  bool removed = 6;
   string name = 1;
   string version = 2;
   string image = 3;
