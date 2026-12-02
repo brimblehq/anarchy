@@ -29,6 +29,25 @@ service NodeAgent {
   rpc GetNetwork (GetNetworkRequest) returns (NetworkConfig) {}
   // Control planes report a consistent Kubernetes Service list for this cluster.
   rpc ReportLoadBalancerServices (LoadBalancerServiceSnapshot) returns (LoadBalancerServiceReceipt) {}
+  rpc IssueNodeLoadBalancerCertificate (NodeLoadBalancerCertificateRequest) returns (LoadBalancerCertificate) {}
+  rpc IssueEdgeLoadBalancerCertificate (EdgeLoadBalancerCertificateRequest) returns (LoadBalancerCertificate) {}
+}
+
+message NodeLoadBalancerCertificateRequest {
+  string csr_pem = 1;
+}
+
+message EdgeLoadBalancerCertificateRequest {
+  string cluster_id = 1;
+  string machine_id = 2;
+  string csr_pem = 3;
+}
+
+message LoadBalancerCertificate {
+  string certificate_pem = 1;
+  string authority_pem = 2;
+  int64 renew_at_unix = 3;
+  int64 expires_at_unix = 4;
 }
 
 message LoadBalancerServiceSnapshot {
