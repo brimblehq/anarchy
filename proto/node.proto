@@ -8,6 +8,10 @@ option go_package = "heracle/internal/grpc/nodepb;nodepb";
 // Every call carries the machine's bootstrap token as "authorization: Bearer <token>". UNAUTHENTICATED right after
 // boot can mean the cluster service hasn't recorded the machine yet: retry with backoff.
 service NodeAgent {
+  // Enroll is how a bring-your-own machine joins: authenticate with the cluster's join token instead of a machine
+  // token. It returns the machine's own token for every later call. Safe to repeat with the same WireGuard key: the
+  // same machine gets a fresh token.
+  rpc Enroll (EnrollRequest) returns (EnrollResponse) {}
   // Register reports what pre-flight found. Safe to repeat.
   rpc Register (RegisterRequest) returns (RegisterResponse) {}
   // GetAssignment says what to do now: wait, run a plan, or stop because the machine was released.
@@ -20,6 +24,45 @@ service NodeAgent {
   rpc GetSnapshotTask (GetSnapshotTaskRequest) returns (SnapshotTask) {}
   // ReportSnapshot says how a snapshot task ended. Safe to repeat.
   rpc ReportSnapshot (ReportSnapshotRequest) returns (ReportSnapshotResponse) {}
+  // GetNetwork returns this node's WireGuard configuration for clusters on a Brimble-managed private network, or
+  // enabled=false. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
+  rpc GetNetwork (GetNetworkRequest) returns (NetworkConfig) {}
+}
+
+message EnrollRequest {
+  // The hostname, which becomes the Kubernetes node name.
+  string node_name = 1;
+  // Required: bring-your-own clusters use the WireGuard network.
+  string wireguard_public_key = 2;
+  string wireguard_endpoint = 3;
+}
+
+message EnrollResponse {
+  // Secret: write it to a 0600 file and authenticate every later call with it.
+  string machine_token = 1;
+  string machine_id = 2;
+  string cluster_id = 3;
+  // server or worker, from the join token.
+  string role = 4;
+  string pool = 5;
+}
+
+message GetNetworkRequest {}
+
+message NetworkConfig {
+  bool enabled = 1;
+  // This node's private address with the network's prefix length, e.g. "100.96.0.2/16".
+  string address = 2;
+  int32 listen_port = 3;
+  int32 mtu = 4;
+  repeated WireGuardPeer peers = 5;
+}
+
+message WireGuardPeer {
+  string public_key = 1;
+  // host:port the peer listens on.
+  string endpoint = 2;
+  repeated string allowed_ips = 3;
 }
 
 message GetSnapshotTaskRequest {}
@@ -66,6 +109,10 @@ message RegisterRequest {
   string arch = 2;
   string cli_version = 3;
   Preflight preflight = 4;
+  // WireGuard public key (base64) the machine generated; its private key never leaves the machine.
+  string wireguard_public_key = 5;
+  // host:port other nodes can reach this machine's WireGuard on (UDP).
+  string wireguard_endpoint = 6;
 }
 
 message RegisterResponse {

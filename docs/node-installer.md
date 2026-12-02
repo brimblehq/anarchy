@@ -56,6 +56,28 @@ The file-based configuration above remains for legacy installations. New managed
 
 The full installer composes DNS, telemetry and scaling executors under the existing single component assignment. Unknown components still return `UNIMPLEMENTED`. Autoscaler/headroom installation requires the configuration and prerequisites in [node-scaling-components.md](node-scaling-components.md); the production scaling backend and its live validation remain unfinished. The separate `node components` command retains its DNS-only scope; use `node install` for the combined runtime.
 
+## WireGuard network (bring-your-own machines)
+
+With `--bring-your-own`, `node install` puts the machine on its cluster's WireGuard network before installing k3s:
+1. It creates a key in `/etc/brimble/wireguard/private.key` (0600; only the public key is sent) and registers it with `--wireguard-endpoint` (default: the primary address and UDP 51820).
+2. It asks `NodeAgent/GetNetwork` for its private address and peers, retrying until the cluster service has them.
+3. It installs `wireguard-tools` with apt if `wg` is missing.
+4. It creates `wg0` with `ip`, passes the configuration (which holds the private key) to `wg syncconf` on stdin, and brings the interface up with MTU 1420.
+5. It enables `brimble-wireguard.service`, which runs `brimble node wireguard-up` at boot to restore the saved network before k3s starts, and keeps polling for peer changes.
+
+Configuration from the cluster service is checked before use: keys, endpoints, allowed addresses, port and MTU. Anything that could add lines to the WireGuard configuration is refused. Clusters on a provider network skip all of this. Machines on different networks must pass a `--wireguard-endpoint` the other machines can reach over UDP. BYO storage and load-balancer defaults, and `node uninstall` are not built yet.
+
+## Self-enrollment (bring-your-own machines)
+
+A bring-your-own machine has no machine token at first. The install command from the dashboard carries the cluster's join token in `BRIMBLE_JOIN_TOKEN` (or a 0600 file given with `--join-token-file`), never as a flag value. When `--token-file` doesn't exist yet, `node install --bring-your-own`:
+1. creates the WireGuard key and finds the endpoint;
+2. calls `NodeAgent/Enroll` with the join token, its hostname, key and endpoint, retrying while the service is unavailable;
+3. checks the role it was given matches `--role` (which may be left out: the join token decides it);
+4. saves the machine token to `--token-file` (0600, written to a temporary file and linked into place, never replacing an existing file);
+5. reconnects with the machine token and installs as usual.
+
+When the token file already exists, the join token is ignored, so rerunning the command is safe. An enrollment retried after a lost reply gets the same node and a new token. A refused join token, a full role and a cluster that is no longer being created stop the command with a clear message. Join tokens are refused without `--bring-your-own`.
+
 ## etcd snapshots (control planes)
 
 On `--role server`, `node install` also polls the cluster service's `NodeAgent/GetSnapshotTask` about once a minute (BRI-792). For each task it:
