@@ -2,13 +2,17 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/nodecomponents"
+	"github.com/brimblehq/anarchy/internal/nodeenroll"
 	"github.com/brimblehq/anarchy/internal/nodeinstall"
+	"github.com/brimblehq/anarchy/internal/nodenetwork"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"github.com/brimblehq/anarchy/internal/nodescaling"
 	"github.com/brimblehq/anarchy/internal/nodesnapshot"
@@ -17,15 +21,19 @@ import (
 )
 
 func newNodeInstallCmd() *cobra.Command {
-	var role, address, tokenFile, caFile, observabilityFile, scalingFile string
+	var role, address, tokenFile, joinTokenFile, caFile, observabilityFile, scalingFile, wireguardEndpoint string
 	var byo, dedicated bool
 	var timeout time.Duration
 	cmd := &cobra.Command{Use: "install", Short: "Register and install an assigned k3s node", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if runtime.GOOS != "linux" || os.Geteuid() != 0 {
 			return fmt.Errorf("node install must run as root on Linux")
 		}
-		if role != "server" && role != "worker" {
+		// A bring-your-own machine may leave --role out: its join token decides it.
+		if (role != "" || !byo) && role != "server" && role != "worker" {
 			return fmt.Errorf("--role must be server or worker, from this machine's role label")
+		}
+		if tokenFile == "" {
+			return fmt.Errorf("--token-file is required")
 		}
 		if timeout <= 0 {
 			return fmt.Errorf("--install-timeout must be positive")
@@ -46,6 +54,25 @@ func newNodeInstallCmd() *cobra.Command {
 				return err
 			}
 		}
+		logf := func(format string, args ...any) { fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...) }
+		options := nodeinstall.Options{ServiceAddress: address, RequireInstanceData: !byo, RequireVirtualization: dedicated}
+		network := nodenetwork.Manager{Commands: nodenetwork.LocalCommands{}, Logf: logf}
+		// Bring-your-own machines join the cluster's WireGuard network; only the public key leaves the machine.
+		var err error
+		if byo {
+			if options.WireGuardPublicKey, err = network.Key(); err != nil {
+				return err
+			}
+			if options.WireGuardEndpoint = wireguardEndpoint; options.WireGuardEndpoint == "" {
+				if options.WireGuardEndpoint, err = nodenetwork.DefaultEndpoint(); err != nil {
+					return err
+				}
+			}
+		}
+		if role, err = enrollIfNeeded(cmd.Context(), byo, role, tokenFile, joinTokenFile, address, caFile, options, logf); err != nil {
+			return err
+		}
+		options.Role = nodeinstall.Role(role)
 		token, err := nodecomponents.ReadToken(tokenFile)
 		if err != nil {
 			return err
@@ -55,13 +82,18 @@ func newNodeInstallCmd() *cobra.Command {
 			return err
 		}
 		defer func() { _ = conn.Close() }()
-		options := nodeinstall.Options{Role: nodeinstall.Role(role), ServiceAddress: address, RequireInstanceData: !byo, RequireVirtualization: dedicated}
 		client := nodepb.NewNodeAgentClient(conn)
+		network.Agent = client
 		registrationCtx, cancel := context.WithTimeout(cmd.Context(), 15*time.Minute)
 		err = nodeinstall.Register(registrationCtx, client, nodeinstall.LocalProbe{}, options, version)
 		cancel()
 		if err != nil {
 			return err
+		}
+		if byo {
+			if err := joinNetwork(cmd.Context(), network); err != nil {
+				return err
+			}
 		}
 		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options}
 		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
@@ -70,9 +102,7 @@ func newNodeInstallCmd() *cobra.Command {
 		snapshots, stopSnapshots := context.WithCancel(cmd.Context())
 		defer stopSnapshots()
 		if role == "server" {
-			taker := nodesnapshot.Taker{Agent: client, Commands: nodesnapshot.LocalCommands{}, K3s: nodeinstall.BinaryPath, Logf: func(format string, args ...any) {
-				fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...)
-			}}
+			taker := nodesnapshot.Taker{Agent: client, Commands: nodesnapshot.LocalCommands{}, K3s: nodeinstall.BinaryPath, Logf: logf}
 			go func() { _ = taker.Run(snapshots) }()
 		}
 		worker := nodecomponents.Worker{Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, OnStatus: func(results []*nodepb.ComponentStatus) {
@@ -82,14 +112,71 @@ func newNodeInstallCmd() *cobra.Command {
 		}}
 		return worker.Run(cmd.Context())
 	}}
-	cmd.Flags().StringVar(&role, "role", "", "Machine role label: server or worker")
+	cmd.Flags().StringVar(&role, "role", "", "Machine role label: server or worker (bring-your-own: optional, the join token decides)")
 	cmd.Flags().StringVar(&address, "service-address", "", "TLS NodeAgent API address (host:port)")
-	cmd.Flags().StringVar(&tokenFile, "token-file", "", "Private file containing the one-time machine token")
+	cmd.Flags().StringVar(&tokenFile, "token-file", "", "Private file containing the one-time machine token (bring-your-own: written on first enrollment)")
+	cmd.Flags().StringVar(&joinTokenFile, "join-token-file", "", "Bring-your-own: private file with the cluster join token (or set "+nodeenroll.EnvJoinToken+")")
 	cmd.Flags().StringVar(&caFile, "ca-file", "", "Optional PEM CA for the node API")
 	cmd.Flags().BoolVar(&byo, "bring-your-own", false, "Own machine: do not require cloud-init/provider identity (node token still required)")
 	cmd.Flags().BoolVar(&dedicated, "require-virtualization", false, "Check virtualization support on dedicated hosts")
+	cmd.Flags().StringVar(&wireguardEndpoint, "wireguard-endpoint", "", "Bring-your-own: host:port other nodes reach this machine's WireGuard on (UDP); default this machine's primary address and port 51820")
 	cmd.Flags().DurationVar(&timeout, "install-timeout", 15*time.Minute, "Time limit for an assigned installation")
 	cmd.Flags().StringVar(&observabilityFile, "observability-config", "", "Private file with external telemetry endpoints and credential file paths")
 	cmd.Flags().StringVar(&scalingFile, "autoscaler-config", "", "Private per-cluster externalgrpc address and mTLS credential-file paths")
 	return cmd
+}
+
+// enrollIfNeeded trades a join token for this machine's token the first time a bring-your-own machine runs the
+// install command. Later runs find the token file and skip it. It returns the role the machine joins as.
+func enrollIfNeeded(ctx context.Context, byo bool, role, tokenFile, joinTokenFile, address, caFile string, options nodeinstall.Options, logf func(string, ...any)) (string, error) {
+	joinToken, err := nodeenroll.JoinToken(joinTokenFile, os.Getenv)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Lstat(tokenFile); !errors.Is(err, os.ErrNotExist) {
+		if joinToken != "" {
+			logf("%s exists: this machine is already enrolled, the join token is not used", tokenFile)
+		}
+		if role == "" {
+			return "", fmt.Errorf("--role is required once the machine is enrolled")
+		}
+		return role, nil
+	}
+	if joinToken == "" {
+		if byo {
+			return "", fmt.Errorf("no machine token at %s: give the join token from the install command in %s or --join-token-file", tokenFile, nodeenroll.EnvJoinToken)
+		}
+		return role, nil // ReadToken reports the missing file
+	}
+	if !byo {
+		return "", fmt.Errorf("join tokens are only for --bring-your-own machines")
+	}
+	name, err := nodeinstall.LocalProbe{}.Run(ctx, "hostname")
+	if err != nil {
+		return "", fmt.Errorf("read this machine's hostname: %w", err)
+	}
+	conn, err := nodecomponents.Connect(address, joinToken, caFile)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	enrollCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	request := &nodepb.EnrollRequest{NodeName: strings.ToLower(strings.TrimSpace(name)), WireguardPublicKey: options.WireGuardPublicKey, WireguardEndpoint: options.WireGuardEndpoint}
+	enrolled, err := nodeenroll.Enroll(enrollCtx, nodepb.NewNodeAgentClient(conn), request, logf)
+	if err != nil {
+		return "", err
+	}
+	if role != "" && enrolled.GetRole() != role {
+		return "", fmt.Errorf("the join token is for a %s, not a %s: use the install command for this machine's role", enrolled.GetRole(), role)
+	}
+	if err := nodeenroll.SaveToken(tokenFile, enrolled.GetMachineToken()); err != nil {
+		return "", err
+	}
+	pool := ""
+	if enrolled.GetPool() != "" {
+		pool = " in pool " + enrolled.GetPool()
+	}
+	logf("enrolled as %s %s%s of cluster %s", enrolled.GetRole(), enrolled.GetMachineId(), pool, enrolled.GetClusterId())
+	return enrolled.GetRole(), nil
 }

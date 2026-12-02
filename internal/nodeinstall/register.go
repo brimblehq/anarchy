@@ -25,7 +25,7 @@ func Register(ctx context.Context, client Registrar, host Probe, options Options
 	_, arch, _, _ := host.Platform()
 	name, _ := host.Run(ctx, "hostname")
 	name = strings.ToLower(strings.TrimSpace(name))
-	request := &nodepb.RegisterRequest{NodeName: name, Arch: arch, CliVersion: cliVersion, Preflight: &nodepb.Preflight{Passed: result.Passed(), Failures: result.Failures()}}
+	request := &nodepb.RegisterRequest{NodeName: name, Arch: arch, CliVersion: cliVersion, Preflight: &nodepb.Preflight{Passed: result.Passed(), Failures: result.Failures()}, WireguardPublicKey: options.WireGuardPublicKey, WireguardEndpoint: options.WireGuardEndpoint}
 	delay := time.Second
 	for {
 		callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
