@@ -129,18 +129,16 @@ func newNodeInstallCmd() *cobra.Command {
 // enrollIfNeeded trades a join token for this machine's token the first time a bring-your-own machine runs the
 // install command. Later runs find the token file and skip it. It returns the role the machine joins as.
 func enrollIfNeeded(ctx context.Context, byo bool, role, tokenFile, joinTokenFile, address, caFile string, options nodeinstall.Options, logf func(string, ...any)) (string, error) {
-	joinToken, err := nodeenroll.JoinToken(joinTokenFile, os.Getenv)
-	if err != nil {
-		return "", err
-	}
+	// An enrolled machine never reads the join token: its file is deleted after enrollment, so a restart must not need it.
 	if _, err := os.Lstat(tokenFile); !errors.Is(err, os.ErrNotExist) {
-		if joinToken != "" {
-			logf("%s exists: this machine is already enrolled, the join token is not used", tokenFile)
-		}
 		if role == "" {
 			return "", fmt.Errorf("--role is required once the machine is enrolled")
 		}
 		return role, nil
+	}
+	joinToken, err := nodeenroll.JoinToken(joinTokenFile, os.Getenv)
+	if err != nil {
+		return "", err
 	}
 	if joinToken == "" {
 		if byo {
@@ -172,6 +170,12 @@ func enrollIfNeeded(ctx context.Context, byo bool, role, tokenFile, joinTokenFil
 	}
 	if err := nodeenroll.SaveToken(tokenFile, enrolled.GetMachineToken()); err != nil {
 		return "", err
+	}
+	// The join token admits more machines while the cluster is being created: don't leave it on disk.
+	if joinTokenFile != "" {
+		if err := os.Remove(joinTokenFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			logf("could not delete %s: %v; delete it by hand", joinTokenFile, err)
+		}
 	}
 	pool := ""
 	if enrolled.GetPool() != "" {

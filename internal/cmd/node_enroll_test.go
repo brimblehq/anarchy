@@ -24,8 +24,12 @@ func TestEnrollIfNeededDecidesFromTheTokenFile(t *testing.T) {
 
 	// Already enrolled: the join token is ignored and nothing dials the service.
 	t.Setenv(nodeenroll.EnvJoinToken, strings.Repeat("j", 43))
-	if role, err := enrollIfNeeded(context.Background(), true, "worker", enrolled, "", "unreachable:1", "", options, logf); err != nil || role != "worker" || len(logs) != 1 {
+	if role, err := enrollIfNeeded(context.Background(), true, "worker", enrolled, "", "unreachable:1", "", options, logf); err != nil || role != "worker" || len(logs) != 0 {
 		t.Fatalf("enrolled machine: %q %v %v", role, err, logs)
+	}
+	// A restart after enrollment: the join token file was deleted, and that must not stop the service.
+	if role, err := enrollIfNeeded(context.Background(), true, "server", enrolled, filepath.Join(dir, "deleted-join-token"), "unreachable:1", "", options, logf); err != nil || role != "server" {
+		t.Fatalf("an enrolled machine needed its deleted join token file: %q %v", role, err)
 	}
 	if _, err := enrollIfNeeded(context.Background(), true, "", enrolled, "", "unreachable:1", "", options, logf); err == nil || !strings.Contains(err.Error(), "--role") {
 		t.Fatalf("an enrolled machine without --role: %v", err)
