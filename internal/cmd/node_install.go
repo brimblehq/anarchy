@@ -12,6 +12,7 @@ import (
 	"github.com/brimblehq/anarchy/internal/nodecomponents"
 	"github.com/brimblehq/anarchy/internal/nodeenroll"
 	"github.com/brimblehq/anarchy/internal/nodeinstall"
+	"github.com/brimblehq/anarchy/internal/nodeloadbalancer"
 	"github.com/brimblehq/anarchy/internal/nodenetwork"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"github.com/brimblehq/anarchy/internal/nodescaling"
@@ -22,7 +23,7 @@ import (
 
 func newNodeInstallCmd() *cobra.Command {
 	var role, address, tokenFile, joinTokenFile, caFile, observabilityFile, scalingFile, wireguardEndpoint string
-	var byo, dedicated bool
+	var byo, dedicated, reportLoadBalancers bool
 	var timeout time.Duration
 	cmd := &cobra.Command{Use: "install", Short: "Register and install an assigned k3s node", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if runtime.GOOS != "linux" || os.Geteuid() != 0 {
@@ -98,6 +99,10 @@ func newNodeInstallCmd() *cobra.Command {
 		if role == "server" {
 			taker := nodesnapshot.Taker{Agent: client, Commands: nodesnapshot.LocalCommands{}, K3s: nodeinstall.BinaryPath, Logf: logf}
 			go func() { _ = taker.Run(snapshots) }()
+			if reportLoadBalancers {
+				reporter := nodeloadbalancer.Reporter{Kubectl: kubectl, Agent: client, Logf: logf}
+				go reporter.Run(snapshots)
+			}
 		}
 		worker := nodecomponents.Worker{Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, OnStatus: func(results []*nodepb.ComponentStatus) {
 			for _, result := range results {
@@ -113,6 +118,7 @@ func newNodeInstallCmd() *cobra.Command {
 	cmd.Flags().StringVar(&caFile, "ca-file", "", "Optional PEM CA for the node API")
 	cmd.Flags().BoolVar(&byo, "bring-your-own", false, "Own machine: do not require cloud-init/provider identity (node token still required)")
 	cmd.Flags().BoolVar(&dedicated, "require-virtualization", false, "Check virtualization support on dedicated hosts")
+	cmd.Flags().BoolVar(&reportLoadBalancers, "report-load-balancer-services", false, "Report Kubernetes LoadBalancer service inventory from control planes")
 	cmd.Flags().StringVar(&wireguardEndpoint, "wireguard-endpoint", "", "Bring-your-own: host:port other nodes reach this machine's WireGuard on (UDP); default this machine's primary address and port 51820")
 	cmd.Flags().DurationVar(&timeout, "install-timeout", 15*time.Minute, "Time limit for an assigned installation")
 	cmd.Flags().StringVar(&observabilityFile, "observability-config", "", "Private file with external telemetry endpoints and credential file paths")

@@ -27,6 +27,33 @@ service NodeAgent {
   // GetNetwork returns this node's WireGuard configuration. Every cluster runs on its own Brimble-managed WireGuard
   // network. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
   rpc GetNetwork (GetNetworkRequest) returns (NetworkConfig) {}
+  // Control planes report a consistent Kubernetes Service list for this cluster.
+  rpc ReportLoadBalancerServices (LoadBalancerServiceSnapshot) returns (LoadBalancerServiceReceipt) {}
+}
+
+message LoadBalancerServiceSnapshot {
+  string resource_version = 1;
+  repeated LoadBalancerService services = 2;
+}
+
+message LoadBalancerService {
+  string namespace = 1;
+  string name = 2;
+  string uid = 3;
+  int64 generation = 4;
+  string external_traffic_policy = 5;
+  repeated LoadBalancerServicePort ports = 6;
+}
+
+message LoadBalancerServicePort {
+  string name = 1;
+  string protocol = 2;
+  int32 port = 3;
+  int32 node_port = 4;
+}
+
+message LoadBalancerServiceReceipt {
+  string resource_version = 1;
 }
 
 message EnrollRequest {

@@ -19,13 +19,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	NodeAgent_Enroll_FullMethodName          = "/clusternode.NodeAgent/Enroll"
-	NodeAgent_Register_FullMethodName        = "/clusternode.NodeAgent/Register"
-	NodeAgent_GetAssignment_FullMethodName   = "/clusternode.NodeAgent/GetAssignment"
-	NodeAgent_Report_FullMethodName          = "/clusternode.NodeAgent/Report"
-	NodeAgent_GetSnapshotTask_FullMethodName = "/clusternode.NodeAgent/GetSnapshotTask"
-	NodeAgent_ReportSnapshot_FullMethodName  = "/clusternode.NodeAgent/ReportSnapshot"
-	NodeAgent_GetNetwork_FullMethodName      = "/clusternode.NodeAgent/GetNetwork"
+	NodeAgent_Enroll_FullMethodName                     = "/clusternode.NodeAgent/Enroll"
+	NodeAgent_Register_FullMethodName                   = "/clusternode.NodeAgent/Register"
+	NodeAgent_GetAssignment_FullMethodName              = "/clusternode.NodeAgent/GetAssignment"
+	NodeAgent_Report_FullMethodName                     = "/clusternode.NodeAgent/Report"
+	NodeAgent_GetSnapshotTask_FullMethodName            = "/clusternode.NodeAgent/GetSnapshotTask"
+	NodeAgent_ReportSnapshot_FullMethodName             = "/clusternode.NodeAgent/ReportSnapshot"
+	NodeAgent_GetNetwork_FullMethodName                 = "/clusternode.NodeAgent/GetNetwork"
+	NodeAgent_ReportLoadBalancerServices_FullMethodName = "/clusternode.NodeAgent/ReportLoadBalancerServices"
 )
 
 // NodeAgentClient is the client API for NodeAgent service.
@@ -55,6 +56,8 @@ type NodeAgentClient interface {
 	// GetNetwork returns this node's WireGuard configuration. Every cluster runs on its own Brimble-managed WireGuard
 	// network. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
 	GetNetwork(ctx context.Context, in *GetNetworkRequest, opts ...grpc.CallOption) (*NetworkConfig, error)
+	// Control planes report a consistent Kubernetes Service list for this cluster.
+	ReportLoadBalancerServices(ctx context.Context, in *LoadBalancerServiceSnapshot, opts ...grpc.CallOption) (*LoadBalancerServiceReceipt, error)
 }
 
 type nodeAgentClient struct {
@@ -135,6 +138,16 @@ func (c *nodeAgentClient) GetNetwork(ctx context.Context, in *GetNetworkRequest,
 	return out, nil
 }
 
+func (c *nodeAgentClient) ReportLoadBalancerServices(ctx context.Context, in *LoadBalancerServiceSnapshot, opts ...grpc.CallOption) (*LoadBalancerServiceReceipt, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LoadBalancerServiceReceipt)
+	err := c.cc.Invoke(ctx, NodeAgent_ReportLoadBalancerServices_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NodeAgentServer is the server API for NodeAgent service.
 // All implementations must embed UnimplementedNodeAgentServer
 // for forward compatibility.
@@ -162,6 +175,8 @@ type NodeAgentServer interface {
 	// GetNetwork returns this node's WireGuard configuration. Every cluster runs on its own Brimble-managed WireGuard
 	// network. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
 	GetNetwork(context.Context, *GetNetworkRequest) (*NetworkConfig, error)
+	// Control planes report a consistent Kubernetes Service list for this cluster.
+	ReportLoadBalancerServices(context.Context, *LoadBalancerServiceSnapshot) (*LoadBalancerServiceReceipt, error)
 	mustEmbedUnimplementedNodeAgentServer()
 }
 
@@ -192,6 +207,9 @@ func (UnimplementedNodeAgentServer) ReportSnapshot(context.Context, *ReportSnaps
 }
 func (UnimplementedNodeAgentServer) GetNetwork(context.Context, *GetNetworkRequest) (*NetworkConfig, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetNetwork not implemented")
+}
+func (UnimplementedNodeAgentServer) ReportLoadBalancerServices(context.Context, *LoadBalancerServiceSnapshot) (*LoadBalancerServiceReceipt, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReportLoadBalancerServices not implemented")
 }
 func (UnimplementedNodeAgentServer) mustEmbedUnimplementedNodeAgentServer() {}
 func (UnimplementedNodeAgentServer) testEmbeddedByValue()                   {}
@@ -340,6 +358,24 @@ func _NodeAgent_GetNetwork_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeAgent_ReportLoadBalancerServices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LoadBalancerServiceSnapshot)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).ReportLoadBalancerServices(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_ReportLoadBalancerServices_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).ReportLoadBalancerServices(ctx, req.(*LoadBalancerServiceSnapshot))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // NodeAgent_ServiceDesc is the grpc.ServiceDesc for NodeAgent service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -374,6 +410,10 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetNetwork",
 			Handler:    _NodeAgent_GetNetwork_Handler,
+		},
+		{
+			MethodName: "ReportLoadBalancerServices",
+			Handler:    _NodeAgent_ReportLoadBalancerServices_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

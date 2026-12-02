@@ -1,0 +1,155 @@
+package nodeloadbalancer
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"time"
+
+	"github.com/brimblehq/anarchy/internal/nodepb"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+const (
+	pollInterval = 30 * time.Second
+	maxServices  = 256
+	maxPages     = 128
+)
+
+type serviceReader interface {
+	Run(context.Context, []byte, ...string) ([]byte, error)
+}
+
+type serviceReporter interface {
+	ReportLoadBalancerServices(context.Context, *nodepb.LoadBalancerServiceSnapshot, ...grpc.CallOption) (*nodepb.LoadBalancerServiceReceipt, error)
+}
+
+type Reporter struct {
+	Kubectl serviceReader
+	Agent   serviceReporter
+	Logf    func(string, ...any)
+}
+
+// An old or unconfigured Heracle does not own ServiceLB, so don't retry its RPC.
+func (r Reporter) Run(ctx context.Context) {
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+	var acknowledged string
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		pollCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		revision, err := r.report(pollCtx, acknowledged)
+		cancel()
+		if status.Code(err) == codes.Unimplemented {
+			return
+		}
+		if err == nil {
+			acknowledged = revision
+		} else if ctx.Err() == nil && r.Logf != nil {
+			r.Logf("report load balancer services: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (r Reporter) report(ctx context.Context, acknowledged string) (string, error) {
+	snapshot, err := readSnapshot(ctx, r.Kubectl)
+	if err != nil {
+		return "", err
+	}
+	if snapshot.GetResourceVersion() == acknowledged {
+		return acknowledged, nil
+	}
+	reply, err := r.Agent.ReportLoadBalancerServices(ctx, snapshot)
+	if err != nil {
+		return "", fmt.Errorf("send Kubernetes service snapshot: %w", err)
+	}
+	if reply.GetResourceVersion() != snapshot.GetResourceVersion() {
+		return "", fmt.Errorf("submitted service list version was not acknowledged")
+	}
+	return reply.GetResourceVersion(), nil
+}
+
+type servicePage struct {
+	Metadata struct {
+		ResourceVersion string `json:"resourceVersion"`
+		Continue        string `json:"continue"`
+	} `json:"metadata"`
+	Items []service `json:"items"`
+}
+
+type service struct {
+	Metadata struct {
+		Namespace         string  `json:"namespace"`
+		Name              string  `json:"name"`
+		UID               string  `json:"uid"`
+		Generation        int64   `json:"generation"`
+		DeletionTimestamp *string `json:"deletionTimestamp"`
+	} `json:"metadata"`
+	Spec struct {
+		Type                  string `json:"type"`
+		LoadBalancerClass     string `json:"loadBalancerClass"`
+		ExternalTrafficPolicy string `json:"externalTrafficPolicy"`
+		Ports                 []struct {
+			Name     string `json:"name"`
+			Protocol string `json:"protocol"`
+			Port     int32  `json:"port"`
+			NodePort int32  `json:"nodePort"`
+		} `json:"ports"`
+	} `json:"spec"`
+}
+
+func readSnapshot(ctx context.Context, kubectl serviceReader) (*nodepb.LoadBalancerServiceSnapshot, error) {
+	snapshot := &nodepb.LoadBalancerServiceSnapshot{}
+	params := url.Values{"limit": {"250"}}
+	for range maxPages {
+		out, err := kubectl.Run(ctx, nil, "get", "--raw", "/api/v1/services?"+params.Encode())
+		if err != nil {
+			return nil, fmt.Errorf("list Kubernetes services: %w", err)
+		}
+		var page servicePage
+		if err := json.Unmarshal(out, &page); err != nil {
+			return nil, fmt.Errorf("decode Kubernetes service list: %w", err)
+		}
+		if page.Metadata.ResourceVersion == "" || (snapshot.ResourceVersion != "" && snapshot.ResourceVersion != page.Metadata.ResourceVersion) {
+			return nil, fmt.Errorf("inconsistent service list version from Kubernetes")
+		}
+		snapshot.ResourceVersion = page.Metadata.ResourceVersion
+		for _, item := range page.Items {
+			if item.Spec.Type != "LoadBalancer" || item.Metadata.DeletionTimestamp != nil || item.Spec.LoadBalancerClass != "" {
+				continue
+			}
+			if len(snapshot.Services) == maxServices {
+				return nil, fmt.Errorf("service snapshot exceeds %d load balancers", maxServices)
+			}
+			snapshot.Services = append(snapshot.Services, item.loadBalancer())
+		}
+		if page.Metadata.Continue == "" {
+			return snapshot, nil
+		}
+		params.Set("continue", page.Metadata.Continue)
+	}
+	return nil, fmt.Errorf("service list exceeds %d pages", maxPages)
+}
+
+func (s service) loadBalancer() *nodepb.LoadBalancerService {
+	report := &nodepb.LoadBalancerService{
+		Namespace: s.Metadata.Namespace, Name: s.Metadata.Name, Uid: s.Metadata.UID,
+		Generation: s.Metadata.Generation, ExternalTrafficPolicy: s.Spec.ExternalTrafficPolicy,
+	}
+	for _, port := range s.Spec.Ports {
+		report.Ports = append(report.Ports, &nodepb.LoadBalancerServicePort{
+			Name: port.Name, Protocol: port.Protocol, Port: port.Port, NodePort: port.NodePort,
+		})
+	}
+	return report
+}
