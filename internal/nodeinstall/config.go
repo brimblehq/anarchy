@@ -120,7 +120,12 @@ func BuildConfig(plan *nodepb.InstallPlan) ([]byte, error) {
 		config["disable-kube-proxy"] = true
 		config["secrets-encryption"] = true
 		config["write-kubeconfig-mode"] = "0600"
+		// Provider clusters get a provider load balancer later; bring-your-own clusters keep k3s's bundled one (BRI-773).
+		// Local-path storage stays on for both.
 		config["disable"] = []string{"servicelb", "traefik"}
+		if plan.GetBringYourOwn() {
+			config["disable"] = []string{"traefik"}
+		}
 		config["disable-cloud-controller"] = true
 		config["tls-san"] = plan.GetTlsSans()
 		config["etcd-snapshot-schedule-cron"] = "0 */6 * * *"

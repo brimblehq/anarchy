@@ -83,3 +83,30 @@ func TestInstallerRefusesChangedMTU(t *testing.T) {
 		t.Fatalf("MTU change was not refused: %v", err)
 	}
 }
+
+func TestBringYourOwnKeepsTheBundledLoadBalancer(t *testing.T) {
+	for _, tc := range []struct {
+		byo     bool
+		disable string
+	}{{false, `["servicelb","traefik"]`}, {true, `["traefik"]`}} {
+		raw, err := BuildConfig(&nodepb.InstallPlan{Role: "server-init", NodeIp: "10.0.0.1", BringYourOwn: tc.byo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var config map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &config); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(strings.Fields(string(config["disable"])), ""); got != tc.disable {
+			t.Fatalf("bring-your-own %v: disable = %s, want %s", tc.byo, got, tc.disable)
+		}
+		if strings.Contains(string(raw), "local-storage") {
+			t.Fatal("local-path storage must stay on")
+		}
+	}
+	// Agents run neither add-on's controller, so their config doesn't mention them.
+	raw, err := BuildConfig(&nodepb.InstallPlan{Role: "agent", NodeIp: "10.0.0.2", JoinUrl: "https://10.0.0.1:6443", BringYourOwn: true})
+	if err != nil || strings.Contains(string(raw), "disable") {
+		t.Fatalf("agent config %s %v", raw, err)
+	}
+}

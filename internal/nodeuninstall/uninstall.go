@@ -1,0 +1,225 @@
+// Package nodeuninstall removes everything `brimble node install` put on a machine: services, Kubernetes, its
+// container processes, mounts, network interfaces and firewall rules, and Brimble's files (BRI-760).
+package nodeuninstall
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Runner runs a command on the machine; Files reads and removes paths. Both are faked in tests.
+type Runner interface {
+	Run(ctx context.Context, input []byte, name string, args ...string) ([]byte, error)
+}
+
+type Files interface {
+	ReadFile(path string) ([]byte, error)
+	RemoveAll(path string) error
+}
+
+type Remover struct {
+	Commands Runner
+	Files    Files
+	Logf     func(format string, args ...any)
+	// DryRun prints every action without doing it.
+	DryRun bool
+	// KeepCLI leaves /usr/local/bin/brimble in place.
+	KeepCLI bool
+}
+
+// services are stopped and disabled, in this order: the agent first, so it doesn't restart anything.
+var services = []string{"brimble-node", "k3s", "k3s-agent", "brimble-wireguard"}
+
+// paths are the only files removed. Nothing outside this list is deleted.
+var paths = []string{
+	"/usr/local/bin/k3s",
+	"/usr/local/bin/brimble-etcdctl",
+	"/etc/rancher/k3s",
+	"/etc/rancher/node",
+	"/var/lib/rancher", // k3s data, etcd, local-path volumes, Brimble state, backups and telemetry buffers
+	"/var/lib/kubelet",
+	"/run/k3s",
+	"/var/run/cilium",
+	"/etc/cni/net.d/05-cilium.conflist",
+	"/etc/brimble", // machine and join tokens, WireGuard keys
+	"/etc/brimble-telemetry",
+	"/etc/systemd/system/brimble-node.service",
+	"/etc/systemd/system/k3s.service",
+	"/etc/systemd/system/k3s-agent.service",
+	"/etc/systemd/system/brimble-wireguard.service",
+}
+
+const cliPath = "/usr/local/bin/brimble"
+
+// mountRoots are where Kubernetes mounts pod volumes and container filesystems.
+var mountRoots = []string{"/run/k3s", "/var/lib/kubelet", "/var/lib/rancher/k3s", "/run/netns/cni-"}
+
+// Uninstall does every step even when one fails, then reports all failures together.
+func (r Remover) Uninstall(ctx context.Context) error {
+	var failures []error
+	step := func(err error) {
+		if err != nil {
+			failures = append(failures, err)
+		}
+	}
+	for _, service := range services {
+		r.run(ctx, "systemctl", "stop", service+".service")
+		r.run(ctx, "systemctl", "disable", service+".service")
+	}
+	step(r.killContainers(ctx))
+	step(r.unmount(ctx))
+	step(r.removeInterfaces(ctx))
+	for _, tool := range []string{"iptables", "ip6tables"} {
+		step(r.removeFirewallRules(ctx, tool))
+	}
+	for _, path := range paths {
+		step(r.remove(path))
+	}
+	r.run(ctx, "systemctl", "daemon-reload")
+	if !r.KeepCLI {
+		step(r.remove(cliPath))
+	}
+	return errors.Join(failures...)
+}
+
+// run is for steps whose failure only means there was nothing to do (a service that isn't installed).
+func (r Remover) run(ctx context.Context, name string, args ...string) []byte {
+	r.Logf("%s %s", name, strings.Join(args, " "))
+	if r.DryRun {
+		return nil
+	}
+	out, _ := r.Commands.Run(ctx, nil, name, args...)
+	return out
+}
+
+func (r Remover) remove(path string) error {
+	r.Logf("remove %s", path)
+	if r.DryRun {
+		return nil
+	}
+	if err := r.Files.RemoveAll(path); err != nil {
+		return fmt.Errorf("remove %s: %w", path, err)
+	}
+	return nil
+}
+
+// killContainers stops every process started by k3s's containerd: each container shim and everything under it.
+func (r Remover) killContainers(ctx context.Context) error {
+	out, err := r.Commands.Run(ctx, nil, "ps", "-e", "-o", "pid=,ppid=,args=")
+	if err != nil {
+		return fmt.Errorf("list processes: %w", err)
+	}
+	children := map[int][]int{}
+	var roots []int
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		pid, pidErr := strconv.Atoi(fields[0])
+		ppid, ppidErr := strconv.Atoi(fields[1])
+		if pidErr != nil || ppidErr != nil {
+			continue
+		}
+		children[ppid] = append(children[ppid], pid)
+		command := strings.Join(fields[2:], " ")
+		if strings.Contains(command, "/var/lib/rancher/k3s/data/") && strings.Contains(command, "containerd-shim") {
+			roots = append(roots, pid)
+		}
+	}
+	var victims []int
+	var walk func(int)
+	walk = func(pid int) {
+		victims = append(victims, pid)
+		for _, child := range children[pid] {
+			walk(child)
+		}
+	}
+	for _, root := range roots {
+		walk(root)
+	}
+	if len(victims) == 0 {
+		return nil
+	}
+	args := []string{"-9"}
+	for _, pid := range victims {
+		args = append(args, strconv.Itoa(pid))
+	}
+	r.run(ctx, "kill", args...)
+	return nil
+}
+
+// unmount lazily unmounts every Kubernetes mount, deepest first, so a busy mount can't block the file removal.
+func (r Remover) unmount(ctx context.Context) error {
+	data, err := r.Files.ReadFile("/proc/self/mounts")
+	if err != nil {
+		return fmt.Errorf("read mounts: %w", err)
+	}
+	var targets []string
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		target := strings.ReplaceAll(fields[1], `\040`, " ")
+		for _, root := range mountRoots {
+			if strings.HasPrefix(target, root) {
+				targets = append(targets, target)
+				break
+			}
+		}
+	}
+	slices.SortFunc(targets, func(a, b string) int { return len(b) - len(a) })
+	for _, target := range slices.Compact(targets) {
+		r.run(ctx, "umount", "-l", target)
+	}
+	return nil
+}
+
+// removeInterfaces deletes the network interfaces Cilium and WireGuard created.
+func (r Remover) removeInterfaces(ctx context.Context) error {
+	out, err := r.Commands.Run(ctx, nil, "ip", "-o", "link", "show")
+	if err != nil {
+		return fmt.Errorf("list network interfaces: %w", err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		name, _, _ := strings.Cut(strings.TrimSuffix(fields[1], ":"), "@")
+		if name == "wg0" || strings.HasPrefix(name, "cilium_") || strings.HasPrefix(name, "lxc") {
+			r.run(ctx, "ip", "link", "delete", name)
+		}
+	}
+	return nil
+}
+
+// removeFirewallRules drops Kubernetes and Cilium rules and keeps every other rule, like k3s's own killall script.
+func (r Remover) removeFirewallRules(ctx context.Context, tool string) error {
+	if r.DryRun {
+		r.Logf("%s-save | drop KUBE-, CNI- and Cilium rules | %s-restore", tool, tool)
+		return nil
+	}
+	rules, err := r.Commands.Run(ctx, nil, tool+"-save")
+	if err != nil {
+		return nil // the tool isn't installed, so there are no rules to remove
+	}
+	var kept []string
+	for _, line := range strings.Split(string(rules), "\n") {
+		lower := strings.ToLower(line)
+		if strings.Contains(line, "KUBE-") || strings.Contains(line, "CNI-") || strings.Contains(lower, "cilium") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	r.Logf("%s-restore without Kubernetes and Cilium rules", tool)
+	if _, err := r.Commands.Run(ctx, []byte(strings.Join(kept, "\n")), tool+"-restore"); err != nil {
+		return fmt.Errorf("restore %s rules: %w", tool, err)
+	}
+	return nil
+}

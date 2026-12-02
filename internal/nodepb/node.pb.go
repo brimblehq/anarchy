@@ -1117,8 +1117,10 @@ type InstallPlan struct {
 	Telemetry         *TelemetryConfig `protobuf:"bytes,28,opt,name=telemetry,proto3" json:"telemetry,omitempty"`
 	RemoveComponents  []string         `protobuf:"bytes,29,rep,name=remove_components,json=removeComponents,proto3" json:"remove_components,omitempty"`
 	TelemetryRevision int64            `protobuf:"varint,30,opt,name=telemetry_revision,json=telemetryRevision,proto3" json:"telemetry_revision,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Bring-your-own clusters keep k3s's bundled service load balancer (BRI-773): Brimble can't give them a provider one.
+	BringYourOwn  bool `protobuf:"varint,31,opt,name=bring_your_own,json=bringYourOwn,proto3" json:"bring_your_own,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InstallPlan) Reset() {
@@ -1359,6 +1361,13 @@ func (x *InstallPlan) GetTelemetryRevision() int64 {
 		return x.TelemetryRevision
 	}
 	return 0
+}
+
+func (x *InstallPlan) GetBringYourOwn() bool {
+	if x != nil {
+		return x.BringYourOwn
+	}
+	return false
 }
 
 type TelemetryConfig struct {
@@ -1926,7 +1935,7 @@ const file_node_proto_rawDesc = "" +
 	"\x03max\x18\x03 \x01(\x05R\x03max\x12#\n" +
 	"\rheadroom_pods\x18\x04 \x01(\x05R\fheadroomPods\x12.\n" +
 	"\x13headroom_cpu_millis\x18\x05 \x01(\x05R\x11headroomCpuMillis\x12.\n" +
-	"\x13headroom_memory_mib\x18\x06 \x01(\x05R\x11headroomMemoryMib\"\x83\n" +
+	"\x13headroom_memory_mib\x18\x06 \x01(\x05R\x11headroomMemoryMib\"\xa9\n" +
 	"\n" +
 	"\vInstallPlan\x12#\n" +
 	"\rassignment_id\x18\x01 \x01(\tR\fassignmentId\x12\x14\n" +
@@ -1968,7 +1977,8 @@ const file_node_proto_rawDesc = "" +
 	"cilium_mtu\x18\x1b \x01(\rR\tciliumMtu\x12:\n" +
 	"\ttelemetry\x18\x1c \x01(\v2\x1c.clusternode.TelemetryConfigR\ttelemetry\x12+\n" +
 	"\x11remove_components\x18\x1d \x03(\tR\x10removeComponents\x12-\n" +
-	"\x12telemetry_revision\x18\x1e \x01(\x03R\x11telemetryRevision\x1a9\n" +
+	"\x12telemetry_revision\x18\x1e \x01(\x03R\x11telemetryRevision\x12$\n" +
+	"\x0ebring_your_own\x18\x1f \x01(\bR\fbringYourOwn\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbd\x01\n" +

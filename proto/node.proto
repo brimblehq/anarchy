@@ -184,6 +184,8 @@ message InstallPlan {
   TelemetryConfig telemetry = 28;
   repeated string remove_components = 29;
   int64 telemetry_revision = 30;
+  // Bring-your-own clusters keep k3s's bundled service load balancer (BRI-773): Brimble can't give them a provider one.
+  bool bring_your_own = 31;
 }
 
 message TelemetryConfig {

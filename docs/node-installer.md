@@ -112,3 +112,27 @@ New managed plans carry telemetry endpoints, tenant, metrics/logs tokens and a r
 Only the assigned control-plane component executor receives credentials. Reports include the revision; stale assignments are cancelled and cannot acknowledge a newer choice. Update the component executor to this revision-aware CLI before enabling runtime toggles.
 
 A disabled plan explicitly removes the four telemetry components. Removal deletes only Brimble HelmCharts/Secret with matching cluster/component/release ownership labels and observes Helm resources gone before reporting Removed. DNS, the shared namespace and customer monitoring are preserved. API errors, leftover resources and malformed observations cannot count as successful removal. Offline nodes/controllers can delay cleanup while Heracle has already revoked ingestion. New tokens after re-enable trigger a new collector rollout. See Heracle docs/cluster-observability.md for rollout and live acceptance requirements.
+
+## Removing Brimble from a machine
+
+`sudo brimble node uninstall --yes` removes everything `node install` added:
+
+1. It stops and disables `brimble-node`, `k3s` or `k3s-agent`, and `brimble-wireguard`.
+2. It ends the cluster's containers: every process under k3s's containerd shims. Other containers on the machine (Docker, Podman) are left alone.
+3. It unmounts Kubernetes' mounts (deepest first) and deletes `wg0` and Cilium's interfaces.
+4. It removes Kubernetes and Cilium firewall rules and keeps every other rule.
+5. It deletes a fixed list of paths: k3s, `brimble-etcdctl`, `/etc/rancher/k3s`, `/etc/rancher/node`, `/var/lib/rancher` (cluster data, etcd, local volumes, backups, telemetry buffers), `/var/lib/kubelet`, `/run/k3s`, Cilium's state and CNI config, `/etc/brimble` (tokens, WireGuard keys), `/etc/brimble-telemetry` and the unit files.
+6. Last, it deletes the CLI itself, unless you pass `--keep-cli`.
+
+It deletes all cluster data on the machine, including local volumes, so it refuses to run without `--yes`. `--dry-run` prints every step without changing anything. A failed step doesn't stop the others; all failures are reported at the end.
+
+If the cluster is still running, remove the machine from the cluster first. Otherwise it stays in the cluster as a node that's never ready.
+
+## Storage and load balancers (BRI-773)
+
+Brimble can't give bring-your-own machines network disks or a provider load balancer, so these clusters keep k3s's bundled defaults. Heracle marks their install plans `bring_your_own`, and the installer then leaves the bundled service load balancer (`servicelb`) on; provider clusters keep it off. Local-path storage is on for every cluster.
+
+- **Volumes live on one machine's disk.** A `PersistentVolumeClaim` gets a folder on the node its pod first runs on. If that machine is lost or wiped, the data is gone, and the pod can only run on that node. Tell customers this before they create the cluster.
+- **`LoadBalancer` services** are served on the nodes' own addresses: k3s runs a small pod on each node that forwards the service's ports, so the machines' firewalls must allow them.
+- Customers may install their own storage driver or load balancer (for example Longhorn, or MetalLB after disabling `servicelb` themselves). Brimble doesn't support or upgrade them.
+- Not yet proven on a live cluster: the bundled load balancer alongside Cilium's kube-proxy replacement. The done-when check is a volume claim and a `LoadBalancer` service both working on a fresh bring-your-own cluster.
