@@ -139,3 +139,5 @@ Brimble can't give bring-your-own machines network disks or a provider load bala
 - **`LoadBalancer` services** are served on the nodes' own addresses: k3s runs a small pod on each node that forwards the service's ports, so the machines' firewalls must allow them.
 - Customers may install their own storage driver or load balancer (for example Longhorn, or MetalLB after disabling `servicelb` themselves). Brimble doesn't support or upgrade them.
 - Not yet proven on a live cluster: the bundled load balancer alongside Cilium's kube-proxy replacement. The done-when check is a volume claim and a `LoadBalancer` service both working on a fresh bring-your-own cluster.
+
+The node also guards its load balancer listener. The chain `BRIMBLE-LB`, reached from `INPUT` for TCP 10443 on every interface, accepts only the load balancer machines named in the network configuration (`load_balancer_sources`) and drops the rest. It is applied with `iptables` and, when the kernel has IPv6, `ip6tables`, because the listener accepts both. An empty list keeps the port shut. Machines behind a customer's own router or cloud firewall must also allow TCP 10443 from those addresses.

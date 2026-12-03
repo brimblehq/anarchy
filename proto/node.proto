@@ -105,6 +105,9 @@ message NetworkConfig {
   repeated WireGuardPeer peers = 5;
   // The only ports peers may open on this node through the WireGuard interface. Drop everything else arriving on it.
   repeated PortRange allowed_ports = 6;
+  // The public IPs of the Brimble load balancer machines serving this cluster: the only sources that may open the
+  // node's load balancer listener (TCP 10443) on any interface. Empty: nothing may.
+  repeated string load_balancer_sources = 7;
 }
 
 message PortRange {

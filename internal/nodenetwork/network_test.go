@@ -29,7 +29,19 @@ type machine struct {
 	hasWG        bool
 	hasIPTables  bool
 	hasApt       bool
-	hasJump      bool
+	// jumps are the INPUT rules already in place, by iptables binary and rule.
+	jumps map[string]bool
+}
+
+// jumpKey names an INPUT rule the same way for -C and -I.
+func jumpKey(name string, args []string) string {
+	var rule []string
+	for _, arg := range args {
+		if arg != "-w" && arg != "-C" && arg != "-I" && arg != "1" {
+			rule = append(rule, arg)
+		}
+	}
+	return name + " " + strings.Join(rule, " ")
 }
 
 func (m *machine) Run(_ context.Context, input []byte, name string, args ...string) ([]byte, error) {
@@ -43,12 +55,15 @@ func (m *machine) Run(_ context.Context, input []byte, name string, args ...stri
 		if !m.hasIPTables {
 			return nil, errors.New("iptables-restore: not found")
 		}
-	case name == "iptables" && slices.Contains(args, "-C"):
-		if !m.hasJump {
+	case (name == "iptables" || name == "ip6tables") && slices.Contains(args, "-C"):
+		if !m.jumps[jumpKey(name, args)] {
 			return nil, errors.New("iptables: Bad rule")
 		}
-	case name == "iptables" && slices.Contains(args, "-I"):
-		m.hasJump = true
+	case (name == "iptables" || name == "ip6tables") && slices.Contains(args, "-I"):
+		if m.jumps == nil {
+			m.jumps = map[string]bool{}
+		}
+		m.jumps[jumpKey(name, args)] = true
 	case name == "apt-get":
 		if !m.hasApt {
 			return nil, errors.New("apt-get: not found")
@@ -114,6 +129,7 @@ func TestKeyIsCreatedOnceAndOnlyThePublicHalfIsReturned(t *testing.T) {
 }
 
 func TestApplyCreatesTheInterfaceAndKeepsTheKeyOffTheCommandLine(t *testing.T) {
+	withIPv6(t, true)
 	m := &machine{hasWG: true, hasIPTables: true}
 	manager := newManager(t, m, &agent{})
 	if err := manager.Apply(context.Background(), config()); err != nil {
@@ -130,6 +146,12 @@ func TestApplyCreatesTheInterfaceAndKeepsTheKeyOffTheCommandLine(t *testing.T) {
 		"iptables-restore -w --noflush",
 		"iptables -w -C INPUT -i wg0 -j BRIMBLE-WG0",
 		"iptables -w -I INPUT 1 -i wg0 -j BRIMBLE-WG0",
+		"iptables-restore -w --noflush",
+		"iptables -w -C INPUT -p tcp --dport 10443 -j BRIMBLE-LB",
+		"iptables -w -I INPUT 1 -p tcp --dport 10443 -j BRIMBLE-LB",
+		"ip6tables-restore -w --noflush",
+		"ip6tables -w -C INPUT -p tcp --dport 10443 -j BRIMBLE-LB",
+		"ip6tables -w -I INPUT 1 -p tcp --dport 10443 -j BRIMBLE-LB",
 	}
 	if got := m.commands(); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("commands:\n%s", strings.Join(got, "\n"))

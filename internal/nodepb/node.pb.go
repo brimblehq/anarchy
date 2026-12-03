@@ -677,9 +677,12 @@ type NetworkConfig struct {
 	Mtu        int32            `protobuf:"varint,4,opt,name=mtu,proto3" json:"mtu,omitempty"`
 	Peers      []*WireGuardPeer `protobuf:"bytes,5,rep,name=peers,proto3" json:"peers,omitempty"`
 	// The only ports peers may open on this node through the WireGuard interface. Drop everything else arriving on it.
-	AllowedPorts  []*PortRange `protobuf:"bytes,6,rep,name=allowed_ports,json=allowedPorts,proto3" json:"allowed_ports,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	AllowedPorts []*PortRange `protobuf:"bytes,6,rep,name=allowed_ports,json=allowedPorts,proto3" json:"allowed_ports,omitempty"`
+	// The public IPs of the Brimble load balancer machines serving this cluster: the only sources that may open the
+	// node's load balancer listener (TCP 10443) on any interface. Empty: nothing may.
+	LoadBalancerSources []string `protobuf:"bytes,7,rep,name=load_balancer_sources,json=loadBalancerSources,proto3" json:"load_balancer_sources,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *NetworkConfig) Reset() {
@@ -743,6 +746,13 @@ func (x *NetworkConfig) GetPeers() []*WireGuardPeer {
 func (x *NetworkConfig) GetAllowedPorts() []*PortRange {
 	if x != nil {
 		return x.AllowedPorts
+	}
+	return nil
+}
+
+func (x *NetworkConfig) GetLoadBalancerSources() []string {
+	if x != nil {
+		return x.LoadBalancerSources
 	}
 	return nil
 }
@@ -2483,14 +2493,15 @@ const file_node_proto_rawDesc = "" +
 	"cluster_id\x18\x03 \x01(\tR\tclusterId\x12\x12\n" +
 	"\x04role\x18\x04 \x01(\tR\x04role\x12\x12\n" +
 	"\x04pool\x18\x05 \x01(\tR\x04pool\"\x13\n" +
-	"\x11GetNetworkRequest\"\xda\x01\n" +
+	"\x11GetNetworkRequest\"\x8e\x02\n" +
 	"\rNetworkConfig\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x1f\n" +
 	"\vlisten_port\x18\x03 \x01(\x05R\n" +
 	"listenPort\x12\x10\n" +
 	"\x03mtu\x18\x04 \x01(\x05R\x03mtu\x120\n" +
 	"\x05peers\x18\x05 \x03(\v2\x1a.clusternode.WireGuardPeerR\x05peers\x12;\n" +
-	"\rallowed_ports\x18\x06 \x03(\v2\x16.clusternode.PortRangeR\fallowedPortsJ\x04\b\x01\x10\x02R\aenabled\"Q\n" +
+	"\rallowed_ports\x18\x06 \x03(\v2\x16.clusternode.PortRangeR\fallowedPorts\x122\n" +
+	"\x15load_balancer_sources\x18\a \x03(\tR\x13loadBalancerSourcesJ\x04\b\x01\x10\x02R\aenabled\"Q\n" +
 	"\tPortRange\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\tR\bprotocol\x12\x14\n" +
 	"\x05first\x18\x02 \x01(\x05R\x05first\x12\x12\n" +
