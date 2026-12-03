@@ -200,6 +200,9 @@ message InstallPlan {
   int64 telemetry_revision = 30;
   // Bring-your-own clusters keep k3s's bundled service load balancer (BRI-773): Brimble can't give them a provider one.
   bool bring_your_own = 31;
+  // Only the assigned components control plane receives this secret-bearing configuration.
+  StorageConfig storage = 32;
+  bool managed_storage = 33;
 }
 
 message TelemetryConfig {
@@ -274,4 +277,16 @@ message ComponentStatus {
 message ReportResponse {
   // False when assignment_id is no longer current: stop that work and ask for a new assignment.
   bool accepted = 1;
+}
+
+// Managed deployment configuration; driver binaries are supplied by the release catalog.
+message StorageConfig {
+  string driver = 1;
+  string storage_class = 2;
+  map<string, string> secret_data = 3;
+  map<string, string> parameters = 4;
+  // A broker token with no cloud API permissions, never a Nobus credential.
+  map<string, string> node_secret_data = 5;
+  bool snapshots_enabled = 6;
+  bool resize_enabled = 7;
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"github.com/brimblehq/anarchy/internal/nodescaling"
+	"github.com/brimblehq/anarchy/internal/nodestorage"
 	"github.com/brimblehq/anarchy/internal/nodetelemetry"
 	"google.golang.org/protobuf/proto"
 )
@@ -16,6 +17,7 @@ type RuntimeComponents struct {
 	DNS       Components
 	Telemetry Components
 	Scaling   Components
+	Storage   Components
 }
 
 type componentRemover interface {
@@ -33,7 +35,7 @@ func (r RuntimeComponents) run(ctx context.Context, p *nodepb.InstallPlan, apply
 	if p == nil || p.GetPhase() != "components" || len(p.GetComponents()) == 0 {
 		return nil, fmt.Errorf("component assignment required")
 	}
-	groups := [][]*nodepb.Component{nil, nil, nil}
+	groups := [][]*nodepb.Component{nil, nil, nil, nil}
 	if len(p.GetRemoveComponents()) > 0 {
 		if err := nodetelemetry.ValidateRemoval(p); err != nil {
 			return nil, err
@@ -51,6 +53,8 @@ func (r RuntimeComponents) run(ctx context.Context, p *nodepb.InstallPlan, apply
 			groups[0] = append(groups[0], c)
 		case nodetelemetry.Supports(c.GetName()):
 			groups[1] = append(groups[1], c)
+		case nodestorage.Supports(c.GetName()):
+			groups[3] = append(groups[3], c)
 		case nodescaling.Supports(c.GetName()):
 			groups[2] = append(groups[2], c)
 		default:
@@ -59,7 +63,7 @@ func (r RuntimeComponents) run(ctx context.Context, p *nodepb.InstallPlan, apply
 			failures = append(failures, err)
 		}
 	}
-	for index, executor := range []Components{r.DNS, r.Telemetry, r.Scaling} {
+	for index, executor := range []Components{r.DNS, r.Telemetry, r.Scaling, r.Storage} {
 		if len(groups[index]) == 0 {
 			continue
 		}
