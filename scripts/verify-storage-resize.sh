@@ -30,6 +30,8 @@ jq -e --arg claim "$claim" --arg container "$container" --arg path "$mount_path"
   any(.spec.containers[] | select(.name == $container) | .volumeMounts[]; .mountPath == $path and (.name as $name | $names | index($name) != null))
 ' <<< "$pod_json" >/dev/null || { echo "Container path does not mount this PVC" >&2; exit 2; }
 marker="${mount_path%/}/.brimble-resize-check-$$"
+# The remote shell expands $1 (the marker path), not this one.
+# shellcheck disable=SC2016
 kubectl -n "$namespace" exec "$pod" -c "$container" -- sh -c 'set -eu; printf "%s\n" brimble-resize-check > "$1"; sync' sh "$marker"
 before=$(kubectl -n "$namespace" exec "$pod" -c "$container" -- sha256sum "$marker")
 kubectl -n "$namespace" patch pvc "$claim" --type=merge -p "{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"${size_gib}Gi\"}}}}"
