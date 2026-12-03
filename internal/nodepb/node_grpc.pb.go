@@ -19,13 +19,17 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	NodeAgent_Enroll_FullMethodName          = "/clusternode.NodeAgent/Enroll"
-	NodeAgent_Register_FullMethodName        = "/clusternode.NodeAgent/Register"
-	NodeAgent_GetAssignment_FullMethodName   = "/clusternode.NodeAgent/GetAssignment"
-	NodeAgent_Report_FullMethodName          = "/clusternode.NodeAgent/Report"
-	NodeAgent_GetSnapshotTask_FullMethodName = "/clusternode.NodeAgent/GetSnapshotTask"
-	NodeAgent_ReportSnapshot_FullMethodName  = "/clusternode.NodeAgent/ReportSnapshot"
-	NodeAgent_GetNetwork_FullMethodName      = "/clusternode.NodeAgent/GetNetwork"
+	NodeAgent_Enroll_FullMethodName                           = "/clusternode.NodeAgent/Enroll"
+	NodeAgent_Register_FullMethodName                         = "/clusternode.NodeAgent/Register"
+	NodeAgent_GetAssignment_FullMethodName                    = "/clusternode.NodeAgent/GetAssignment"
+	NodeAgent_Report_FullMethodName                           = "/clusternode.NodeAgent/Report"
+	NodeAgent_GetSnapshotTask_FullMethodName                  = "/clusternode.NodeAgent/GetSnapshotTask"
+	NodeAgent_ReportSnapshot_FullMethodName                   = "/clusternode.NodeAgent/ReportSnapshot"
+	NodeAgent_GetNetwork_FullMethodName                       = "/clusternode.NodeAgent/GetNetwork"
+	NodeAgent_ReportLoadBalancerServices_FullMethodName       = "/clusternode.NodeAgent/ReportLoadBalancerServices"
+	NodeAgent_IssueNodeLoadBalancerCertificate_FullMethodName = "/clusternode.NodeAgent/IssueNodeLoadBalancerCertificate"
+	NodeAgent_IssueEdgeLoadBalancerCertificate_FullMethodName = "/clusternode.NodeAgent/IssueEdgeLoadBalancerCertificate"
+	NodeAgent_GetLoadBalancerAddresses_FullMethodName         = "/clusternode.NodeAgent/GetLoadBalancerAddresses"
 )
 
 // NodeAgentClient is the client API for NodeAgent service.
@@ -55,6 +59,12 @@ type NodeAgentClient interface {
 	// GetNetwork returns this node's WireGuard configuration. Every cluster runs on its own Brimble-managed WireGuard
 	// network. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
 	GetNetwork(ctx context.Context, in *GetNetworkRequest, opts ...grpc.CallOption) (*NetworkConfig, error)
+	// Control planes report a consistent Kubernetes Service list for this cluster.
+	ReportLoadBalancerServices(ctx context.Context, in *LoadBalancerServiceSnapshot, opts ...grpc.CallOption) (*LoadBalancerServiceReceipt, error)
+	IssueNodeLoadBalancerCertificate(ctx context.Context, in *NodeLoadBalancerCertificateRequest, opts ...grpc.CallOption) (*LoadBalancerCertificate, error)
+	IssueEdgeLoadBalancerCertificate(ctx context.Context, in *EdgeLoadBalancerCertificateRequest, opts ...grpc.CallOption) (*LoadBalancerCertificate, error)
+	// Control planes read the address reserved for each Service and write it to the Service's status.loadBalancer.
+	GetLoadBalancerAddresses(ctx context.Context, in *LoadBalancerAddressRequest, opts ...grpc.CallOption) (*LoadBalancerAddressList, error)
 }
 
 type nodeAgentClient struct {
@@ -135,6 +145,46 @@ func (c *nodeAgentClient) GetNetwork(ctx context.Context, in *GetNetworkRequest,
 	return out, nil
 }
 
+func (c *nodeAgentClient) ReportLoadBalancerServices(ctx context.Context, in *LoadBalancerServiceSnapshot, opts ...grpc.CallOption) (*LoadBalancerServiceReceipt, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LoadBalancerServiceReceipt)
+	err := c.cc.Invoke(ctx, NodeAgent_ReportLoadBalancerServices_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeAgentClient) IssueNodeLoadBalancerCertificate(ctx context.Context, in *NodeLoadBalancerCertificateRequest, opts ...grpc.CallOption) (*LoadBalancerCertificate, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LoadBalancerCertificate)
+	err := c.cc.Invoke(ctx, NodeAgent_IssueNodeLoadBalancerCertificate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeAgentClient) IssueEdgeLoadBalancerCertificate(ctx context.Context, in *EdgeLoadBalancerCertificateRequest, opts ...grpc.CallOption) (*LoadBalancerCertificate, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LoadBalancerCertificate)
+	err := c.cc.Invoke(ctx, NodeAgent_IssueEdgeLoadBalancerCertificate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeAgentClient) GetLoadBalancerAddresses(ctx context.Context, in *LoadBalancerAddressRequest, opts ...grpc.CallOption) (*LoadBalancerAddressList, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LoadBalancerAddressList)
+	err := c.cc.Invoke(ctx, NodeAgent_GetLoadBalancerAddresses_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NodeAgentServer is the server API for NodeAgent service.
 // All implementations must embed UnimplementedNodeAgentServer
 // for forward compatibility.
@@ -162,6 +212,12 @@ type NodeAgentServer interface {
 	// GetNetwork returns this node's WireGuard configuration. Every cluster runs on its own Brimble-managed WireGuard
 	// network. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
 	GetNetwork(context.Context, *GetNetworkRequest) (*NetworkConfig, error)
+	// Control planes report a consistent Kubernetes Service list for this cluster.
+	ReportLoadBalancerServices(context.Context, *LoadBalancerServiceSnapshot) (*LoadBalancerServiceReceipt, error)
+	IssueNodeLoadBalancerCertificate(context.Context, *NodeLoadBalancerCertificateRequest) (*LoadBalancerCertificate, error)
+	IssueEdgeLoadBalancerCertificate(context.Context, *EdgeLoadBalancerCertificateRequest) (*LoadBalancerCertificate, error)
+	// Control planes read the address reserved for each Service and write it to the Service's status.loadBalancer.
+	GetLoadBalancerAddresses(context.Context, *LoadBalancerAddressRequest) (*LoadBalancerAddressList, error)
 	mustEmbedUnimplementedNodeAgentServer()
 }
 
@@ -192,6 +248,18 @@ func (UnimplementedNodeAgentServer) ReportSnapshot(context.Context, *ReportSnaps
 }
 func (UnimplementedNodeAgentServer) GetNetwork(context.Context, *GetNetworkRequest) (*NetworkConfig, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetNetwork not implemented")
+}
+func (UnimplementedNodeAgentServer) ReportLoadBalancerServices(context.Context, *LoadBalancerServiceSnapshot) (*LoadBalancerServiceReceipt, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReportLoadBalancerServices not implemented")
+}
+func (UnimplementedNodeAgentServer) IssueNodeLoadBalancerCertificate(context.Context, *NodeLoadBalancerCertificateRequest) (*LoadBalancerCertificate, error) {
+	return nil, status.Error(codes.Unimplemented, "method IssueNodeLoadBalancerCertificate not implemented")
+}
+func (UnimplementedNodeAgentServer) IssueEdgeLoadBalancerCertificate(context.Context, *EdgeLoadBalancerCertificateRequest) (*LoadBalancerCertificate, error) {
+	return nil, status.Error(codes.Unimplemented, "method IssueEdgeLoadBalancerCertificate not implemented")
+}
+func (UnimplementedNodeAgentServer) GetLoadBalancerAddresses(context.Context, *LoadBalancerAddressRequest) (*LoadBalancerAddressList, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetLoadBalancerAddresses not implemented")
 }
 func (UnimplementedNodeAgentServer) mustEmbedUnimplementedNodeAgentServer() {}
 func (UnimplementedNodeAgentServer) testEmbeddedByValue()                   {}
@@ -340,6 +408,78 @@ func _NodeAgent_GetNetwork_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeAgent_ReportLoadBalancerServices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LoadBalancerServiceSnapshot)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).ReportLoadBalancerServices(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_ReportLoadBalancerServices_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).ReportLoadBalancerServices(ctx, req.(*LoadBalancerServiceSnapshot))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeAgent_IssueNodeLoadBalancerCertificate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(NodeLoadBalancerCertificateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).IssueNodeLoadBalancerCertificate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_IssueNodeLoadBalancerCertificate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).IssueNodeLoadBalancerCertificate(ctx, req.(*NodeLoadBalancerCertificateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeAgent_IssueEdgeLoadBalancerCertificate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EdgeLoadBalancerCertificateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).IssueEdgeLoadBalancerCertificate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_IssueEdgeLoadBalancerCertificate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).IssueEdgeLoadBalancerCertificate(ctx, req.(*EdgeLoadBalancerCertificateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeAgent_GetLoadBalancerAddresses_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LoadBalancerAddressRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).GetLoadBalancerAddresses(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_GetLoadBalancerAddresses_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).GetLoadBalancerAddresses(ctx, req.(*LoadBalancerAddressRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // NodeAgent_ServiceDesc is the grpc.ServiceDesc for NodeAgent service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -374,6 +514,22 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetNetwork",
 			Handler:    _NodeAgent_GetNetwork_Handler,
+		},
+		{
+			MethodName: "ReportLoadBalancerServices",
+			Handler:    _NodeAgent_ReportLoadBalancerServices_Handler,
+		},
+		{
+			MethodName: "IssueNodeLoadBalancerCertificate",
+			Handler:    _NodeAgent_IssueNodeLoadBalancerCertificate_Handler,
+		},
+		{
+			MethodName: "IssueEdgeLoadBalancerCertificate",
+			Handler:    _NodeAgent_IssueEdgeLoadBalancerCertificate_Handler,
+		},
+		{
+			MethodName: "GetLoadBalancerAddresses",
+			Handler:    _NodeAgent_GetLoadBalancerAddresses_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
