@@ -20,6 +20,8 @@ func storagePlan() *nodepb.InstallPlan {
 		p.Storage.NodeSecretData[key] = value
 	}
 	p.Storage.NodeSecretData["NOBUS_API_KEY"] = "node-broker-token-with-no-cloud-rights"
+	// Synthetic fixture only; the production limit must come from Nobus.
+	p.Storage.NodeSecretData["NOBUS_MAX_VOLUMES_PER_NODE"] = "32"
 	for _, name := range componentNames {
 		p.Components = append(p.Components, &nodepb.Component{Name: name, Version: "0.1.0", Image: "ghcr.io/example/" + name + ":v0.1.0@sha256:" + strings.Repeat("a", 64)})
 	}
@@ -131,7 +133,7 @@ func TestManagedInstallAndResizeWiring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{`"allowVolumeExpansion":true`, `controller-expand-secret-name`, `"name":"resizer"`, `"--leader-election=true"`, `/run/cloud-init/instance-data.json`, `"readOnly":true`} {
+	for _, required := range []string{`"allowVolumeExpansion":true`, `"name":"resizer"`, `"--leader-election=true"`, `/run/cloud-init/instance-data.json`, `"readOnly":true`} {
 		if !strings.Contains(string(encoded), strings.Trim(required, "\"")) {
 			t.Fatalf("missing resize/identity deployment setting %s", required)
 		}

@@ -56,7 +56,7 @@ func (w workload) ready(hash string, images map[string]string, names map[string]
 	return w.Kind == "Deployment" && w.Spec.Replicas > 0 && w.Status.UpdatedReplicas == w.Spec.Replicas && w.Status.AvailableReplicas == w.Spec.Replicas && w.Status.Replicas == w.Spec.Replicas
 }
 
-var controllerContainers = map[string]string{"driver": "storage-controller", "provisioner": "storage-provisioner", "attacher": "storage-attacher", "resizer": "storage-resizer"}
+var controllerContainers = map[string]string{"driver": "storage-controller", "provisioner": "storage-provisioner", "attacher": "storage-attacher", "resizer": "storage-resizer", "liveness": "storage-liveness"}
 var nodeContainers = map[string]string{"driver": "storage-node", "registrar": "storage-registrar", "liveness": "storage-liveness"}
 
 func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error) {
@@ -159,11 +159,12 @@ func (m Manager) classReady(ctx context.Context, plan *nodepb.InstallPlan) (bool
 		if class.Provisioner != plan.GetStorage().GetDriver() || class.AllowVolumeExpansion != plan.GetStorage().GetResizeEnabled() || class.VolumeBindingMode != "WaitForFirstConsumer" || class.Metadata.Labels["brimble.app/cluster"] != plan.GetClusterId() || class.Metadata.Annotations["storageclass.kubernetes.io/is-default-class"] != "true" {
 			return false, nil
 		}
-		for _, operation := range []string{"provisioner", "controller-publish", "controller-expand"} {
-			if class.Parameters["csi.storage.k8s.io/"+operation+"-secret-name"] != ClassSecret || class.Parameters["csi.storage.k8s.io/"+operation+"-secret-namespace"] != Namespace {
+		for key := range class.Parameters {
+			if strings.HasPrefix(key, "csi.storage.k8s.io/") {
 				return false, nil
 			}
 		}
+
 		for key, value := range plan.GetStorage().GetParameters() {
 			if class.Parameters[key] != value {
 				return false, nil

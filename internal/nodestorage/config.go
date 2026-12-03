@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
@@ -14,7 +15,7 @@ const (
 	Namespace    = "brimble-system"
 	Release      = "brimble-block-storage"
 	ClassSecret  = "brimble-block-storage"
-	ChartVersion = "0.2.1"
+	ChartVersion = "0.2.2"
 )
 
 var componentNames = []string{"storage-controller", "storage-node", "storage-provisioner", "storage-attacher", "storage-resizer", "storage-registrar", "storage-liveness"}
@@ -55,6 +56,10 @@ func validate(plan *nodepb.InstallPlan) (map[string]string, error) {
 	nodeKey := config.GetNodeSecretData()["NOBUS_API_KEY"]
 	if len(nodeKey) < 16 || nodeKey == config.GetSecretData()["NOBUS_API_KEY"] {
 		return nil, fmt.Errorf("nodes require a separate broker credential with no cloud permissions")
+	}
+	limit, err := strconv.ParseInt(config.GetNodeSecretData()["NOBUS_MAX_VOLUMES_PER_NODE"], 10, 64)
+	if err != nil || limit <= 0 {
+		return nil, fmt.Errorf("storage requires a confirmed positive per-node volume limit")
 	}
 	for _, key := range []string{"NOBUS_API_URL", "NOBUS_PROJECT_ID", "NOBUS_AVAILABILITY_ZONE"} {
 		if config.GetNodeSecretData()[key] != config.GetSecretData()[key] {

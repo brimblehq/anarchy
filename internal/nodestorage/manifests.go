@@ -24,7 +24,7 @@ func metadata(name, clusterID string, namespaced bool) object {
 }
 
 func checksum(plan *nodepb.InstallPlan) (string, error) {
-	encoded, err := json.Marshal(object{"chartVersion": ChartVersion, "storage": plan.GetStorage()})
+	encoded, err := json.Marshal(object{"chartVersion": ChartVersion, "driver": plan.GetStorage().GetDriver(), "storageClass": plan.GetStorage().GetStorageClass(), "parameters": plan.GetStorage().GetParameters(), "maxVolumesPerNode": plan.GetStorage().GetNodeSecretData()["NOBUS_MAX_VOLUMES_PER_NODE"], "resize": plan.GetStorage().GetResizeEnabled(), "snapshots": plan.GetStorage().GetSnapshotsEnabled(), "components": plan.GetComponents()})
 	if err != nil {
 		return "", fmt.Errorf("encode storage configuration: %w", err)
 	}
@@ -62,10 +62,7 @@ func Resources(plan *nodepb.InstallPlan) (object, error) {
 	for key, value := range config.GetParameters() {
 		parameters[key] = value
 	}
-	for _, operation := range []string{"provisioner", "controller-publish", "controller-expand"} {
-		parameters["csi.storage.k8s.io/"+operation+"-secret-name"] = ClassSecret
-		parameters["csi.storage.k8s.io/"+operation+"-secret-namespace"] = Namespace
-	}
+
 	items := []object{
 		{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": metadata(Release+"-controller", clusterID, true)},
 		{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": metadata(Release+"-node", clusterID, true), "automountServiceAccountToken": false},
@@ -99,7 +96,6 @@ func rules() []object {
 		{"apiGroups": []string{""}, "resources": []string{"persistentvolumeclaims", "persistentvolumeclaims/status"}, "verbs": []string{"get", "list", "watch", "patch", "update"}},
 		{"apiGroups": []string{""}, "resources": []string{"nodes", "pods"}, "verbs": []string{"get", "list", "watch"}},
 		{"apiGroups": []string{""}, "resources": []string{"events"}, "verbs": []string{"get", "list", "watch", "create", "patch", "update"}},
-		{"apiGroups": []string{""}, "resources": []string{"secrets"}, "resourceNames": []string{ClassSecret}, "verbs": []string{"get"}},
 		{"apiGroups": []string{"storage.k8s.io"}, "resources": []string{"storageclasses", "csinodes", "volumeattachments"}, "verbs": []string{"get", "list", "watch"}},
 		{"apiGroups": []string{"storage.k8s.io"}, "resources": []string{"volumeattachments", "volumeattachments/status"}, "verbs": []string{"patch", "update"}},
 		{"apiGroups": []string{"coordination.k8s.io"}, "resources": []string{"leases"}, "verbs": []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
@@ -132,7 +128,9 @@ func template(plan *nodepb.InstallPlan, role, hash string, containers, volumes [
 
 func controller(plan *nodepb.InstallPlan, images map[string]string, hash string) object {
 	mounts := []object{{"name": "socket", "mountPath": "/csi"}}
-	containers := []object{driverContainer(images["storage-controller"], "controller", driverVersion(plan), plan.GetStorage().GetDriver(), mounts)}
+	driver := driverContainer(images["storage-controller"], "controller", driverVersion(plan), plan.GetStorage().GetDriver(), mounts)
+	driver["livenessProbe"] = livenessProbe()
+	containers := []object{driver, livenessContainer(images["storage-liveness"], mounts)}
 	for _, sidecar := range []string{"provisioner", "attacher", "resizer"} {
 		args := []string{"--csi-address=/csi/csi.sock", "--leader-election=true", "--leader-election-namespace=" + Namespace, "--timeout=5m"}
 		containers = append(containers, container(sidecar, images["storage-"+sidecar], args, mounts))
@@ -152,10 +150,12 @@ func node(plan *nodepb.InstallPlan, images map[string]string, hash string) objec
 		{"name": "dev", "mountPath": "/dev"}, {"name": "sys", "mountPath": "/sys"}, {"name": "udev", "mountPath": "/run/udev"},
 		{"name": "identity", "mountPath": "/run/cloud-init/instance-data.json", "readOnly": true}}
 	driver := driverContainer(images["storage-node"], "node", driverVersion(plan), plan.GetStorage().GetDriver(), mounts)
+	driver["env"] = append(driver["env"].([]object), object{"name": "NOBUS_MAX_VOLUMES_PER_NODE", "value": plan.GetStorage().GetNodeSecretData()["NOBUS_MAX_VOLUMES_PER_NODE"]})
 	driver["securityContext"] = object{"privileged": true}
+	driver["livenessProbe"] = livenessProbe()
 	containers := []object{driver,
 		container("registrar", images["storage-registrar"], []string{"--csi-address=/csi/csi.sock", "--kubelet-registration-path=" + pluginPath + "/csi.sock"}, []object{{"name": "plugin", "mountPath": "/csi"}, {"name": "registration", "mountPath": "/registration"}}),
-		container("liveness", images["storage-liveness"], []string{"--csi-address=/csi/csi.sock"}, []object{{"name": "plugin", "mountPath": "/csi"}}),
+		livenessContainer(images["storage-liveness"], []object{{"name": "plugin", "mountPath": "/csi"}}),
 	}
 	volumes := []object{hostPath("plugin", pluginPath, "DirectoryOrCreate"), hostPath("registration", "/var/lib/kubelet/plugins_registry", "Directory"),
 		hostPath("kubelet", "/var/lib/kubelet", "Directory"), hostPath("dev", "/dev", "Directory"), hostPath("sys", "/sys", "Directory"),
@@ -175,4 +175,14 @@ func driverVersion(plan *nodepb.InstallPlan) string {
 		}
 	}
 	return ""
+}
+
+func livenessContainer(image string, mounts []object) object {
+	c := container("liveness", image, []string{"--csi-address=/csi/csi.sock", "--http-endpoint=:9808"}, mounts)
+	c["ports"] = []object{{"name": "healthz", "containerPort": 9808}}
+	return c
+}
+
+func livenessProbe() object {
+	return object{"httpGet": object{"path": "/healthz", "port": 9808}, "initialDelaySeconds": 30, "periodSeconds": 10, "timeoutSeconds": 3, "failureThreshold": 3}
 }

@@ -62,10 +62,8 @@ func snapshotResources(plan *nodepb.InstallPlan, images map[string]string, hash 
 	clusterID := plan.GetClusterId()
 	class := metadata(plan.GetStorage().GetStorageClass(), clusterID, false)
 	class["annotations"] = map[string]string{"snapshot.storage.kubernetes.io/is-default-class": "true"}
-	parameters := map[string]string{
-		"csi.storage.k8s.io/snapshotter-secret-name":      ClassSecret,
-		"csi.storage.k8s.io/snapshotter-secret-namespace": Namespace,
-	}
+	parameters := map[string]string{}
+
 	t := template(plan, "controller", hash, []object{container("snapshot-controller", images["storage-snapshot-controller"], []string{"--leader-election=true", "--leader-election-namespace=" + Namespace}, nil)}, nil)
 	podLabels := t["metadata"].(object)["labels"].(map[string]string)
 	podLabels["app.kubernetes.io/component"] = "snapshot-controller"
@@ -120,7 +118,7 @@ func (m Manager) snapshotClassReady(ctx context.Context, plan *nodepb.InstallPla
 			return false, nil
 		}
 		if class.Metadata.Name == plan.GetStorage().GetStorageClass() {
-			ready = class.Driver == plan.GetStorage().GetDriver() && class.DeletionPolicy == "Delete" && class.Metadata.Labels["brimble.app/cluster"] == plan.GetClusterId() && class.Metadata.Annotations["snapshot.storage.kubernetes.io/is-default-class"] == "true" && class.Parameters["csi.storage.k8s.io/snapshotter-secret-name"] == ClassSecret && class.Parameters["csi.storage.k8s.io/snapshotter-secret-namespace"] == Namespace
+			ready = class.Driver == plan.GetStorage().GetDriver() && class.DeletionPolicy == "Delete" && class.Metadata.Labels["brimble.app/cluster"] == plan.GetClusterId() && class.Metadata.Annotations["snapshot.storage.kubernetes.io/is-default-class"] == "true" && len(class.Parameters) == 0
 		}
 	}
 	return ready, nil

@@ -167,6 +167,9 @@ func TestFSGroupAndOperationTimeouts(t *testing.T) {
 		if item["kind"] == "Deployment" {
 			containers := item["spec"].(object)["template"].(object)["spec"].(object)["containers"].([]object)
 			for _, container := range containers[1:] {
+				if container["name"] == "liveness" {
+					continue
+				}
 				found := false
 				for _, arg := range container["args"].([]string) {
 					found = found || arg == "--timeout=5m"
