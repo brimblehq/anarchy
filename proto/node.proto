@@ -8,6 +8,8 @@ option go_package = "heracle/internal/grpc/nodepb;nodepb";
 // Every call carries the machine's bootstrap token as "authorization: Bearer <token>". UNAUTHENTICATED right after
 // boot can mean the cluster service hasn't recorded the machine yet: retry with backoff.
 service NodeAgent {
+  rpc GetClusterAccessTask (GetClusterAccessTaskRequest) returns (ClusterAccessTask) {}
+  rpc ReportClusterAccessTask (ClusterAccessReport) returns (ClusterAccessReceipt) {}
   // Enroll is how a bring-your-own machine joins: authenticate with the cluster's join token instead of a machine
   // token. It returns the machine's own token for every later call. Safe to repeat with the same WireGuard key: the
   // same machine gets a fresh token.
@@ -34,6 +36,32 @@ service NodeAgent {
   // Control planes read the address reserved for each Service and write it to the Service's status.loadBalancer.
   rpc GetLoadBalancerAddresses (LoadBalancerAddressRequest) returns (LoadBalancerAddressList) {}
 }
+
+message GetClusterAccessTaskRequest {}
+message ClusterAccessLease {
+  string service_account = 1;
+  int64 expires_at_unix = 2;
+}
+message ClusterAccessTask {
+  bool enabled = 1;
+  bool dedicated_control_planes = 2;
+  string task_id = 3;
+  string claim = 4;
+  string service_account = 5;
+  int64 expires_at_unix = 6;
+  repeated ClusterAccessLease leases = 7;
+  string policy_claim = 8;
+}
+message ClusterAccessReport {
+  string task_id = 1;
+  string claim = 2;
+  // Secret; transport requires TLS and persistence must be sealed.
+  string token = 3;
+  int64 expires_at_unix = 4;
+  string policy_claim = 5;
+  string error_code = 6;
+}
+message ClusterAccessReceipt { bool accepted = 1; }
 
 message NodeLoadBalancerCertificateRequest {
   string csr_pem = 1;

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/brimblehq/anarchy/internal/nodeaccess"
 	"github.com/brimblehq/anarchy/internal/nodecomponents"
 	"github.com/brimblehq/anarchy/internal/nodeenroll"
 	"github.com/brimblehq/anarchy/internal/nodeinstall"
@@ -98,6 +99,8 @@ func newNodeInstallCmd() *cobra.Command {
 		snapshots, stopSnapshots := context.WithCancel(cmd.Context())
 		defer stopSnapshots()
 		if role == "server" {
+			memberAccess := nodeaccess.Worker{Agent: client, Kubectl: kubectl, Logf: logf}
+			go memberAccess.Run(snapshots)
 			taker := nodesnapshot.Taker{Agent: client, Commands: nodesnapshot.LocalCommands{}, K3s: nodeinstall.BinaryPath, Logf: logf}
 			go func() { _ = taker.Run(snapshots) }()
 			if reportLoadBalancers {

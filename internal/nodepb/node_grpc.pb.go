@@ -19,6 +19,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	NodeAgent_GetClusterAccessTask_FullMethodName             = "/clusternode.NodeAgent/GetClusterAccessTask"
+	NodeAgent_ReportClusterAccessTask_FullMethodName          = "/clusternode.NodeAgent/ReportClusterAccessTask"
 	NodeAgent_Enroll_FullMethodName                           = "/clusternode.NodeAgent/Enroll"
 	NodeAgent_Register_FullMethodName                         = "/clusternode.NodeAgent/Register"
 	NodeAgent_GetAssignment_FullMethodName                    = "/clusternode.NodeAgent/GetAssignment"
@@ -40,6 +42,8 @@ const (
 // Every call carries the machine's bootstrap token as "authorization: Bearer <token>". UNAUTHENTICATED right after
 // boot can mean the cluster service hasn't recorded the machine yet: retry with backoff.
 type NodeAgentClient interface {
+	GetClusterAccessTask(ctx context.Context, in *GetClusterAccessTaskRequest, opts ...grpc.CallOption) (*ClusterAccessTask, error)
+	ReportClusterAccessTask(ctx context.Context, in *ClusterAccessReport, opts ...grpc.CallOption) (*ClusterAccessReceipt, error)
 	// Enroll is how a bring-your-own machine joins: authenticate with the cluster's join token instead of a machine
 	// token. It returns the machine's own token for every later call. Safe to repeat with the same WireGuard key: the
 	// same machine gets a fresh token.
@@ -73,6 +77,26 @@ type nodeAgentClient struct {
 
 func NewNodeAgentClient(cc grpc.ClientConnInterface) NodeAgentClient {
 	return &nodeAgentClient{cc}
+}
+
+func (c *nodeAgentClient) GetClusterAccessTask(ctx context.Context, in *GetClusterAccessTaskRequest, opts ...grpc.CallOption) (*ClusterAccessTask, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ClusterAccessTask)
+	err := c.cc.Invoke(ctx, NodeAgent_GetClusterAccessTask_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeAgentClient) ReportClusterAccessTask(ctx context.Context, in *ClusterAccessReport, opts ...grpc.CallOption) (*ClusterAccessReceipt, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ClusterAccessReceipt)
+	err := c.cc.Invoke(ctx, NodeAgent_ReportClusterAccessTask_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *nodeAgentClient) Enroll(ctx context.Context, in *EnrollRequest, opts ...grpc.CallOption) (*EnrollResponse, error) {
@@ -193,6 +217,8 @@ func (c *nodeAgentClient) GetLoadBalancerAddresses(ctx context.Context, in *Load
 // Every call carries the machine's bootstrap token as "authorization: Bearer <token>". UNAUTHENTICATED right after
 // boot can mean the cluster service hasn't recorded the machine yet: retry with backoff.
 type NodeAgentServer interface {
+	GetClusterAccessTask(context.Context, *GetClusterAccessTaskRequest) (*ClusterAccessTask, error)
+	ReportClusterAccessTask(context.Context, *ClusterAccessReport) (*ClusterAccessReceipt, error)
 	// Enroll is how a bring-your-own machine joins: authenticate with the cluster's join token instead of a machine
 	// token. It returns the machine's own token for every later call. Safe to repeat with the same WireGuard key: the
 	// same machine gets a fresh token.
@@ -228,6 +254,12 @@ type NodeAgentServer interface {
 // pointer dereference when methods are called.
 type UnimplementedNodeAgentServer struct{}
 
+func (UnimplementedNodeAgentServer) GetClusterAccessTask(context.Context, *GetClusterAccessTaskRequest) (*ClusterAccessTask, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetClusterAccessTask not implemented")
+}
+func (UnimplementedNodeAgentServer) ReportClusterAccessTask(context.Context, *ClusterAccessReport) (*ClusterAccessReceipt, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReportClusterAccessTask not implemented")
+}
 func (UnimplementedNodeAgentServer) Enroll(context.Context, *EnrollRequest) (*EnrollResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Enroll not implemented")
 }
@@ -280,6 +312,42 @@ func RegisterNodeAgentServer(s grpc.ServiceRegistrar, srv NodeAgentServer) {
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&NodeAgent_ServiceDesc, srv)
+}
+
+func _NodeAgent_GetClusterAccessTask_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetClusterAccessTaskRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).GetClusterAccessTask(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_GetClusterAccessTask_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).GetClusterAccessTask(ctx, req.(*GetClusterAccessTaskRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeAgent_ReportClusterAccessTask_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ClusterAccessReport)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).ReportClusterAccessTask(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_ReportClusterAccessTask_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).ReportClusterAccessTask(ctx, req.(*ClusterAccessReport))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _NodeAgent_Enroll_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -487,6 +555,14 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "clusternode.NodeAgent",
 	HandlerType: (*NodeAgentServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "GetClusterAccessTask",
+			Handler:    _NodeAgent_GetClusterAccessTask_Handler,
+		},
+		{
+			MethodName: "ReportClusterAccessTask",
+			Handler:    _NodeAgent_ReportClusterAccessTask_Handler,
+		},
 		{
 			MethodName: "Enroll",
 			Handler:    _NodeAgent_Enroll_Handler,
