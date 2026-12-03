@@ -31,6 +31,8 @@ service NodeAgent {
   rpc ReportLoadBalancerServices (LoadBalancerServiceSnapshot) returns (LoadBalancerServiceReceipt) {}
   rpc IssueNodeLoadBalancerCertificate (NodeLoadBalancerCertificateRequest) returns (LoadBalancerCertificate) {}
   rpc IssueEdgeLoadBalancerCertificate (EdgeLoadBalancerCertificateRequest) returns (LoadBalancerCertificate) {}
+  // Control planes read the address reserved for each Service and write it to the Service's status.loadBalancer.
+  rpc GetLoadBalancerAddresses (LoadBalancerAddressRequest) returns (LoadBalancerAddressList) {}
 }
 
 message NodeLoadBalancerCertificateRequest {
@@ -73,6 +75,19 @@ message LoadBalancerServicePort {
 
 message LoadBalancerServiceReceipt {
   string resource_version = 1;
+}
+
+message LoadBalancerAddressRequest {
+}
+
+// Only Services holding a reservation are listed; any other Service has no address yet.
+message LoadBalancerAddressList {
+  repeated LoadBalancerServiceAddress addresses = 1;
+}
+
+message LoadBalancerServiceAddress {
+  string uid = 1;
+  string ip = 2;
 }
 
 message EnrollRequest {

@@ -29,6 +29,7 @@ const (
 	NodeAgent_ReportLoadBalancerServices_FullMethodName       = "/clusternode.NodeAgent/ReportLoadBalancerServices"
 	NodeAgent_IssueNodeLoadBalancerCertificate_FullMethodName = "/clusternode.NodeAgent/IssueNodeLoadBalancerCertificate"
 	NodeAgent_IssueEdgeLoadBalancerCertificate_FullMethodName = "/clusternode.NodeAgent/IssueEdgeLoadBalancerCertificate"
+	NodeAgent_GetLoadBalancerAddresses_FullMethodName         = "/clusternode.NodeAgent/GetLoadBalancerAddresses"
 )
 
 // NodeAgentClient is the client API for NodeAgent service.
@@ -62,6 +63,8 @@ type NodeAgentClient interface {
 	ReportLoadBalancerServices(ctx context.Context, in *LoadBalancerServiceSnapshot, opts ...grpc.CallOption) (*LoadBalancerServiceReceipt, error)
 	IssueNodeLoadBalancerCertificate(ctx context.Context, in *NodeLoadBalancerCertificateRequest, opts ...grpc.CallOption) (*LoadBalancerCertificate, error)
 	IssueEdgeLoadBalancerCertificate(ctx context.Context, in *EdgeLoadBalancerCertificateRequest, opts ...grpc.CallOption) (*LoadBalancerCertificate, error)
+	// Control planes read the address reserved for each Service and write it to the Service's status.loadBalancer.
+	GetLoadBalancerAddresses(ctx context.Context, in *LoadBalancerAddressRequest, opts ...grpc.CallOption) (*LoadBalancerAddressList, error)
 }
 
 type nodeAgentClient struct {
@@ -172,6 +175,16 @@ func (c *nodeAgentClient) IssueEdgeLoadBalancerCertificate(ctx context.Context, 
 	return out, nil
 }
 
+func (c *nodeAgentClient) GetLoadBalancerAddresses(ctx context.Context, in *LoadBalancerAddressRequest, opts ...grpc.CallOption) (*LoadBalancerAddressList, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LoadBalancerAddressList)
+	err := c.cc.Invoke(ctx, NodeAgent_GetLoadBalancerAddresses_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NodeAgentServer is the server API for NodeAgent service.
 // All implementations must embed UnimplementedNodeAgentServer
 // for forward compatibility.
@@ -203,6 +216,8 @@ type NodeAgentServer interface {
 	ReportLoadBalancerServices(context.Context, *LoadBalancerServiceSnapshot) (*LoadBalancerServiceReceipt, error)
 	IssueNodeLoadBalancerCertificate(context.Context, *NodeLoadBalancerCertificateRequest) (*LoadBalancerCertificate, error)
 	IssueEdgeLoadBalancerCertificate(context.Context, *EdgeLoadBalancerCertificateRequest) (*LoadBalancerCertificate, error)
+	// Control planes read the address reserved for each Service and write it to the Service's status.loadBalancer.
+	GetLoadBalancerAddresses(context.Context, *LoadBalancerAddressRequest) (*LoadBalancerAddressList, error)
 	mustEmbedUnimplementedNodeAgentServer()
 }
 
@@ -242,6 +257,9 @@ func (UnimplementedNodeAgentServer) IssueNodeLoadBalancerCertificate(context.Con
 }
 func (UnimplementedNodeAgentServer) IssueEdgeLoadBalancerCertificate(context.Context, *EdgeLoadBalancerCertificateRequest) (*LoadBalancerCertificate, error) {
 	return nil, status.Error(codes.Unimplemented, "method IssueEdgeLoadBalancerCertificate not implemented")
+}
+func (UnimplementedNodeAgentServer) GetLoadBalancerAddresses(context.Context, *LoadBalancerAddressRequest) (*LoadBalancerAddressList, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetLoadBalancerAddresses not implemented")
 }
 func (UnimplementedNodeAgentServer) mustEmbedUnimplementedNodeAgentServer() {}
 func (UnimplementedNodeAgentServer) testEmbeddedByValue()                   {}
@@ -444,6 +462,24 @@ func _NodeAgent_IssueEdgeLoadBalancerCertificate_Handler(srv interface{}, ctx co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeAgent_GetLoadBalancerAddresses_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LoadBalancerAddressRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).GetLoadBalancerAddresses(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_GetLoadBalancerAddresses_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).GetLoadBalancerAddresses(ctx, req.(*LoadBalancerAddressRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // NodeAgent_ServiceDesc is the grpc.ServiceDesc for NodeAgent service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -490,6 +526,10 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "IssueEdgeLoadBalancerCertificate",
 			Handler:    _NodeAgent_IssueEdgeLoadBalancerCertificate_Handler,
+		},
+		{
+			MethodName: "GetLoadBalancerAddresses",
+			Handler:    _NodeAgent_GetLoadBalancerAddresses_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

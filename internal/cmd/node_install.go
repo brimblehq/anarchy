@@ -102,6 +102,11 @@ func newNodeInstallCmd() *cobra.Command {
 			if reportLoadBalancers {
 				reporter := nodeloadbalancer.Reporter{Kubectl: kubectl, Agent: client, Logf: logf}
 				go reporter.Run(snapshots)
+				// Bring-your-own clusters keep k3s's servicelb, which already writes status.loadBalancer.
+				if !byo {
+					publisher := nodeloadbalancer.Publisher{Kubectl: kubectl, Agent: client, Logf: logf}
+					go publisher.Run(snapshots)
+				}
 			}
 		}
 		worker := nodecomponents.Worker{Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, OnStatus: func(results []*nodepb.ComponentStatus) {

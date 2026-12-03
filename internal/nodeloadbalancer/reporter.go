@@ -120,39 +120,62 @@ type service struct {
 			NodePort int32  `json:"nodePort"`
 		} `json:"ports"`
 	} `json:"spec"`
+	Status struct {
+		LoadBalancer struct {
+			Ingress []struct {
+				IP       string `json:"ip"`
+				Hostname string `json:"hostname"`
+			} `json:"ingress"`
+		} `json:"loadBalancer"`
+	} `json:"status"`
 }
 
 func readSnapshot(ctx context.Context, kubectl serviceReader) (*nodepb.LoadBalancerServiceSnapshot, error) {
-	snapshot := &nodepb.LoadBalancerServiceSnapshot{}
+	revision, services, err := listLoadBalancers(ctx, kubectl)
+	if err != nil {
+		return nil, err
+	}
+	snapshot := &nodepb.LoadBalancerServiceSnapshot{ResourceVersion: revision}
+	for _, item := range services {
+		snapshot.Services = append(snapshot.Services, item.loadBalancer())
+	}
+	return snapshot, nil
+}
+
+// listLoadBalancers reads one consistent list of the LoadBalancer Services Brimble serves: no other class, not
+// being deleted.
+func listLoadBalancers(ctx context.Context, kubectl serviceReader) (string, []service, error) {
+	var revision string
+	var services []service
 	params := url.Values{"limit": {"250"}}
 	for range maxPages {
 		out, err := kubectl.Run(ctx, nil, "get", "--raw", "/api/v1/services?"+params.Encode())
 		if err != nil {
-			return nil, fmt.Errorf("list Kubernetes services: %w", err)
+			return "", nil, fmt.Errorf("list Kubernetes services: %w", err)
 		}
 		var page servicePage
 		if err := json.Unmarshal(out, &page); err != nil {
-			return nil, fmt.Errorf("decode Kubernetes service list: %w", err)
+			return "", nil, fmt.Errorf("decode Kubernetes service list: %w", err)
 		}
-		if page.Metadata.ResourceVersion == "" || (snapshot.ResourceVersion != "" && snapshot.ResourceVersion != page.Metadata.ResourceVersion) {
-			return nil, fmt.Errorf("inconsistent service list version from Kubernetes")
+		if page.Metadata.ResourceVersion == "" || (revision != "" && revision != page.Metadata.ResourceVersion) {
+			return "", nil, fmt.Errorf("inconsistent service list version from Kubernetes")
 		}
-		snapshot.ResourceVersion = page.Metadata.ResourceVersion
+		revision = page.Metadata.ResourceVersion
 		for _, item := range page.Items {
 			if item.Spec.Type != "LoadBalancer" || item.Metadata.DeletionTimestamp != nil || item.Spec.LoadBalancerClass != "" {
 				continue
 			}
-			if len(snapshot.Services) == maxServices {
-				return nil, fmt.Errorf("service snapshot exceeds %d load balancers", maxServices)
+			if len(services) == maxServices {
+				return "", nil, fmt.Errorf("service snapshot exceeds %d load balancers", maxServices)
 			}
-			snapshot.Services = append(snapshot.Services, item.loadBalancer())
+			services = append(services, item)
 		}
 		if page.Metadata.Continue == "" {
-			return snapshot, nil
+			return revision, services, nil
 		}
 		params.Set("continue", page.Metadata.Continue)
 	}
-	return nil, fmt.Errorf("service list exceeds %d pages", maxPages)
+	return "", nil, fmt.Errorf("service list exceeds %d pages", maxPages)
 }
 
 func (s service) loadBalancer() *nodepb.LoadBalancerService {
