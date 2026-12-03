@@ -27,6 +27,67 @@ service NodeAgent {
   // GetNetwork returns this node's WireGuard configuration. Every cluster runs on its own Brimble-managed WireGuard
   // network. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
   rpc GetNetwork (GetNetworkRequest) returns (NetworkConfig) {}
+  // Control planes report a consistent Kubernetes Service list for this cluster.
+  rpc ReportLoadBalancerServices (LoadBalancerServiceSnapshot) returns (LoadBalancerServiceReceipt) {}
+  rpc IssueNodeLoadBalancerCertificate (NodeLoadBalancerCertificateRequest) returns (LoadBalancerCertificate) {}
+  rpc IssueEdgeLoadBalancerCertificate (EdgeLoadBalancerCertificateRequest) returns (LoadBalancerCertificate) {}
+  // Control planes read the address reserved for each Service and write it to the Service's status.loadBalancer.
+  rpc GetLoadBalancerAddresses (LoadBalancerAddressRequest) returns (LoadBalancerAddressList) {}
+}
+
+message NodeLoadBalancerCertificateRequest {
+  string csr_pem = 1;
+}
+
+message EdgeLoadBalancerCertificateRequest {
+  string cluster_id = 1;
+  string machine_id = 2;
+  string csr_pem = 3;
+}
+
+message LoadBalancerCertificate {
+  string certificate_pem = 1;
+  string authority_pem = 2;
+  int64 renew_at_unix = 3;
+  int64 expires_at_unix = 4;
+}
+
+message LoadBalancerServiceSnapshot {
+  string resource_version = 1;
+  repeated LoadBalancerService services = 2;
+}
+
+message LoadBalancerService {
+  string namespace = 1;
+  string name = 2;
+  string uid = 3;
+  int64 generation = 4;
+  string external_traffic_policy = 5;
+  repeated LoadBalancerServicePort ports = 6;
+}
+
+message LoadBalancerServicePort {
+  string name = 1;
+  string protocol = 2;
+  int32 port = 3;
+  int32 node_port = 4;
+}
+
+message LoadBalancerServiceReceipt {
+  string resource_version = 1;
+}
+
+message LoadBalancerAddressRequest {
+}
+
+// Only Services holding a reservation are listed; any other Service has no address yet.
+message LoadBalancerAddressList {
+  repeated LoadBalancerServiceAddress addresses = 1;
+}
+
+message LoadBalancerServiceAddress {
+  string uid = 1;
+  string ip = 2;
 }
 
 message EnrollRequest {
@@ -59,6 +120,9 @@ message NetworkConfig {
   repeated WireGuardPeer peers = 5;
   // The only ports peers may open on this node through the WireGuard interface. Drop everything else arriving on it.
   repeated PortRange allowed_ports = 6;
+  // The public IPs of the Brimble load balancer machines serving this cluster: the only sources that may open the
+  // node's load balancer listener (TCP 10443) on any interface. Empty: nothing may.
+  repeated string load_balancer_sources = 7;
 }
 
 message PortRange {
