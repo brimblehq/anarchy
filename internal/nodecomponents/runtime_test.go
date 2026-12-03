@@ -54,3 +54,15 @@ func TestRuntimeIncludesScalingWithoutChangingAssignment(t *testing.T) {
 		t.Fatalf("lost scaling assignment/results: %v %+v", err, results)
 	}
 }
+
+func TestRuntimeRoutesStorageWithOriginalSecretPlan(t *testing.T) {
+	plan := dnsPlan()
+	plan.Storage = &nodepb.StorageConfig{Driver: "csi.nobus.io", StorageClass: "nobus"}
+	plan.Components = append(plan.Components, &nodepb.Component{Name: "storage-controller", Version: "0.1.0"})
+	storage := &componentRecorder{}
+	runtime := RuntimeComponents{DNS: &componentRecorder{}, Storage: storage}
+	results, err := runtime.Apply(context.Background(), plan)
+	if err != nil || len(results) != 2 || len(storage.plans) != 1 || storage.plans[0].Storage.GetDriver() != "csi.nobus.io" || storage.plans[0].AssignmentId != plan.AssignmentId {
+		t.Fatalf("lost storage configuration/assignment: %v", err)
+	}
+}

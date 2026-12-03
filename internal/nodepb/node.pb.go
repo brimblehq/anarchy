@@ -1191,9 +1191,12 @@ type InstallPlan struct {
 	RemoveComponents  []string         `protobuf:"bytes,29,rep,name=remove_components,json=removeComponents,proto3" json:"remove_components,omitempty"`
 	TelemetryRevision int64            `protobuf:"varint,30,opt,name=telemetry_revision,json=telemetryRevision,proto3" json:"telemetry_revision,omitempty"`
 	// Bring-your-own clusters keep k3s's bundled service load balancer (BRI-773): Brimble can't give them a provider one.
-	BringYourOwn  bool `protobuf:"varint,31,opt,name=bring_your_own,json=bringYourOwn,proto3" json:"bring_your_own,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	BringYourOwn bool `protobuf:"varint,31,opt,name=bring_your_own,json=bringYourOwn,proto3" json:"bring_your_own,omitempty"`
+	// Only the assigned components control plane receives this secret-bearing configuration.
+	Storage        *StorageConfig `protobuf:"bytes,32,opt,name=storage,proto3" json:"storage,omitempty"`
+	ManagedStorage bool           `protobuf:"varint,33,opt,name=managed_storage,json=managedStorage,proto3" json:"managed_storage,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *InstallPlan) Reset() {
@@ -1439,6 +1442,20 @@ func (x *InstallPlan) GetTelemetryRevision() int64 {
 func (x *InstallPlan) GetBringYourOwn() bool {
 	if x != nil {
 		return x.BringYourOwn
+	}
+	return false
+}
+
+func (x *InstallPlan) GetStorage() *StorageConfig {
+	if x != nil {
+		return x.Storage
+	}
+	return nil
+}
+
+func (x *InstallPlan) GetManagedStorage() bool {
+	if x != nil {
+		return x.ManagedStorage
 	}
 	return false
 }
@@ -2013,6 +2030,100 @@ func (x *ReportResponse) GetAccepted() bool {
 	return false
 }
 
+// Managed deployment configuration; driver binaries are supplied by the release catalog.
+type StorageConfig struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Driver       string                 `protobuf:"bytes,1,opt,name=driver,proto3" json:"driver,omitempty"`
+	StorageClass string                 `protobuf:"bytes,2,opt,name=storage_class,json=storageClass,proto3" json:"storage_class,omitempty"`
+	SecretData   map[string]string      `protobuf:"bytes,3,rep,name=secret_data,json=secretData,proto3" json:"secret_data,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Parameters   map[string]string      `protobuf:"bytes,4,rep,name=parameters,proto3" json:"parameters,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// A broker token with no cloud API permissions, never a Nobus credential.
+	NodeSecretData   map[string]string `protobuf:"bytes,5,rep,name=node_secret_data,json=nodeSecretData,proto3" json:"node_secret_data,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	SnapshotsEnabled bool              `protobuf:"varint,6,opt,name=snapshots_enabled,json=snapshotsEnabled,proto3" json:"snapshots_enabled,omitempty"`
+	ResizeEnabled    bool              `protobuf:"varint,7,opt,name=resize_enabled,json=resizeEnabled,proto3" json:"resize_enabled,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *StorageConfig) Reset() {
+	*x = StorageConfig{}
+	mi := &file_node_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StorageConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StorageConfig) ProtoMessage() {}
+
+func (x *StorageConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_node_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StorageConfig.ProtoReflect.Descriptor instead.
+func (*StorageConfig) Descriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *StorageConfig) GetDriver() string {
+	if x != nil {
+		return x.Driver
+	}
+	return ""
+}
+
+func (x *StorageConfig) GetStorageClass() string {
+	if x != nil {
+		return x.StorageClass
+	}
+	return ""
+}
+
+func (x *StorageConfig) GetSecretData() map[string]string {
+	if x != nil {
+		return x.SecretData
+	}
+	return nil
+}
+
+func (x *StorageConfig) GetParameters() map[string]string {
+	if x != nil {
+		return x.Parameters
+	}
+	return nil
+}
+
+func (x *StorageConfig) GetNodeSecretData() map[string]string {
+	if x != nil {
+		return x.NodeSecretData
+	}
+	return nil
+}
+
+func (x *StorageConfig) GetSnapshotsEnabled() bool {
+	if x != nil {
+		return x.SnapshotsEnabled
+	}
+	return false
+}
+
+func (x *StorageConfig) GetResizeEnabled() bool {
+	if x != nil {
+		return x.ResizeEnabled
+	}
+	return false
+}
+
 var File_node_proto protoreflect.FileDescriptor
 
 const file_node_proto_rawDesc = "" +
@@ -2103,8 +2214,7 @@ const file_node_proto_rawDesc = "" +
 	"\x03max\x18\x03 \x01(\x05R\x03max\x12#\n" +
 	"\rheadroom_pods\x18\x04 \x01(\x05R\fheadroomPods\x12.\n" +
 	"\x13headroom_cpu_millis\x18\x05 \x01(\x05R\x11headroomCpuMillis\x12.\n" +
-	"\x13headroom_memory_mib\x18\x06 \x01(\x05R\x11headroomMemoryMib\"\xa9\n" +
-	"\n" +
+	"\x13headroom_memory_mib\x18\x06 \x01(\x05R\x11headroomMemoryMib\"\x88\v\n" +
 	"\vInstallPlan\x12#\n" +
 	"\rassignment_id\x18\x01 \x01(\tR\fassignmentId\x12\x14\n" +
 	"\x05phase\x18\x02 \x01(\tR\x05phase\x12\x12\n" +
@@ -2146,7 +2256,9 @@ const file_node_proto_rawDesc = "" +
 	"\ttelemetry\x18\x1c \x01(\v2\x1c.clusternode.TelemetryConfigR\ttelemetry\x12+\n" +
 	"\x11remove_components\x18\x1d \x03(\tR\x10removeComponents\x12-\n" +
 	"\x12telemetry_revision\x18\x1e \x01(\x03R\x11telemetryRevision\x12$\n" +
-	"\x0ebring_your_own\x18\x1f \x01(\bR\fbringYourOwn\x1a9\n" +
+	"\x0ebring_your_own\x18\x1f \x01(\bR\fbringYourOwn\x124\n" +
+	"\astorage\x18  \x01(\v2\x1a.clusternode.StorageConfigR\astorage\x12'\n" +
+	"\x0fmanaged_storage\x18! \x01(\bR\x0emanagedStorage\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbd\x01\n" +
@@ -2204,7 +2316,27 @@ const file_node_proto_rawDesc = "" +
 	"\x05ready\x18\x04 \x01(\bR\x05ready\x12\x16\n" +
 	"\x06detail\x18\x05 \x01(\tR\x06detail\",\n" +
 	"\x0eReportResponse\x12\x1a\n" +
-	"\baccepted\x18\x01 \x01(\bR\baccepted2\xad\x04\n" +
+	"\baccepted\x18\x01 \x01(\bR\baccepted\"\xd4\x04\n" +
+	"\rStorageConfig\x12\x16\n" +
+	"\x06driver\x18\x01 \x01(\tR\x06driver\x12#\n" +
+	"\rstorage_class\x18\x02 \x01(\tR\fstorageClass\x12K\n" +
+	"\vsecret_data\x18\x03 \x03(\v2*.clusternode.StorageConfig.SecretDataEntryR\n" +
+	"secretData\x12J\n" +
+	"\n" +
+	"parameters\x18\x04 \x03(\v2*.clusternode.StorageConfig.ParametersEntryR\n" +
+	"parameters\x12X\n" +
+	"\x10node_secret_data\x18\x05 \x03(\v2..clusternode.StorageConfig.NodeSecretDataEntryR\x0enodeSecretData\x12+\n" +
+	"\x11snapshots_enabled\x18\x06 \x01(\bR\x10snapshotsEnabled\x12%\n" +
+	"\x0eresize_enabled\x18\a \x01(\bR\rresizeEnabled\x1a=\n" +
+	"\x0fSecretDataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a=\n" +
+	"\x0fParametersEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aA\n" +
+	"\x13NodeSecretDataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x012\xad\x04\n" +
 	"\tNodeAgent\x12C\n" +
 	"\x06Enroll\x12\x1a.clusternode.EnrollRequest\x1a\x1b.clusternode.EnrollResponse\"\x00\x12I\n" +
 	"\bRegister\x12\x1c.clusternode.RegisterRequest\x1a\x1d.clusternode.RegisterResponse\"\x00\x12M\n" +
@@ -2228,7 +2360,7 @@ func file_node_proto_rawDescGZIP() []byte {
 }
 
 var file_node_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_node_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_node_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
 var file_node_proto_goTypes = []any{
 	(Assignment_Action)(0),         // 0: clusternode.Assignment.Action
 	(*EnrollRequest)(nil),          // 1: clusternode.EnrollRequest
@@ -2257,7 +2389,11 @@ var file_node_proto_goTypes = []any{
 	(*ReportRequest)(nil),          // 24: clusternode.ReportRequest
 	(*ComponentStatus)(nil),        // 25: clusternode.ComponentStatus
 	(*ReportResponse)(nil),         // 26: clusternode.ReportResponse
-	nil,                            // 27: clusternode.InstallPlan.LabelsEntry
+	(*StorageConfig)(nil),          // 27: clusternode.StorageConfig
+	nil,                            // 28: clusternode.InstallPlan.LabelsEntry
+	nil,                            // 29: clusternode.StorageConfig.SecretDataEntry
+	nil,                            // 30: clusternode.StorageConfig.ParametersEntry
+	nil,                            // 31: clusternode.StorageConfig.NodeSecretDataEntry
 }
 var file_node_proto_depIdxs = []int32{
 	6,  // 0: clusternode.NetworkConfig.peers:type_name -> clusternode.WireGuardPeer
@@ -2270,33 +2406,37 @@ var file_node_proto_depIdxs = []int32{
 	15, // 7: clusternode.InstallPlan.etcd_archive:type_name -> clusternode.Artifact
 	16, // 8: clusternode.InstallPlan.components:type_name -> clusternode.Component
 	17, // 9: clusternode.InstallPlan.node_pools:type_name -> clusternode.NodePool
-	27, // 10: clusternode.InstallPlan.labels:type_name -> clusternode.InstallPlan.LabelsEntry
+	28, // 10: clusternode.InstallPlan.labels:type_name -> clusternode.InstallPlan.LabelsEntry
 	19, // 11: clusternode.InstallPlan.telemetry:type_name -> clusternode.TelemetryConfig
-	0,  // 12: clusternode.Assignment.action:type_name -> clusternode.Assignment.Action
-	18, // 13: clusternode.Assignment.plan:type_name -> clusternode.InstallPlan
-	21, // 14: clusternode.Health.etcd_members:type_name -> clusternode.EtcdMember
-	23, // 15: clusternode.Health.wireguard_peers:type_name -> clusternode.WireGuardPeerStatus
-	22, // 16: clusternode.ReportRequest.health:type_name -> clusternode.Health
-	25, // 17: clusternode.ReportRequest.components:type_name -> clusternode.ComponentStatus
-	1,  // 18: clusternode.NodeAgent.Enroll:input_type -> clusternode.EnrollRequest
-	12, // 19: clusternode.NodeAgent.Register:input_type -> clusternode.RegisterRequest
-	14, // 20: clusternode.NodeAgent.GetAssignment:input_type -> clusternode.GetAssignmentRequest
-	24, // 21: clusternode.NodeAgent.Report:input_type -> clusternode.ReportRequest
-	7,  // 22: clusternode.NodeAgent.GetSnapshotTask:input_type -> clusternode.GetSnapshotTaskRequest
-	9,  // 23: clusternode.NodeAgent.ReportSnapshot:input_type -> clusternode.ReportSnapshotRequest
-	3,  // 24: clusternode.NodeAgent.GetNetwork:input_type -> clusternode.GetNetworkRequest
-	2,  // 25: clusternode.NodeAgent.Enroll:output_type -> clusternode.EnrollResponse
-	13, // 26: clusternode.NodeAgent.Register:output_type -> clusternode.RegisterResponse
-	20, // 27: clusternode.NodeAgent.GetAssignment:output_type -> clusternode.Assignment
-	26, // 28: clusternode.NodeAgent.Report:output_type -> clusternode.ReportResponse
-	8,  // 29: clusternode.NodeAgent.GetSnapshotTask:output_type -> clusternode.SnapshotTask
-	10, // 30: clusternode.NodeAgent.ReportSnapshot:output_type -> clusternode.ReportSnapshotResponse
-	4,  // 31: clusternode.NodeAgent.GetNetwork:output_type -> clusternode.NetworkConfig
-	25, // [25:32] is the sub-list for method output_type
-	18, // [18:25] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	27, // 12: clusternode.InstallPlan.storage:type_name -> clusternode.StorageConfig
+	0,  // 13: clusternode.Assignment.action:type_name -> clusternode.Assignment.Action
+	18, // 14: clusternode.Assignment.plan:type_name -> clusternode.InstallPlan
+	21, // 15: clusternode.Health.etcd_members:type_name -> clusternode.EtcdMember
+	23, // 16: clusternode.Health.wireguard_peers:type_name -> clusternode.WireGuardPeerStatus
+	22, // 17: clusternode.ReportRequest.health:type_name -> clusternode.Health
+	25, // 18: clusternode.ReportRequest.components:type_name -> clusternode.ComponentStatus
+	29, // 19: clusternode.StorageConfig.secret_data:type_name -> clusternode.StorageConfig.SecretDataEntry
+	30, // 20: clusternode.StorageConfig.parameters:type_name -> clusternode.StorageConfig.ParametersEntry
+	31, // 21: clusternode.StorageConfig.node_secret_data:type_name -> clusternode.StorageConfig.NodeSecretDataEntry
+	1,  // 22: clusternode.NodeAgent.Enroll:input_type -> clusternode.EnrollRequest
+	12, // 23: clusternode.NodeAgent.Register:input_type -> clusternode.RegisterRequest
+	14, // 24: clusternode.NodeAgent.GetAssignment:input_type -> clusternode.GetAssignmentRequest
+	24, // 25: clusternode.NodeAgent.Report:input_type -> clusternode.ReportRequest
+	7,  // 26: clusternode.NodeAgent.GetSnapshotTask:input_type -> clusternode.GetSnapshotTaskRequest
+	9,  // 27: clusternode.NodeAgent.ReportSnapshot:input_type -> clusternode.ReportSnapshotRequest
+	3,  // 28: clusternode.NodeAgent.GetNetwork:input_type -> clusternode.GetNetworkRequest
+	2,  // 29: clusternode.NodeAgent.Enroll:output_type -> clusternode.EnrollResponse
+	13, // 30: clusternode.NodeAgent.Register:output_type -> clusternode.RegisterResponse
+	20, // 31: clusternode.NodeAgent.GetAssignment:output_type -> clusternode.Assignment
+	26, // 32: clusternode.NodeAgent.Report:output_type -> clusternode.ReportResponse
+	8,  // 33: clusternode.NodeAgent.GetSnapshotTask:output_type -> clusternode.SnapshotTask
+	10, // 34: clusternode.NodeAgent.ReportSnapshot:output_type -> clusternode.ReportSnapshotResponse
+	4,  // 35: clusternode.NodeAgent.GetNetwork:output_type -> clusternode.NetworkConfig
+	29, // [29:36] is the sub-list for method output_type
+	22, // [22:29] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_node_proto_init() }
@@ -2310,7 +2450,7 @@ func file_node_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_node_proto_rawDesc), len(file_node_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   27,
+			NumMessages:   31,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
