@@ -8,6 +8,8 @@ option go_package = "heracle/internal/grpc/nodepb;nodepb";
 // Every call carries the machine's bootstrap token as "authorization: Bearer <token>". UNAUTHENTICATED right after
 // boot can mean the cluster service hasn't recorded the machine yet: retry with backoff.
 service NodeAgent {
+  rpc GetClusterAccessTask (GetClusterAccessTaskRequest) returns (ClusterAccessTask) {}
+  rpc ReportClusterAccessTask (ClusterAccessReport) returns (ClusterAccessReceipt) {}
   // Enroll is how a bring-your-own machine joins: authenticate with the cluster's join token instead of a machine
   // token. It returns the machine's own token for every later call. Safe to repeat with the same WireGuard key: the
   // same machine gets a fresh token.
@@ -27,6 +29,93 @@ service NodeAgent {
   // GetNetwork returns this node's WireGuard configuration. Every cluster runs on its own Brimble-managed WireGuard
   // network. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
   rpc GetNetwork (GetNetworkRequest) returns (NetworkConfig) {}
+  // Control planes report a consistent Kubernetes Service list for this cluster.
+  rpc ReportLoadBalancerServices (LoadBalancerServiceSnapshot) returns (LoadBalancerServiceReceipt) {}
+  rpc IssueNodeLoadBalancerCertificate (NodeLoadBalancerCertificateRequest) returns (LoadBalancerCertificate) {}
+  rpc IssueEdgeLoadBalancerCertificate (EdgeLoadBalancerCertificateRequest) returns (LoadBalancerCertificate) {}
+  // Control planes read the address reserved for each Service and write it to the Service's status.loadBalancer.
+  rpc GetLoadBalancerAddresses (LoadBalancerAddressRequest) returns (LoadBalancerAddressList) {}
+}
+
+message GetClusterAccessTaskRequest {}
+message ClusterAccessLease {
+  string service_account = 1;
+  int64 expires_at_unix = 2;
+}
+message ClusterAccessTask {
+  bool enabled = 1;
+  bool dedicated_control_planes = 2;
+  string task_id = 3;
+  string claim = 4;
+  string service_account = 5;
+  int64 expires_at_unix = 6;
+  repeated ClusterAccessLease leases = 7;
+  string policy_claim = 8;
+}
+message ClusterAccessReport {
+  string task_id = 1;
+  string claim = 2;
+  // Secret; transport requires TLS and persistence must be sealed.
+  string token = 3;
+  int64 expires_at_unix = 4;
+  string policy_claim = 5;
+  string error_code = 6;
+}
+message ClusterAccessReceipt { bool accepted = 1; }
+
+message NodeLoadBalancerCertificateRequest {
+  string csr_pem = 1;
+}
+
+message EdgeLoadBalancerCertificateRequest {
+  string cluster_id = 1;
+  string machine_id = 2;
+  string csr_pem = 3;
+}
+
+message LoadBalancerCertificate {
+  string certificate_pem = 1;
+  string authority_pem = 2;
+  int64 renew_at_unix = 3;
+  int64 expires_at_unix = 4;
+}
+
+message LoadBalancerServiceSnapshot {
+  string resource_version = 1;
+  repeated LoadBalancerService services = 2;
+}
+
+message LoadBalancerService {
+  string namespace = 1;
+  string name = 2;
+  string uid = 3;
+  int64 generation = 4;
+  string external_traffic_policy = 5;
+  repeated LoadBalancerServicePort ports = 6;
+}
+
+message LoadBalancerServicePort {
+  string name = 1;
+  string protocol = 2;
+  int32 port = 3;
+  int32 node_port = 4;
+}
+
+message LoadBalancerServiceReceipt {
+  string resource_version = 1;
+}
+
+message LoadBalancerAddressRequest {
+}
+
+// Only Services holding a reservation are listed; any other Service has no address yet.
+message LoadBalancerAddressList {
+  repeated LoadBalancerServiceAddress addresses = 1;
+}
+
+message LoadBalancerServiceAddress {
+  string uid = 1;
+  string ip = 2;
 }
 
 message EnrollRequest {
@@ -59,6 +148,9 @@ message NetworkConfig {
   repeated WireGuardPeer peers = 5;
   // The only ports peers may open on this node through the WireGuard interface. Drop everything else arriving on it.
   repeated PortRange allowed_ports = 6;
+  // The public IPs of the Brimble load balancer machines serving this cluster: the only sources that may open the
+  // node's load balancer listener (TCP 10443) on any interface. Empty: nothing may.
+  repeated string load_balancer_sources = 7;
 }
 
 message PortRange {
@@ -203,6 +295,8 @@ message InstallPlan {
   // Only the assigned components control plane receives this secret-bearing configuration.
   StorageConfig storage = 32;
   bool managed_storage = 33;
+  // Server-only agent enrollment secret; never distribute the server join token to workers.
+  string agent_join_token = 34;
 }
 
 message TelemetryConfig {
@@ -240,6 +334,27 @@ message Health {
   // What this node's WireGuard sees of each peer, so the cluster service can tell which nodes can't reach each other
   // and learn the public address of a peer behind NAT.
   repeated WireGuardPeerStatus wireguard_peers = 5;
+  HostHealth host = 6;
+  // A failed readiness probe is unknown, not a fresh negative Kubernetes observation. Legacy agents omit this.
+  bool readiness_unknown = 7;
+  bool agent_token_configured = 8;
+}
+
+message HostHealth {
+  optional uint64 memory_total_bytes = 1;
+  optional uint64 memory_available_bytes = 2;
+  repeated FilesystemHealth filesystems = 3;
+  optional bool clock_synchronized = 4;
+  // active, inactive, failed, activating, deactivating, or unknown.
+  string k3s_service_state = 5;
+}
+
+message FilesystemHealth {
+  string path = 1;
+  optional uint64 total_bytes = 2;
+  optional uint64 available_bytes = 3;
+  optional uint64 total_inodes = 4;
+  optional uint64 available_inodes = 5;
 }
 
 message WireGuardPeerStatus {

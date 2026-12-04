@@ -7,11 +7,15 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/brimblehq/anarchy/internal/nodeaccess"
+	"github.com/brimblehq/anarchy/internal/nodeagent"
 	"github.com/brimblehq/anarchy/internal/nodecomponents"
 	"github.com/brimblehq/anarchy/internal/nodeenroll"
 	"github.com/brimblehq/anarchy/internal/nodeinstall"
+	"github.com/brimblehq/anarchy/internal/nodeloadbalancer"
 	"github.com/brimblehq/anarchy/internal/nodenetwork"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"github.com/brimblehq/anarchy/internal/nodescaling"
@@ -19,16 +23,23 @@ import (
 	"github.com/brimblehq/anarchy/internal/nodestorage"
 	"github.com/brimblehq/anarchy/internal/nodetelemetry"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 func newNodeInstallCmd() *cobra.Command {
 	var role, address, tokenFile, joinTokenFile, caFile, observabilityFile, scalingFile, wireguardEndpoint string
-	var byo, dedicated bool
+	var byo, dedicated, reportLoadBalancers bool
 	var timeout time.Duration
 	cmd := &cobra.Command{Use: "install", Short: "Register and install an assigned k3s node", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if runtime.GOOS != "linux" || os.Geteuid() != 0 {
 			return fmt.Errorf("node install must run as root on Linux")
 		}
+		if os.Getenv(nodeagent.Child) != "1" {
+			args := []string{"node", "install"}
+			cmd.Flags().Visit(func(f *pflag.Flag) { args = append(args, "--"+f.Name+"="+f.Value.String()) })
+			return nodeagent.Run(cmd.Context(), args)
+		}
+		var heartbeatAccepted atomic.Bool
 		// A bring-your-own machine may leave --role out: its join token decides it.
 		if (role != "" || !byo) && role != "server" && role != "worker" {
 			return fmt.Errorf("--role must be server or worker, from this machine's role label")
@@ -87,20 +98,34 @@ func newNodeInstallCmd() *cobra.Command {
 		for _, warning := range warnings {
 			fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", warning)
 		}
-		if err := joinNetwork(cmd.Context(), network); err != nil {
-			return err
-		}
 		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options, Peers: network}
 		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
 		manager := nodecomponents.RuntimeComponents{DNS: nodecomponents.Manager{Kubectl: kubectl}, Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry}, Scaling: nodescaling.Manager{Kubectl: kubectl, Config: scaling}, Storage: nodestorage.Manager{Kubectl: kubectl}}
 		// Control planes also take the encrypted etcd snapshots the cluster service schedules (BRI-792).
 		snapshots, stopSnapshots := context.WithCancel(cmd.Context())
 		defer stopSnapshots()
-		if role == "server" {
-			taker := nodesnapshot.Taker{Agent: client, Commands: nodesnapshot.LocalCommands{}, K3s: nodeinstall.BinaryPath, Logf: logf}
-			go func() { _ = taker.Run(snapshots) }()
+		prepare := func(ctx context.Context) error {
+			if err := joinNetwork(ctx, network); err != nil {
+				return err
+			}
+			if role == "server" {
+				memberAccess := nodeaccess.Worker{Agent: client, Kubectl: kubectl, Logf: logf}
+				go memberAccess.Run(snapshots)
+				taker := nodesnapshot.Taker{Agent: client, Commands: nodesnapshot.LocalCommands{}, K3s: nodeinstall.BinaryPath, Logf: logf}
+				go func() { _ = taker.Run(snapshots) }()
+				if reportLoadBalancers {
+					reporter := nodeloadbalancer.Reporter{Kubectl: kubectl, Agent: client, Logf: logf}
+					go reporter.Run(snapshots)
+					// Bring-your-own clusters keep k3s's servicelb, which already writes status.loadBalancer.
+					if !byo {
+						publisher := nodeloadbalancer.Publisher{Kubectl: kubectl, Agent: client, Logf: logf}
+						go publisher.Run(snapshots)
+					}
+				}
+			}
+			return nil
 		}
-		worker := nodecomponents.Worker{Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, OnStatus: func(results []*nodepb.ComponentStatus) {
+		worker := nodecomponents.Worker{OnHeartbeat: func() { heartbeatAccepted.Store(true) }, OnIdle: func() error { return nodeagent.Idle(heartbeatAccepted.Load()) }, Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, Logf: logf, Prepare: prepare, OnStatus: func(results []*nodepb.ComponentStatus) {
 			for _, result := range results {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s version=%s ready=%t: %s\n", result.GetName(), result.GetVersion(), result.GetReady(), result.GetDetail())
 			}
@@ -114,6 +139,7 @@ func newNodeInstallCmd() *cobra.Command {
 	cmd.Flags().StringVar(&caFile, "ca-file", "", "Optional PEM CA for the node API")
 	cmd.Flags().BoolVar(&byo, "bring-your-own", false, "Own machine: do not require cloud-init/provider identity (node token still required)")
 	cmd.Flags().BoolVar(&dedicated, "require-virtualization", false, "Check virtualization support on dedicated hosts")
+	cmd.Flags().BoolVar(&reportLoadBalancers, "report-load-balancer-services", false, "Report Kubernetes LoadBalancer service inventory from control planes")
 	cmd.Flags().StringVar(&wireguardEndpoint, "wireguard-endpoint", "", "Bring-your-own: host:port other nodes reach this machine's WireGuard on (UDP); default this machine's primary address and port 51820")
 	cmd.Flags().DurationVar(&timeout, "install-timeout", 15*time.Minute, "Time limit for an assigned installation")
 	cmd.Flags().StringVar(&observabilityFile, "observability-config", "", "Private file with external telemetry endpoints and credential file paths")

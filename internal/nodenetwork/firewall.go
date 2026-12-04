@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
+	"os"
+	"strconv"
 	"strings"
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
@@ -13,17 +16,98 @@ import (
 // allows: WireGuard's AllowedIPs limit who can send on wg0, not which ports they reach.
 const Chain = "BRIMBLE-WG0"
 
+// LoadBalancerChain guards the node's load balancer listener on every interface: only Brimble's load balancer
+// machines may open it. mTLS already refuses anyone else; this stops them before the handshake.
+const LoadBalancerChain = "BRIMBLE-LB"
+
+// LoadBalancerPort is the node Envoy listener the load balancer machines connect to.
+const LoadBalancerPort = 10443
+
+// maxLoadBalancerSources bounds what the cluster service may send; a cluster uses a handful of machines.
+const maxLoadBalancerSources = 64
+
+// ipv6Enabled reports whether the kernel has IPv6. Without it nothing listens on IPv6 and ip6tables can't run.
+var ipv6Enabled = func() bool {
+	_, err := os.Stat("/proc/net/if_inet6")
+	return err == nil
+}
+
 // applyFirewall replaces the chain's rules in one iptables-restore, so there is never a moment with half of them, and
 // sends wg0's traffic through it.
 func (m Manager) applyFirewall(ctx context.Context, ports []*nodepb.PortRange) error {
 	if _, err := m.Commands.Run(ctx, firewallRules(ports), "iptables-restore", "-w", "--noflush"); err != nil {
 		return fmt.Errorf("apply the %s firewall: %w", Interface, err)
 	}
-	if _, err := m.Commands.Run(ctx, nil, "iptables", "-w", "-C", "INPUT", "-i", Interface, "-j", Chain); err == nil {
+	return m.ensureJump(ctx, "iptables", "-i", Interface, "-j", Chain)
+}
+
+// applyLoadBalancerFirewall lets only the given sources open the load balancer port, in both address families: the
+// listener accepts IPv6 too, so an IPv4-only filter would leave it open.
+func (m Manager) applyLoadBalancerFirewall(ctx context.Context, sources []string) error {
+	v4, v6 := splitFamilies(sources)
+	families := []struct {
+		restore, tables string
+		sources         []string
+	}{{"iptables-restore", "iptables", v4}}
+	if ipv6Enabled() {
+		families = append(families, struct {
+			restore, tables string
+			sources         []string
+		}{"ip6tables-restore", "ip6tables", v6})
+	}
+	for _, family := range families {
+		if _, err := m.Commands.Run(ctx, loadBalancerRules(family.sources), family.restore, "-w", "--noflush"); err != nil {
+			return fmt.Errorf("apply the load balancer firewall (%s): %w", family.tables, err)
+		}
+		if err := m.ensureJump(ctx, family.tables, "-p", "tcp", "--dport", strconv.Itoa(LoadBalancerPort), "-j", LoadBalancerChain); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ensureJump puts the rule first in INPUT unless it is already there, so reapplying never adds a second copy.
+func (m Manager) ensureJump(ctx context.Context, tables string, rule ...string) error {
+	if _, err := m.Commands.Run(ctx, nil, tables, append([]string{"-w", "-C", "INPUT"}, rule...)...); err == nil {
 		return nil
 	}
-	if _, err := m.Commands.Run(ctx, nil, "iptables", "-w", "-I", "INPUT", "1", "-i", Interface, "-j", Chain); err != nil {
-		return fmt.Errorf("send %s traffic through %s: %w", Interface, Chain, err)
+	if _, err := m.Commands.Run(ctx, nil, tables, append([]string{"-w", "-I", "INPUT", "1"}, rule...)...); err != nil {
+		return fmt.Errorf("add the INPUT rule %s: %w", strings.Join(rule, " "), err)
+	}
+	return nil
+}
+
+// loadBalancerRules accepts each source as one host and drops the rest. Sources must have passed checkSources.
+func loadBalancerRules(sources []string) []byte {
+	lines := []string{"*filter", ":" + LoadBalancerChain + " - [0:0]", "-F " + LoadBalancerChain}
+	for _, source := range sources {
+		lines = append(lines, fmt.Sprintf("-A %s -s %s -j ACCEPT", LoadBalancerChain, netip.PrefixFrom(netip.MustParseAddr(source), netip.MustParseAddr(source).BitLen())))
+	}
+	lines = append(lines, "-A "+LoadBalancerChain+" -j DROP", "COMMIT", "")
+	return []byte(strings.Join(lines, "\n"))
+}
+
+func splitFamilies(sources []string) (v4, v6 []string) {
+	for _, source := range sources {
+		if netip.MustParseAddr(source).Is4() {
+			v4 = append(v4, source)
+		} else {
+			v6 = append(v6, source)
+		}
+	}
+	return v4, v6
+}
+
+// checkSources refuses anything but plain IP addresses, so nothing else reaches iptables-restore.
+func checkSources(sources []string) error {
+	if len(sources) > maxLoadBalancerSources {
+		return fmt.Errorf("at most %d load balancer sources", maxLoadBalancerSources)
+	}
+	for _, source := range sources {
+		address, err := netip.ParseAddr(source)
+		if err != nil || address.Zone() != "" || address.Is4In6() || address.String() != source {
+			return errors.New("a load balancer source must be a plain IP address")
+		}
 	}
 	return nil
 }

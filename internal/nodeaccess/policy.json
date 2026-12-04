@@ -1,0 +1,173 @@
+{
+  "common": [
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-customer-namespaces"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "resources": [
+                "namespaces"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "member-identity",
+            "expression": "request.userInfo.username.startsWith('system:serviceaccount:brimble-access:member-') || (request.userInfo.username.startsWith('system:serviceaccount:') && !request.userInfo.username.startsWith('system:serviceaccount:brimble-') && !request.userInfo.username.startsWith('system:serviceaccount:kube-'))"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "!(request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name).startsWith('brimble-') && !(request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name).startsWith('kube-') && (request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name) != 'brimble'",
+            "message": "Brimble managed-cluster access policy denied this request"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-customer-namespaces"
+      },
+      "spec": {
+        "policyName": "brimble-customer-namespaces",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    }
+  ],
+  "dedicated": [
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-control-plane-workloads"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE"
+              ],
+              "resources": [
+                "pods",
+                "pods/ephemeralcontainers"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "customer-namespace",
+            "expression": "!(request.namespace.startsWith('brimble-') || request.namespace.startsWith('kube-') || request.namespace == 'brimble')"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "request.operation != 'CREATE' || !has(object.spec.nodeName) || object.spec.nodeName == ''",
+            "message": "Brimble managed-cluster access policy denied this request"
+          },
+          {
+            "expression": "!has(object.spec.tolerations) || !object.spec.tolerations.exists(t, (has(t.key) && t.key in ['CriticalAddonsOnly','node-role.kubernetes.io/control-plane','node-role.kubernetes.io/master']) || ((!has(t.key) || t.key == '') && has(t.operator) && t.operator == 'Exists'))",
+            "message": "Brimble managed-cluster access policy denied this request"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-control-plane-workloads"
+      },
+      "spec": {
+        "policyName": "brimble-control-plane-workloads",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-customer-bindings"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE"
+              ],
+              "resources": [
+                "pods/binding"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "customer-namespace",
+            "expression": "!(request.namespace.startsWith('brimble-') || request.namespace.startsWith('kube-') || request.namespace == 'brimble')"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "request.userInfo.username == 'system:kube-scheduler'",
+            "message": "Brimble managed-cluster access policy denied this request"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-customer-bindings"
+      },
+      "spec": {
+        "policyName": "brimble-customer-bindings",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    }
+  ]
+}
