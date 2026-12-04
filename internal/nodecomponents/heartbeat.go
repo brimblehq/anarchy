@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/brimblehq/anarchy/internal/nodeagent"
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/nodebackoff"
@@ -84,6 +85,9 @@ func (w Worker) heartbeat(ctx context.Context, cancel context.CancelCauseFunc) {
 				cancel(errNodeReleased)
 				return
 			}
+			if w.OnHeartbeat != nil {
+				w.OnHeartbeat()
+			}
 			retry.Reset()
 			if err := nodebackoff.Wait(ctx, interval); err != nil {
 				return
@@ -99,7 +103,7 @@ func (w Worker) heartbeat(ctx context.Context, cancel context.CancelCauseFunc) {
 				return
 			}
 		default:
-			cancel(fmt.Errorf("node heartbeat refused (%s); node credentials or configuration require attention", status.Code(err)))
+			cancel(&nodeagent.ExitError{Code: 78, Message: fmt.Sprintf("node heartbeat refused (%s); node credentials or configuration require attention", status.Code(err))})
 			return
 		}
 	}

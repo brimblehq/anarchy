@@ -2075,6 +2075,8 @@ type InstallPlan struct {
 	// Only the assigned components control plane receives this secret-bearing configuration.
 	Storage        *StorageConfig `protobuf:"bytes,32,opt,name=storage,proto3" json:"storage,omitempty"`
 	ManagedStorage bool           `protobuf:"varint,33,opt,name=managed_storage,json=managedStorage,proto3" json:"managed_storage,omitempty"`
+	// Server-only agent enrollment secret; never distribute the server join token to workers.
+	AgentJoinToken string `protobuf:"bytes,34,opt,name=agent_join_token,json=agentJoinToken,proto3" json:"agent_join_token,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -2340,6 +2342,13 @@ func (x *InstallPlan) GetManagedStorage() bool {
 	return false
 }
 
+func (x *InstallPlan) GetAgentJoinToken() string {
+	if x != nil {
+		return x.AgentJoinToken
+	}
+	return ""
+}
+
 type TelemetryConfig struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Tenant          string                 `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
@@ -2548,9 +2557,10 @@ type Health struct {
 	WireguardPeers []*WireGuardPeerStatus `protobuf:"bytes,5,rep,name=wireguard_peers,json=wireguardPeers,proto3" json:"wireguard_peers,omitempty"`
 	Host           *HostHealth            `protobuf:"bytes,6,opt,name=host,proto3" json:"host,omitempty"`
 	// A failed readiness probe is unknown, not a fresh negative Kubernetes observation. Legacy agents omit this.
-	ReadinessUnknown bool `protobuf:"varint,7,opt,name=readiness_unknown,json=readinessUnknown,proto3" json:"readiness_unknown,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	ReadinessUnknown     bool `protobuf:"varint,7,opt,name=readiness_unknown,json=readinessUnknown,proto3" json:"readiness_unknown,omitempty"`
+	AgentTokenConfigured bool `protobuf:"varint,8,opt,name=agent_token_configured,json=agentTokenConfigured,proto3" json:"agent_token_configured,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *Health) Reset() {
@@ -2628,6 +2638,13 @@ func (x *Health) GetHost() *HostHealth {
 func (x *Health) GetReadinessUnknown() bool {
 	if x != nil {
 		return x.ReadinessUnknown
+	}
+	return false
+}
+
+func (x *Health) GetAgentTokenConfigured() bool {
+	if x != nil {
+		return x.AgentTokenConfigured
 	}
 	return false
 }
@@ -3326,7 +3343,7 @@ const file_node_proto_rawDesc = "" +
 	"\x03max\x18\x03 \x01(\x05R\x03max\x12#\n" +
 	"\rheadroom_pods\x18\x04 \x01(\x05R\fheadroomPods\x12.\n" +
 	"\x13headroom_cpu_millis\x18\x05 \x01(\x05R\x11headroomCpuMillis\x12.\n" +
-	"\x13headroom_memory_mib\x18\x06 \x01(\x05R\x11headroomMemoryMib\"\x88\v\n" +
+	"\x13headroom_memory_mib\x18\x06 \x01(\x05R\x11headroomMemoryMib\"\xb2\v\n" +
 	"\vInstallPlan\x12#\n" +
 	"\rassignment_id\x18\x01 \x01(\tR\fassignmentId\x12\x14\n" +
 	"\x05phase\x18\x02 \x01(\tR\x05phase\x12\x12\n" +
@@ -3370,7 +3387,8 @@ const file_node_proto_rawDesc = "" +
 	"\x12telemetry_revision\x18\x1e \x01(\x03R\x11telemetryRevision\x12$\n" +
 	"\x0ebring_your_own\x18\x1f \x01(\bR\fbringYourOwn\x124\n" +
 	"\astorage\x18  \x01(\v2\x1a.clusternode.StorageConfigR\astorage\x12'\n" +
-	"\x0fmanaged_storage\x18! \x01(\bR\x0emanagedStorage\x1a9\n" +
+	"\x0fmanaged_storage\x18! \x01(\bR\x0emanagedStorage\x12(\n" +
+	"\x10agent_join_token\x18\" \x01(\tR\x0eagentJoinToken\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbd\x01\n" +
@@ -3395,7 +3413,7 @@ const file_node_proto_rawDesc = "" +
 	"EtcdMember\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\alearner\x18\x02 \x01(\bR\alearner\x12\x18\n" +
-	"\ahealthy\x18\x03 \x01(\bR\ahealthy\"\xc7\x02\n" +
+	"\ahealthy\x18\x03 \x01(\bR\ahealthy\"\xfd\x02\n" +
 	"\x06Health\x12\x1f\n" +
 	"\vk3s_version\x18\x01 \x01(\tR\n" +
 	"k3sVersion\x12\x14\n" +
@@ -3404,7 +3422,8 @@ const file_node_proto_rawDesc = "" +
 	"\x0eca_certificate\x18\x04 \x01(\tR\rcaCertificate\x12I\n" +
 	"\x0fwireguard_peers\x18\x05 \x03(\v2 .clusternode.WireGuardPeerStatusR\x0ewireguardPeers\x12+\n" +
 	"\x04host\x18\x06 \x01(\v2\x17.clusternode.HostHealthR\x04host\x12+\n" +
-	"\x11readiness_unknown\x18\a \x01(\bR\x10readinessUnknown\"\xe4\x02\n" +
+	"\x11readiness_unknown\x18\a \x01(\bR\x10readinessUnknown\x124\n" +
+	"\x16agent_token_configured\x18\b \x01(\bR\x14agentTokenConfigured\"\xe4\x02\n" +
 	"\n" +
 	"HostHealth\x121\n" +
 	"\x12memory_total_bytes\x18\x01 \x01(\x04H\x00R\x10memoryTotalBytes\x88\x01\x01\x129\n" +

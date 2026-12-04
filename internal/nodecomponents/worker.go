@@ -31,6 +31,8 @@ type NodeInstaller interface {
 }
 
 type Worker struct {
+	OnHeartbeat                     func()
+	OnIdle                          func() error
 	Prepare                         func(context.Context) error
 	Logf                            func(string, ...any)
 	Agent                           Agent
@@ -172,6 +174,11 @@ func (w Worker) Run(ctx context.Context) (result error) {
 					return errors.New(detail)
 				}
 				return nil
+			}
+		}
+		if w.OnIdle != nil {
+			if err := w.OnIdle(); err != nil {
+				return err
 			}
 		}
 		if err := sleep(ctx, poll); err != nil {

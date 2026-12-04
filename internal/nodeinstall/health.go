@@ -55,6 +55,14 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	health := &nodepb.Health{Host: i.HostHealth(ctx), ReadinessUnknown: true}
+	if configData, e := os.ReadFile(i.Files.Path(ConfigPath)); e == nil {
+		var config map[string]any
+		if json.Unmarshal(configData, &config) == nil {
+			agent, ok := config["agent-token"].(string)
+			server, _ := config["token"].(string)
+			health.AgentTokenConfigured = ok && len(agent) >= 32 && agent != server
+		}
+	}
 	data, err := os.ReadFile(i.Files.Path(IntentPath))
 	if err != nil {
 		return health, err

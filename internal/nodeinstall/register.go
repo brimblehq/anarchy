@@ -3,6 +3,7 @@ package nodeinstall
 import (
 	"context"
 	"fmt"
+	"github.com/brimblehq/anarchy/internal/nodeagent"
 	"strings"
 	"time"
 
@@ -44,6 +45,9 @@ func Register(ctx context.Context, client Registrar, host Probe, options Options
 		switch status.Code(err) {
 		case codes.Unauthenticated, codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted:
 		default:
+			if status.Code(err) == codes.PermissionDenied {
+				return nil, &nodeagent.ExitError{Code: 78, Message: "node credential revoked; operator intervention required"}
+			}
 			return nil, fmt.Errorf("node registration failed: %w", err)
 		}
 		if err := nodebackoff.Wait(ctx, retry.Next()); err != nil {

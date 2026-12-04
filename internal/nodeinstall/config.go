@@ -88,6 +88,9 @@ func ValidatePlan(plan *nodepb.InstallPlan, role Role, requireProviderID bool) e
 // BuildConfig uses JSON, a YAML subset, so tokens and labels cannot inject YAML keys or commands.
 func BuildConfig(plan *nodepb.InstallPlan) ([]byte, error) {
 	config := map[string]any{"token": plan.GetJoinToken(), "node-name": plan.GetNodeName(), "node-ip": plan.GetNodeIp()}
+	if plan.GetAgentJoinToken() != "" && (plan.GetRole() == "server-init" || plan.GetRole() == "server-join") {
+		config["agent-token"] = plan.GetAgentJoinToken()
+	}
 	var labels []string
 	for key, value := range plan.GetLabels() {
 		labels = append(labels, key+"="+value)

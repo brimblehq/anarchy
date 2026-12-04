@@ -7,9 +7,11 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/nodeaccess"
+	"github.com/brimblehq/anarchy/internal/nodeagent"
 	"github.com/brimblehq/anarchy/internal/nodecomponents"
 	"github.com/brimblehq/anarchy/internal/nodeenroll"
 	"github.com/brimblehq/anarchy/internal/nodeinstall"
@@ -21,6 +23,7 @@ import (
 	"github.com/brimblehq/anarchy/internal/nodestorage"
 	"github.com/brimblehq/anarchy/internal/nodetelemetry"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 func newNodeInstallCmd() *cobra.Command {
@@ -31,6 +34,12 @@ func newNodeInstallCmd() *cobra.Command {
 		if runtime.GOOS != "linux" || os.Geteuid() != 0 {
 			return fmt.Errorf("node install must run as root on Linux")
 		}
+		if os.Getenv(nodeagent.Child) != "1" {
+			args := []string{"node", "install"}
+			cmd.Flags().Visit(func(f *pflag.Flag) { args = append(args, "--"+f.Name+"="+f.Value.String()) })
+			return nodeagent.Run(cmd.Context(), args)
+		}
+		var heartbeatAccepted atomic.Bool
 		// A bring-your-own machine may leave --role out: its join token decides it.
 		if (role != "" || !byo) && role != "server" && role != "worker" {
 			return fmt.Errorf("--role must be server or worker, from this machine's role label")
@@ -116,7 +125,7 @@ func newNodeInstallCmd() *cobra.Command {
 			}
 			return nil
 		}
-		worker := nodecomponents.Worker{Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, Logf: logf, Prepare: prepare, OnStatus: func(results []*nodepb.ComponentStatus) {
+		worker := nodecomponents.Worker{OnHeartbeat: func() { heartbeatAccepted.Store(true) }, OnIdle: func() error { return nodeagent.Idle(heartbeatAccepted.Load()) }, Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, Logf: logf, Prepare: prepare, OnStatus: func(results []*nodepb.ComponentStatus) {
 			for _, result := range results {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s version=%s ready=%t: %s\n", result.GetName(), result.GetVersion(), result.GetReady(), result.GetDetail())
 			}

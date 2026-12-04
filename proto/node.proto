@@ -295,6 +295,8 @@ message InstallPlan {
   // Only the assigned components control plane receives this secret-bearing configuration.
   StorageConfig storage = 32;
   bool managed_storage = 33;
+  // Server-only agent enrollment secret; never distribute the server join token to workers.
+  string agent_join_token = 34;
 }
 
 message TelemetryConfig {
@@ -335,6 +337,7 @@ message Health {
   HostHealth host = 6;
   // A failed readiness probe is unknown, not a fresh negative Kubernetes observation. Legacy agents omit this.
   bool readiness_unknown = 7;
+  bool agent_token_configured = 8;
 }
 
 message HostHealth {
