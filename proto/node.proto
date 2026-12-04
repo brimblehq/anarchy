@@ -332,6 +332,26 @@ message Health {
   // What this node's WireGuard sees of each peer, so the cluster service can tell which nodes can't reach each other
   // and learn the public address of a peer behind NAT.
   repeated WireGuardPeerStatus wireguard_peers = 5;
+  HostHealth host = 6;
+  // A failed readiness probe is unknown, not a fresh negative Kubernetes observation. Legacy agents omit this.
+  bool readiness_unknown = 7;
+}
+
+message HostHealth {
+  optional uint64 memory_total_bytes = 1;
+  optional uint64 memory_available_bytes = 2;
+  repeated FilesystemHealth filesystems = 3;
+  optional bool clock_synchronized = 4;
+  // active, inactive, failed, activating, deactivating, or unknown.
+  string k3s_service_state = 5;
+}
+
+message FilesystemHealth {
+  string path = 1;
+  optional uint64 total_bytes = 2;
+  optional uint64 available_bytes = 3;
+  optional uint64 total_inodes = 4;
+  optional uint64 available_inodes = 5;
 }
 
 message WireGuardPeerStatus {

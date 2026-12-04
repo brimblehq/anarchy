@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/brimblehq/anarchy/internal/nodebackoff"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -26,7 +27,7 @@ func Register(ctx context.Context, client Registrar, host Probe, options Options
 	name, _ := host.Run(ctx, "hostname")
 	name = strings.ToLower(strings.TrimSpace(name))
 	request := &nodepb.RegisterRequest{NodeName: name, Arch: arch, CliVersion: cliVersion, Preflight: &nodepb.Preflight{Passed: result.Passed(), Failures: result.Failures()}, WireguardPublicKey: options.WireGuardPublicKey, WireguardEndpoint: options.WireGuardEndpoint}
-	delay := time.Second
+	var retry nodebackoff.Policy
 	for {
 		callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		response, err := client.Register(callCtx, request)
@@ -41,17 +42,12 @@ func Register(ctx context.Context, client Registrar, host Probe, options Options
 			return nil, ctx.Err()
 		}
 		switch status.Code(err) {
-		case codes.Unauthenticated, codes.Unavailable, codes.DeadlineExceeded:
+		case codes.Unauthenticated, codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted:
 		default:
 			return nil, fmt.Errorf("node registration failed: %w", err)
 		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
+		if err := nodebackoff.Wait(ctx, retry.Next()); err != nil {
+			return nil, err
 		}
-		delay = min(30*time.Second, delay*2)
 	}
 }

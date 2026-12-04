@@ -52,7 +52,9 @@ func (i Installer) peerStatus(ctx context.Context) []*nodepb.WireGuardPeerStatus
 }
 
 func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
-	health := &nodepb.Health{}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	health := &nodepb.Health{Host: i.HostHealth(ctx), ReadinessUnknown: true}
 	data, err := os.ReadFile(i.Files.Path(IntentPath))
 	if err != nil {
 		return health, err
@@ -83,8 +85,9 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	var current nodeView
 	if nodeErr == nil && json.Unmarshal(nodeData, &current) == nil && current.Metadata.Name == record.NodeName {
 		for _, condition := range current.Status.Conditions {
-			if condition.Type == "Ready" && condition.Status == "True" {
-				health.Ready = true
+			if condition.Type == "Ready" && (condition.Status == "True" || condition.Status == "False") {
+				health.Ready = condition.Status == "True"
+				health.ReadinessUnknown = false
 			}
 		}
 	}

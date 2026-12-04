@@ -89,31 +89,34 @@ func newNodeInstallCmd() *cobra.Command {
 		for _, warning := range warnings {
 			fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", warning)
 		}
-		if err := joinNetwork(cmd.Context(), network); err != nil {
-			return err
-		}
 		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options, Peers: network}
 		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
 		manager := nodecomponents.RuntimeComponents{DNS: nodecomponents.Manager{Kubectl: kubectl}, Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry}, Scaling: nodescaling.Manager{Kubectl: kubectl, Config: scaling}, Storage: nodestorage.Manager{Kubectl: kubectl}}
 		// Control planes also take the encrypted etcd snapshots the cluster service schedules (BRI-792).
 		snapshots, stopSnapshots := context.WithCancel(cmd.Context())
 		defer stopSnapshots()
-		if role == "server" {
-			memberAccess := nodeaccess.Worker{Agent: client, Kubectl: kubectl, Logf: logf}
-			go memberAccess.Run(snapshots)
-			taker := nodesnapshot.Taker{Agent: client, Commands: nodesnapshot.LocalCommands{}, K3s: nodeinstall.BinaryPath, Logf: logf}
-			go func() { _ = taker.Run(snapshots) }()
-			if reportLoadBalancers {
-				reporter := nodeloadbalancer.Reporter{Kubectl: kubectl, Agent: client, Logf: logf}
-				go reporter.Run(snapshots)
-				// Bring-your-own clusters keep k3s's servicelb, which already writes status.loadBalancer.
-				if !byo {
-					publisher := nodeloadbalancer.Publisher{Kubectl: kubectl, Agent: client, Logf: logf}
-					go publisher.Run(snapshots)
+		prepare := func(ctx context.Context) error {
+			if err := joinNetwork(ctx, network); err != nil {
+				return err
+			}
+			if role == "server" {
+				memberAccess := nodeaccess.Worker{Agent: client, Kubectl: kubectl, Logf: logf}
+				go memberAccess.Run(snapshots)
+				taker := nodesnapshot.Taker{Agent: client, Commands: nodesnapshot.LocalCommands{}, K3s: nodeinstall.BinaryPath, Logf: logf}
+				go func() { _ = taker.Run(snapshots) }()
+				if reportLoadBalancers {
+					reporter := nodeloadbalancer.Reporter{Kubectl: kubectl, Agent: client, Logf: logf}
+					go reporter.Run(snapshots)
+					// Bring-your-own clusters keep k3s's servicelb, which already writes status.loadBalancer.
+					if !byo {
+						publisher := nodeloadbalancer.Publisher{Kubectl: kubectl, Agent: client, Logf: logf}
+						go publisher.Run(snapshots)
+					}
 				}
 			}
+			return nil
 		}
-		worker := nodecomponents.Worker{Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, OnStatus: func(results []*nodepb.ComponentStatus) {
+		worker := nodecomponents.Worker{Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, Logf: logf, Prepare: prepare, OnStatus: func(results []*nodepb.ComponentStatus) {
 			for _, result := range results {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s version=%s ready=%t: %s\n", result.GetName(), result.GetVersion(), result.GetReady(), result.GetDetail())
 			}
