@@ -125,11 +125,14 @@ func newNodeInstallCmd() *cobra.Command {
 			}
 			return nil
 		}
-		worker := nodecomponents.Worker{OnHeartbeat: func() { heartbeatAccepted.Store(true) }, OnIdle: func() error { return nodeagent.Idle(heartbeatAccepted.Load()) }, Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, Logf: logf, Prepare: prepare, OnStatus: func(results []*nodepb.ComponentStatus) {
-			for _, result := range results {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s version=%s ready=%t: %s\n", result.GetName(), result.GetVersion(), result.GetReady(), result.GetDetail())
-			}
-		}}
+		worker := nodecomponents.Worker{
+			MaintainWorkers: func(ctx context.Context, plan *nodepb.InstallPlan) error {
+				return nodecomponents.MaintainWorkers(ctx, kubectl, plan)
+			}, OnHeartbeat: func() { heartbeatAccepted.Store(true) }, OnIdle: func() error { return nodeagent.Idle(heartbeatAccepted.Load()) }, Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, Logf: logf, Prepare: prepare, OnStatus: func(results []*nodepb.ComponentStatus) {
+				for _, result := range results {
+					fmt.Fprintf(cmd.OutOrStdout(), "%s version=%s ready=%t: %s\n", result.GetName(), result.GetVersion(), result.GetReady(), result.GetDetail())
+				}
+			}}
 		return worker.Run(cmd.Context())
 	}}
 	cmd.Flags().StringVar(&role, "role", "", "Machine role label: server or worker (bring-your-own: optional, the join token decides)")

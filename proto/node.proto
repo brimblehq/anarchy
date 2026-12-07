@@ -206,6 +206,7 @@ message Preflight {
 }
 
 message RegisterRequest {
+  bool pool_management_supported = 7;
   // The hostname, which becomes the Kubernetes node name.
   string node_name = 1;
   // amd64 or arm64
@@ -251,7 +252,22 @@ message NodePool {
   int32 headroom_memory_mib = 6;
 }
 
+message NodeTaint { string key = 1; string value = 2; string effect = 3; }
+message WorkerAction {
+  bool finalize_removal = 9;
+  string node_name = 1;
+  string provider_id = 2;
+  string pool = 3;
+  bool remove = 4;
+  map<string, string> labels = 5;
+  repeated NodeTaint taints = 6;
+  repeated string previous_label_keys = 7;
+  repeated NodeTaint previous_taints = 8;
+}
+
 message InstallPlan {
+  repeated WorkerAction worker_actions = 35;
+  repeated NodeTaint taints = 36;
   // Echo assignment_id in every Report for this plan.
   string assignment_id = 1;
   // install, components

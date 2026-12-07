@@ -1,0 +1,319 @@
+package nodecomponents
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strings"
+
+	"github.com/brimblehq/anarchy/internal/nodepb"
+)
+
+type poolNode struct {
+	Metadata struct {
+		Name, UID, ResourceVersion string
+		Labels                     map[string]string
+	} `json:"metadata"`
+	Spec struct {
+		ProviderID string      `json:"providerID"`
+		Taints     []poolTaint `json:"taints"`
+	} `json:"spec"`
+}
+type poolTaint struct {
+	Key       string `json:"key"`
+	Value     string `json:"value,omitempty"`
+	Effect    string `json:"effect"`
+	TimeAdded string `json:"timeAdded,omitempty"`
+}
+
+// MaintainWorkers runs on an existing control plane. It never changes control-plane
+// membership, bypasses an eviction budget or opts into deleting local application data.
+func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) error {
+	if plan.GetRole() != "server-init" || plan.GetClusterId() == "" || len(plan.GetWorkerActions()) > 1000 || plan.GetPhase() != "pool-drain" && plan.GetPhase() != "pool-configure" {
+		return fmt.Errorf("invalid worker maintenance assignment")
+	}
+	removing := map[string]bool{}
+	for _, action := range plan.GetWorkerActions() {
+		if action.GetRemove() {
+			removing[action.GetNodeName()] = true
+		}
+	}
+	for _, action := range plan.GetWorkerActions() {
+		if action.GetNodeName() == "" || action.GetProviderId() == "" || action.GetPool() == "" || strings.HasPrefix(action.GetNodeName(), "-") {
+			return fmt.Errorf("worker identity is required")
+		}
+		if action.GetFinalizeRemoval() && (!action.GetRemove() || plan.GetPhase() != "pool-configure") {
+			return fmt.Errorf("worker deletion requires completed machine removal")
+		}
+		data, err := k.Run(ctx, nil, "get", "node", action.GetNodeName(), "--ignore-not-found", "-o", "json")
+		if err != nil {
+			return err
+		}
+		if len(strings.TrimSpace(string(data))) == 0 {
+			if action.GetRemove() && action.GetFinalizeRemoval() {
+				continue
+			}
+			return fmt.Errorf("worker is missing; reconcile it before removal")
+		}
+		var node poolNode
+		if err := json.Unmarshal(data, &node); err != nil {
+			return fmt.Errorf("decode worker: %w", err)
+		}
+		if node.Metadata.UID == "" || node.Metadata.Name != action.GetNodeName() || node.Metadata.Labels["brimble.app/cluster"] != plan.GetClusterId() || node.Metadata.Labels["brimble.app/role"] != "worker" || node.Metadata.Labels["brimble.app/pool"] != action.GetPool() || node.Spec.ProviderID != action.GetProviderId() {
+			return fmt.Errorf("worker Kubernetes identity does not match the assignment")
+		}
+		if !action.GetRemove() {
+			if err := patchPoolMetadata(ctx, k, node, action); err != nil {
+				return err
+			}
+			continue
+		}
+		if !action.GetFinalizeRemoval() {
+			if err := poolDNSGate(ctx, k, removing); err != nil {
+				return err
+			}
+			patch, _ := json.Marshal([]map[string]any{{"op": "test", "path": "/metadata/uid", "value": node.Metadata.UID}, {"op": "test", "path": "/metadata/resourceVersion", "value": node.Metadata.ResourceVersion}, {"op": "add", "path": "/spec/unschedulable", "value": true}})
+			if _, err := k.Run(ctx, patch, "patch", "node", action.GetNodeName(), "--type=json", "--patch-file=/dev/stdin"); err != nil {
+				return err
+			}
+			if err := poolLocalDataGate(ctx, k, action.GetNodeName()); err != nil {
+				return err
+			}
+			// Keep the cordoned Node until Core confirms VM removal, so the old kubelet
+			// cannot recreate an uncordoned Node between drain and provider destruction.
+			if _, err := k.Run(ctx, nil, "drain", action.GetNodeName(), "--ignore-daemonsets", "--timeout=90s"); err != nil {
+				return fmt.Errorf("worker drain blocked: %w", err)
+			}
+		}
+		data, err = k.Run(ctx, nil, "get", "volumeattachments.storage.k8s.io", "-o", "json")
+		if err != nil {
+			return err
+		}
+		var attachments struct {
+			Items []struct {
+				Spec struct {
+					NodeName string `json:"nodeName"`
+				} `json:"spec"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(data, &attachments); err != nil {
+			return fmt.Errorf("decode attachments: %w", err)
+		}
+		for _, attachment := range attachments.Items {
+			if attachment.Spec.NodeName == action.GetNodeName() {
+				return fmt.Errorf("worker still has a volume attachment; waiting for safe detach")
+			}
+		}
+		if action.GetFinalizeRemoval() {
+			options, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": map[string]string{"uid": node.Metadata.UID}})
+			if _, err := k.Run(ctx, options, "delete", "--raw", "/api/v1/nodes/"+url.PathEscape(action.GetNodeName()), "-f", "-"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func poolLocalDataGate(ctx context.Context, k Kubectl, nodeName string) error {
+	data, err := k.Run(ctx, nil, "get", "pods", "--all-namespaces", "--field-selector", "spec.nodeName="+nodeName, "-o", "json")
+	if err != nil {
+		return err
+	}
+	var pods struct {
+		Items []struct {
+			Metadata struct {
+				Namespace       string
+				OwnerReferences []struct{ Kind string }
+			} `json:"metadata"`
+			Spec struct {
+				Volumes []struct {
+					HostPath json.RawMessage `json:"hostPath"`
+					Claim    *struct {
+						ClaimName string `json:"claimName"`
+					} `json:"persistentVolumeClaim"`
+				} `json:"volumes"`
+			} `json:"spec"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(data, &pods); err != nil {
+		return fmt.Errorf("decode worker pods: %w", err)
+	}
+	for _, pod := range pods.Items {
+		daemon := false
+		for _, owner := range pod.Metadata.OwnerReferences {
+			daemon = daemon || owner.Kind == "DaemonSet"
+		}
+		if daemon && (strings.HasPrefix(pod.Metadata.Namespace, "kube-") || strings.HasPrefix(pod.Metadata.Namespace, "brimble-") || pod.Metadata.Namespace == "brimble") {
+			continue
+		}
+		for _, volume := range pod.Spec.Volumes {
+			if len(volume.HostPath) > 0 && string(volume.HostPath) != "null" {
+				return fmt.Errorf("worker has an application using hostPath storage; migration is required")
+			}
+			if volume.Claim == nil {
+				continue
+			}
+			data, err := k.Run(ctx, nil, "get", "pvc", volume.Claim.ClaimName, "-n", pod.Metadata.Namespace, "-o", "json")
+			if err != nil {
+				return err
+			}
+			var claim struct {
+				Spec struct {
+					VolumeName string `json:"volumeName"`
+				} `json:"spec"`
+			}
+			if err := json.Unmarshal(data, &claim); err != nil {
+				return fmt.Errorf("decode volume claim: %w", err)
+			}
+			if claim.Spec.VolumeName == "" {
+				return fmt.Errorf("worker volume claim is not bound")
+			}
+			data, err = k.Run(ctx, nil, "get", "pv", claim.Spec.VolumeName, "-o", "json")
+			if err != nil {
+				return err
+			}
+			var pv struct {
+				Spec struct {
+					Local    json.RawMessage `json:"local"`
+					HostPath json.RawMessage `json:"hostPath"`
+				} `json:"spec"`
+			}
+			if err := json.Unmarshal(data, &pv); err != nil {
+				return fmt.Errorf("decode volume: %w", err)
+			}
+			if len(pv.Spec.Local) > 0 && string(pv.Spec.Local) != "null" || len(pv.Spec.HostPath) > 0 && string(pv.Spec.HostPath) != "null" {
+				return fmt.Errorf("worker has a local persistent volume; migration is required")
+			}
+		}
+	}
+	return nil
+}
+
+func poolDNSGate(ctx context.Context, k Kubectl, removing map[string]bool) error {
+	data, err := k.Run(ctx, nil, "get", "pods", "-n", "kube-system", "-l", "k8s-app=kube-dns", "-o", "json")
+	if err != nil {
+		return err
+	}
+	var pods struct {
+		Items []object `json:"items"`
+	}
+	if err := json.Unmarshal(data, &pods); err != nil {
+		return fmt.Errorf("decode DNS pods: %w", err)
+	}
+	for _, pod := range pods.Items {
+		if pod.Spec.NodeName != "" && !removing[pod.Spec.NodeName] && readyPod(pod) {
+			return nil
+		}
+	}
+	return fmt.Errorf("worker removal waits for a Ready DNS replica outside the removed workers")
+}
+
+func patchPoolMetadata(ctx context.Context, k Kubectl, node poolNode, action *nodepb.WorkerAction) error {
+	labels := node.Metadata.Labels
+	for _, key := range action.GetPreviousLabelKeys() {
+		if protectedPoolKey(key) {
+			return fmt.Errorf("reserved custom label")
+		}
+		delete(labels, key)
+	}
+	for key, value := range action.GetLabels() {
+		if protectedPoolKey(key) {
+			return fmt.Errorf("reserved custom label")
+		}
+		labels[key] = value
+	}
+	removed := map[string]bool{}
+	for _, t := range action.GetPreviousTaints() {
+		if protectedPoolKey(t.GetKey()) {
+			return fmt.Errorf("reserved custom taint")
+		}
+		removed[t.GetKey()+":"+t.GetEffect()] = true
+	}
+	taints := []poolTaint{}
+	for _, t := range node.Spec.Taints {
+		if !removed[t.Key+":"+t.Effect] {
+			taints = append(taints, t)
+		}
+	}
+	for _, t := range action.GetTaints() {
+		if protectedPoolKey(t.GetKey()) || t.GetEffect() != "NoSchedule" && t.GetEffect() != "PreferNoSchedule" {
+			return fmt.Errorf("unsupported custom taint")
+		}
+		for _, existing := range taints {
+			if existing.Key == t.GetKey() && existing.Effect == t.GetEffect() {
+				if existing.Value != t.GetValue() {
+					return fmt.Errorf("custom taint conflicts with an unmanaged node taint")
+				}
+			}
+		}
+		found := false
+		for _, existing := range taints {
+			found = found || existing.Key == t.GetKey() && existing.Effect == t.GetEffect()
+		}
+		if !found {
+			taints = append(taints, poolTaint{Key: t.GetKey(), Value: t.GetValue(), Effect: t.GetEffect()})
+		}
+	}
+	patch, _ := json.Marshal([]map[string]any{
+		{"op": "test", "path": "/metadata/uid", "value": node.Metadata.UID},
+		{"op": "test", "path": "/metadata/resourceVersion", "value": node.Metadata.ResourceVersion},
+		{"op": "add", "path": "/metadata/labels", "value": labels},
+		{"op": "add", "path": "/spec/taints", "value": taints},
+	})
+	if _, err := k.Run(ctx, patch, "patch", "node", node.Metadata.Name, "--type=json", "--patch-file=/dev/stdin"); err != nil {
+		return err
+	}
+	data, err := k.Run(ctx, nil, "get", "node", node.Metadata.Name, "-o", "json")
+	if err != nil {
+		return err
+	}
+	var observed poolNode
+	if err := json.Unmarshal(data, &observed); err != nil {
+		return fmt.Errorf("decode updated worker: %w", err)
+	}
+	if observed.Metadata.UID != node.Metadata.UID {
+		return fmt.Errorf("worker identity changed during metadata update")
+	}
+	for key, value := range labels {
+		if got, ok := observed.Metadata.Labels[key]; !ok || got != value {
+			return fmt.Errorf("worker labels have not converged")
+		}
+	}
+	for _, key := range action.GetPreviousLabelKeys() {
+		if _, keep := action.GetLabels()[key]; !keep {
+			if _, present := observed.Metadata.Labels[key]; present {
+				return fmt.Errorf("removed worker label is still present")
+			}
+		}
+	}
+	if len(observed.Spec.Taints) != len(taints) {
+		return fmt.Errorf("worker taints have not converged")
+	}
+	for _, wanted := range taints {
+		found := false
+		for _, got := range observed.Spec.Taints {
+			found = found || got == wanted
+		}
+		if !found {
+			return fmt.Errorf("worker taints have not converged")
+		}
+	}
+	return nil
+}
+
+func protectedPoolKey(key string) bool {
+	domain, _, qualified := strings.Cut(key, "/")
+	if key == "" {
+		return true
+	}
+	if !qualified {
+		return false
+	}
+	for _, reserved := range []string{"brimble.app", "kubernetes.io", "k8s.io"} {
+		if domain == reserved || strings.HasSuffix(domain, "."+reserved) {
+			return true
+		}
+	}
+	return false
+}
