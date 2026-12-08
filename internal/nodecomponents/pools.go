@@ -14,12 +14,31 @@ type poolNode struct {
 	Metadata struct {
 		Name, UID, ResourceVersion string
 		Labels                     map[string]string
+		Annotations                map[string]string `json:"annotations"`
 	} `json:"metadata"`
 	Spec struct {
-		ProviderID string      `json:"providerID"`
-		Taints     []poolTaint `json:"taints"`
+		ProviderID    string      `json:"providerID"`
+		Taints        []poolTaint `json:"taints"`
+		Unschedulable bool        `json:"unschedulable"`
 	} `json:"spec"`
+	Status struct {
+		Conditions []struct{ Type, Status string } `json:"conditions"`
+	} `json:"status"`
 }
+
+// poolCordonAnnotation marks a cordon made by a pool change, so cancelling the change
+// uncordons only what Brimble cordoned and never a node the customer cordoned.
+const poolCordonAnnotation = "brimble.app/pool-cordon"
+
+func (n poolNode) ready() bool {
+	for _, condition := range n.Status.Conditions {
+		if condition.Type == "Ready" {
+			return condition.Status == "True"
+		}
+	}
+	return false
+}
+
 type poolTaint struct {
 	Key       string `json:"key"`
 	Value     string `json:"value,omitempty"`
@@ -30,7 +49,7 @@ type poolTaint struct {
 // MaintainWorkers runs on an existing control plane. It never changes control-plane
 // membership, bypasses an eviction budget or opts into deleting local application data.
 func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) error {
-	if plan.GetRole() != "server-init" || plan.GetClusterId() == "" || len(plan.GetWorkerActions()) > 1000 || plan.GetPhase() != "pool-drain" && plan.GetPhase() != "pool-configure" {
+	if plan.GetRole() != "server-init" || plan.GetClusterId() == "" || len(plan.GetWorkerActions()) > 1000 || plan.GetPhase() != "pool-drain" && plan.GetPhase() != "pool-configure" && plan.GetPhase() != "pool-rollback" {
 		return fmt.Errorf("invalid worker maintenance assignment")
 	}
 	removing := map[string]bool{}
@@ -46,15 +65,19 @@ func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) e
 		if action.GetFinalizeRemoval() && (!action.GetRemove() || plan.GetPhase() != "pool-configure") {
 			return fmt.Errorf("worker deletion requires completed machine removal")
 		}
+		if (plan.GetPhase() == "pool-rollback") != (action.GetRollbackCordon() && action.GetRemove()) {
+			return fmt.Errorf("cordon rollback is only valid for a cancelled worker removal")
+		}
 		data, err := k.Run(ctx, nil, "get", "node", action.GetNodeName(), "--ignore-not-found", "-o", "json")
 		if err != nil {
 			return err
 		}
 		if len(strings.TrimSpace(string(data))) == 0 {
-			if action.GetRemove() && action.GetFinalizeRemoval() {
+			// A removed worker without a Kubernetes Node has nothing to drain, undo or delete.
+			if action.GetRemove() {
 				continue
 			}
-			return fmt.Errorf("worker is missing; reconcile it before removal")
+			return fmt.Errorf("worker is missing; reconcile it before changing its labels or taints")
 		}
 		var node poolNode
 		if err := json.Unmarshal(data, &node); err != nil {
@@ -69,20 +92,32 @@ func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) e
 			}
 			continue
 		}
+		if action.GetRollbackCordon() {
+			if err := uncordonPoolNode(ctx, k, node); err != nil {
+				return err
+			}
+			continue
+		}
 		if !action.GetFinalizeRemoval() {
 			if err := poolDNSGate(ctx, k, removing); err != nil {
 				return err
 			}
-			patch, _ := json.Marshal([]map[string]any{{"op": "test", "path": "/metadata/uid", "value": node.Metadata.UID}, {"op": "test", "path": "/metadata/resourceVersion", "value": node.Metadata.ResourceVersion}, {"op": "add", "path": "/spec/unschedulable", "value": true}})
-			if _, err := k.Run(ctx, patch, "patch", "node", action.GetNodeName(), "--type=json", "--patch-file=/dev/stdin"); err != nil {
+			if err := cordonPoolNode(ctx, k, node); err != nil {
 				return err
 			}
 			if err := poolLocalDataGate(ctx, k, action.GetNodeName()); err != nil {
 				return err
 			}
+			// emptyDir is scratch space that Kubernetes deletes whenever a pod moves, so it is
+			// not customer data. Pods without a controller still block: deleting them is permanent.
+			args := []string{"drain", action.GetNodeName(), "--ignore-daemonsets", "--delete-emptydir-data", "--timeout=90s"}
+			if !node.ready() {
+				// A dead kubelet never confirms deletion; don't wait forever for its pods.
+				args = append(args, "--skip-wait-for-delete-timeout=60")
+			}
 			// Keep the cordoned Node until Core confirms VM removal, so the old kubelet
 			// cannot recreate an uncordoned Node between drain and provider destruction.
-			if _, err := k.Run(ctx, nil, "drain", action.GetNodeName(), "--ignore-daemonsets", "--timeout=90s"); err != nil {
+			if _, err := k.Run(ctx, nil, args...); err != nil {
 				return fmt.Errorf("worker drain blocked: %w", err)
 			}
 		}
@@ -115,6 +150,35 @@ func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) e
 	return nil
 }
 
+func cordonPoolNode(ctx context.Context, k Kubectl, node poolNode) error {
+	if node.Spec.Unschedulable {
+		return nil // Already cordoned, by us on an earlier attempt or by the customer.
+	}
+	annotations := map[string]string{}
+	for key, value := range node.Metadata.Annotations {
+		annotations[key] = value
+	}
+	annotations[poolCordonAnnotation] = "true"
+	patch, _ := json.Marshal([]map[string]any{{"op": "test", "path": "/metadata/uid", "value": node.Metadata.UID}, {"op": "test", "path": "/metadata/resourceVersion", "value": node.Metadata.ResourceVersion}, {"op": "add", "path": "/metadata/annotations", "value": annotations}, {"op": "add", "path": "/spec/unschedulable", "value": true}})
+	_, err := k.Run(ctx, patch, "patch", "node", node.Metadata.Name, "--type=json", "--patch-file=/dev/stdin")
+	return err
+}
+
+func uncordonPoolNode(ctx context.Context, k Kubectl, node poolNode) error {
+	if node.Metadata.Annotations[poolCordonAnnotation] == "" {
+		return nil // Not cordoned by a pool change: leave it as the customer set it.
+	}
+	annotations := map[string]string{}
+	for key, value := range node.Metadata.Annotations {
+		if key != poolCordonAnnotation {
+			annotations[key] = value
+		}
+	}
+	patch, _ := json.Marshal([]map[string]any{{"op": "test", "path": "/metadata/uid", "value": node.Metadata.UID}, {"op": "test", "path": "/metadata/resourceVersion", "value": node.Metadata.ResourceVersion}, {"op": "add", "path": "/metadata/annotations", "value": annotations}, {"op": "add", "path": "/spec/unschedulable", "value": false}})
+	_, err := k.Run(ctx, patch, "patch", "node", node.Metadata.Name, "--type=json", "--patch-file=/dev/stdin")
+	return err
+}
+
 func poolLocalDataGate(ctx context.Context, k Kubectl, nodeName string) error {
 	data, err := k.Run(ctx, nil, "get", "pods", "--all-namespaces", "--field-selector", "spec.nodeName="+nodeName, "-o", "json")
 	if err != nil {
@@ -144,7 +208,9 @@ func poolLocalDataGate(ctx context.Context, k Kubectl, nodeName string) error {
 		for _, owner := range pod.Metadata.OwnerReferences {
 			daemon = daemon || owner.Kind == "DaemonSet"
 		}
-		if daemon && (strings.HasPrefix(pod.Metadata.Namespace, "kube-") || strings.HasPrefix(pod.Metadata.Namespace, "brimble-") || pod.Metadata.Namespace == "brimble") {
+		// DaemonSet pods (log shippers, node exporters, CSI node plugins) belong to the node
+		// itself: drain skips them and their hostPath data is per machine, not moved work.
+		if daemon {
 			continue
 		}
 		for _, volume := range pod.Spec.Volumes {

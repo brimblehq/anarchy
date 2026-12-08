@@ -2109,8 +2109,10 @@ type WorkerAction struct {
 	Taints            []*NodeTaint           `protobuf:"bytes,6,rep,name=taints,proto3" json:"taints,omitempty"`
 	PreviousLabelKeys []string               `protobuf:"bytes,7,rep,name=previous_label_keys,json=previousLabelKeys,proto3" json:"previous_label_keys,omitempty"`
 	PreviousTaints    []*NodeTaint           `protobuf:"bytes,8,rep,name=previous_taints,json=previousTaints,proto3" json:"previous_taints,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Undo this operation's own cordon when a blocked drain is cancelled.
+	RollbackCordon bool `protobuf:"varint,10,opt,name=rollback_cordon,json=rollbackCordon,proto3" json:"rollback_cordon,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *WorkerAction) Reset() {
@@ -2204,6 +2206,13 @@ func (x *WorkerAction) GetPreviousTaints() []*NodeTaint {
 		return x.PreviousTaints
 	}
 	return nil
+}
+
+func (x *WorkerAction) GetRollbackCordon() bool {
+	if x != nil {
+		return x.RollbackCordon
+	}
+	return false
 }
 
 type InstallPlan struct {
@@ -3540,7 +3549,7 @@ const file_node_proto_rawDesc = "" +
 	"\tNodeTaint\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x16\n" +
-	"\x06effect\x18\x03 \x01(\tR\x06effect\"\xbe\x03\n" +
+	"\x06effect\x18\x03 \x01(\tR\x06effect\"\xe7\x03\n" +
 	"\fWorkerAction\x12)\n" +
 	"\x10finalize_removal\x18\t \x01(\bR\x0ffinalizeRemoval\x12\x1b\n" +
 	"\tnode_name\x18\x01 \x01(\tR\bnodeName\x12\x1f\n" +
@@ -3551,7 +3560,9 @@ const file_node_proto_rawDesc = "" +
 	"\x06labels\x18\x05 \x03(\v2%.clusternode.WorkerAction.LabelsEntryR\x06labels\x12.\n" +
 	"\x06taints\x18\x06 \x03(\v2\x16.clusternode.NodeTaintR\x06taints\x12.\n" +
 	"\x13previous_label_keys\x18\a \x03(\tR\x11previousLabelKeys\x12?\n" +
-	"\x0fprevious_taints\x18\b \x03(\v2\x16.clusternode.NodeTaintR\x0epreviousTaints\x1a9\n" +
+	"\x0fprevious_taints\x18\b \x03(\v2\x16.clusternode.NodeTaintR\x0epreviousTaints\x12'\n" +
+	"\x0frollback_cordon\x18\n" +
+	" \x01(\bR\x0erollbackCordon\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa4\f\n" +

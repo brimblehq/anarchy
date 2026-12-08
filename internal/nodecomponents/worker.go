@@ -109,7 +109,7 @@ func (w Worker) Run(ctx context.Context) (result error) {
 			return fmt.Errorf("unknown assignment action")
 		}
 		if plan != nil {
-			maintenance := plan.GetPhase() == "pool-drain" || plan.GetPhase() == "pool-configure"
+			maintenance := plan.GetPhase() == "pool-drain" || plan.GetPhase() == "pool-configure" || plan.GetPhase() == "pool-rollback"
 			if !maintenance && plan.GetPhase() != "components" && (plan.GetPhase() != "install" || w.NodeInstaller == nil) {
 				return fmt.Errorf("UNIMPLEMENTED: node components cannot execute %q; the node installer must finish first", plan.GetPhase())
 			}

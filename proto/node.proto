@@ -263,6 +263,8 @@ message WorkerAction {
   repeated NodeTaint taints = 6;
   repeated string previous_label_keys = 7;
   repeated NodeTaint previous_taints = 8;
+  // Undo this operation's own cordon when a blocked drain is cancelled.
+  bool rollback_cordon = 10;
 }
 
 message InstallPlan {
