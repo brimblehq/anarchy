@@ -98,6 +98,19 @@ func BuildConfig(plan *nodepb.InstallPlan) ([]byte, error) {
 	// Map iteration must not make a harmless rerun restart k3s.
 	sortStrings(labels)
 	config["node-label"] = labels
+	if plan.GetRole() == "agent" {
+		var taints []string
+		for _, t := range plan.GetTaints() {
+			if t.GetKey() == "" || t.GetEffect() != "NoSchedule" && t.GetEffect() != "PreferNoSchedule" {
+				return nil, fmt.Errorf("invalid pool taint")
+			}
+			taints = append(taints, t.GetKey()+"="+t.GetValue()+":"+t.GetEffect())
+		}
+		sortStrings(taints)
+		if len(taints) > 0 {
+			config["node-taint"] = taints
+		}
+	}
 	if plan.GetProviderId() != "" {
 		config["kubelet-arg"] = []string{"provider-id=" + plan.GetProviderId()}
 	}

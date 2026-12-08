@@ -70,7 +70,7 @@ func (x Assignment_Action) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Assignment_Action.Descriptor instead.
 func (Assignment_Action) EnumDescriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{34, 0}
+	return file_node_proto_rawDescGZIP(), []int{36, 0}
 }
 
 type GetClusterAccessTaskRequest struct {
@@ -1632,7 +1632,8 @@ func (x *Preflight) GetFailures() []string {
 }
 
 type RegisterRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
+	state                   protoimpl.MessageState `protogen:"open.v1"`
+	PoolManagementSupported bool                   `protobuf:"varint,7,opt,name=pool_management_supported,json=poolManagementSupported,proto3" json:"pool_management_supported,omitempty"`
 	// The hostname, which becomes the Kubernetes node name.
 	NodeName string `protobuf:"bytes,1,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
 	// amd64 or arm64
@@ -1676,6 +1677,13 @@ func (x *RegisterRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use RegisterRequest.ProtoReflect.Descriptor instead.
 func (*RegisterRequest) Descriptor() ([]byte, []int) {
 	return file_node_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *RegisterRequest) GetPoolManagementSupported() bool {
+	if x != nil {
+		return x.PoolManagementSupported
+	}
+	return false
 }
 
 func (x *RegisterRequest) GetNodeName() string {
@@ -2030,8 +2038,187 @@ func (x *NodePool) GetHeadroomMemoryMib() int32 {
 	return 0
 }
 
+type NodeTaint struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	Effect        string                 `protobuf:"bytes,3,opt,name=effect,proto3" json:"effect,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NodeTaint) Reset() {
+	*x = NodeTaint{}
+	mi := &file_node_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NodeTaint) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NodeTaint) ProtoMessage() {}
+
+func (x *NodeTaint) ProtoReflect() protoreflect.Message {
+	mi := &file_node_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NodeTaint.ProtoReflect.Descriptor instead.
+func (*NodeTaint) Descriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *NodeTaint) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *NodeTaint) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *NodeTaint) GetEffect() string {
+	if x != nil {
+		return x.Effect
+	}
+	return ""
+}
+
+type WorkerAction struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	FinalizeRemoval   bool                   `protobuf:"varint,9,opt,name=finalize_removal,json=finalizeRemoval,proto3" json:"finalize_removal,omitempty"`
+	NodeName          string                 `protobuf:"bytes,1,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
+	ProviderId        string                 `protobuf:"bytes,2,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	Pool              string                 `protobuf:"bytes,3,opt,name=pool,proto3" json:"pool,omitempty"`
+	Remove            bool                   `protobuf:"varint,4,opt,name=remove,proto3" json:"remove,omitempty"`
+	Labels            map[string]string      `protobuf:"bytes,5,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Taints            []*NodeTaint           `protobuf:"bytes,6,rep,name=taints,proto3" json:"taints,omitempty"`
+	PreviousLabelKeys []string               `protobuf:"bytes,7,rep,name=previous_label_keys,json=previousLabelKeys,proto3" json:"previous_label_keys,omitempty"`
+	PreviousTaints    []*NodeTaint           `protobuf:"bytes,8,rep,name=previous_taints,json=previousTaints,proto3" json:"previous_taints,omitempty"`
+	// Undo this operation's own cordon when a blocked drain is cancelled.
+	RollbackCordon bool `protobuf:"varint,10,opt,name=rollback_cordon,json=rollbackCordon,proto3" json:"rollback_cordon,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *WorkerAction) Reset() {
+	*x = WorkerAction{}
+	mi := &file_node_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkerAction) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkerAction) ProtoMessage() {}
+
+func (x *WorkerAction) ProtoReflect() protoreflect.Message {
+	mi := &file_node_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkerAction.ProtoReflect.Descriptor instead.
+func (*WorkerAction) Descriptor() ([]byte, []int) {
+	return file_node_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *WorkerAction) GetFinalizeRemoval() bool {
+	if x != nil {
+		return x.FinalizeRemoval
+	}
+	return false
+}
+
+func (x *WorkerAction) GetNodeName() string {
+	if x != nil {
+		return x.NodeName
+	}
+	return ""
+}
+
+func (x *WorkerAction) GetProviderId() string {
+	if x != nil {
+		return x.ProviderId
+	}
+	return ""
+}
+
+func (x *WorkerAction) GetPool() string {
+	if x != nil {
+		return x.Pool
+	}
+	return ""
+}
+
+func (x *WorkerAction) GetRemove() bool {
+	if x != nil {
+		return x.Remove
+	}
+	return false
+}
+
+func (x *WorkerAction) GetLabels() map[string]string {
+	if x != nil {
+		return x.Labels
+	}
+	return nil
+}
+
+func (x *WorkerAction) GetTaints() []*NodeTaint {
+	if x != nil {
+		return x.Taints
+	}
+	return nil
+}
+
+func (x *WorkerAction) GetPreviousLabelKeys() []string {
+	if x != nil {
+		return x.PreviousLabelKeys
+	}
+	return nil
+}
+
+func (x *WorkerAction) GetPreviousTaints() []*NodeTaint {
+	if x != nil {
+		return x.PreviousTaints
+	}
+	return nil
+}
+
+func (x *WorkerAction) GetRollbackCordon() bool {
+	if x != nil {
+		return x.RollbackCordon
+	}
+	return false
+}
+
 type InstallPlan struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WorkerActions []*WorkerAction        `protobuf:"bytes,35,rep,name=worker_actions,json=workerActions,proto3" json:"worker_actions,omitempty"`
+	Taints        []*NodeTaint           `protobuf:"bytes,36,rep,name=taints,proto3" json:"taints,omitempty"`
 	// Echo assignment_id in every Report for this plan.
 	AssignmentId string `protobuf:"bytes,1,opt,name=assignment_id,json=assignmentId,proto3" json:"assignment_id,omitempty"`
 	// install, components
@@ -2083,7 +2270,7 @@ type InstallPlan struct {
 
 func (x *InstallPlan) Reset() {
 	*x = InstallPlan{}
-	mi := &file_node_proto_msgTypes[32]
+	mi := &file_node_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2095,7 +2282,7 @@ func (x *InstallPlan) String() string {
 func (*InstallPlan) ProtoMessage() {}
 
 func (x *InstallPlan) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[32]
+	mi := &file_node_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2108,7 +2295,21 @@ func (x *InstallPlan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallPlan.ProtoReflect.Descriptor instead.
 func (*InstallPlan) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{32}
+	return file_node_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *InstallPlan) GetWorkerActions() []*WorkerAction {
+	if x != nil {
+		return x.WorkerActions
+	}
+	return nil
+}
+
+func (x *InstallPlan) GetTaints() []*NodeTaint {
+	if x != nil {
+		return x.Taints
+	}
+	return nil
 }
 
 func (x *InstallPlan) GetAssignmentId() string {
@@ -2362,7 +2563,7 @@ type TelemetryConfig struct {
 
 func (x *TelemetryConfig) Reset() {
 	*x = TelemetryConfig{}
-	mi := &file_node_proto_msgTypes[33]
+	mi := &file_node_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2374,7 +2575,7 @@ func (x *TelemetryConfig) String() string {
 func (*TelemetryConfig) ProtoMessage() {}
 
 func (x *TelemetryConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[33]
+	mi := &file_node_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2387,7 +2588,7 @@ func (x *TelemetryConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelemetryConfig.ProtoReflect.Descriptor instead.
 func (*TelemetryConfig) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{33}
+	return file_node_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *TelemetryConfig) GetTenant() string {
@@ -2436,7 +2637,7 @@ type Assignment struct {
 
 func (x *Assignment) Reset() {
 	*x = Assignment{}
-	mi := &file_node_proto_msgTypes[34]
+	mi := &file_node_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2448,7 +2649,7 @@ func (x *Assignment) String() string {
 func (*Assignment) ProtoMessage() {}
 
 func (x *Assignment) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[34]
+	mi := &file_node_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2461,7 +2662,7 @@ func (x *Assignment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Assignment.ProtoReflect.Descriptor instead.
 func (*Assignment) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{34}
+	return file_node_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *Assignment) GetAction() Assignment_Action {
@@ -2496,7 +2697,7 @@ type EtcdMember struct {
 
 func (x *EtcdMember) Reset() {
 	*x = EtcdMember{}
-	mi := &file_node_proto_msgTypes[35]
+	mi := &file_node_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2508,7 +2709,7 @@ func (x *EtcdMember) String() string {
 func (*EtcdMember) ProtoMessage() {}
 
 func (x *EtcdMember) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[35]
+	mi := &file_node_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2521,7 +2722,7 @@ func (x *EtcdMember) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EtcdMember.ProtoReflect.Descriptor instead.
 func (*EtcdMember) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{35}
+	return file_node_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *EtcdMember) GetName() string {
@@ -2565,7 +2766,7 @@ type Health struct {
 
 func (x *Health) Reset() {
 	*x = Health{}
-	mi := &file_node_proto_msgTypes[36]
+	mi := &file_node_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2577,7 +2778,7 @@ func (x *Health) String() string {
 func (*Health) ProtoMessage() {}
 
 func (x *Health) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[36]
+	mi := &file_node_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2590,7 +2791,7 @@ func (x *Health) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Health.ProtoReflect.Descriptor instead.
 func (*Health) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{36}
+	return file_node_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *Health) GetK3SVersion() string {
@@ -2663,7 +2864,7 @@ type HostHealth struct {
 
 func (x *HostHealth) Reset() {
 	*x = HostHealth{}
-	mi := &file_node_proto_msgTypes[37]
+	mi := &file_node_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2675,7 +2876,7 @@ func (x *HostHealth) String() string {
 func (*HostHealth) ProtoMessage() {}
 
 func (x *HostHealth) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[37]
+	mi := &file_node_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2688,7 +2889,7 @@ func (x *HostHealth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostHealth.ProtoReflect.Descriptor instead.
 func (*HostHealth) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{37}
+	return file_node_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *HostHealth) GetMemoryTotalBytes() uint64 {
@@ -2739,7 +2940,7 @@ type FilesystemHealth struct {
 
 func (x *FilesystemHealth) Reset() {
 	*x = FilesystemHealth{}
-	mi := &file_node_proto_msgTypes[38]
+	mi := &file_node_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2751,7 +2952,7 @@ func (x *FilesystemHealth) String() string {
 func (*FilesystemHealth) ProtoMessage() {}
 
 func (x *FilesystemHealth) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[38]
+	mi := &file_node_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2764,7 +2965,7 @@ func (x *FilesystemHealth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FilesystemHealth.ProtoReflect.Descriptor instead.
 func (*FilesystemHealth) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{38}
+	return file_node_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *FilesystemHealth) GetPath() string {
@@ -2819,7 +3020,7 @@ type WireGuardPeerStatus struct {
 
 func (x *WireGuardPeerStatus) Reset() {
 	*x = WireGuardPeerStatus{}
-	mi := &file_node_proto_msgTypes[39]
+	mi := &file_node_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2831,7 +3032,7 @@ func (x *WireGuardPeerStatus) String() string {
 func (*WireGuardPeerStatus) ProtoMessage() {}
 
 func (x *WireGuardPeerStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[39]
+	mi := &file_node_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2844,7 +3045,7 @@ func (x *WireGuardPeerStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WireGuardPeerStatus.ProtoReflect.Descriptor instead.
 func (*WireGuardPeerStatus) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{39}
+	return file_node_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *WireGuardPeerStatus) GetPublicKey() string {
@@ -2898,7 +3099,7 @@ type ReportRequest struct {
 
 func (x *ReportRequest) Reset() {
 	*x = ReportRequest{}
-	mi := &file_node_proto_msgTypes[40]
+	mi := &file_node_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2910,7 +3111,7 @@ func (x *ReportRequest) String() string {
 func (*ReportRequest) ProtoMessage() {}
 
 func (x *ReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[40]
+	mi := &file_node_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2923,7 +3124,7 @@ func (x *ReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportRequest.ProtoReflect.Descriptor instead.
 func (*ReportRequest) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{40}
+	return file_node_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ReportRequest) GetTelemetryRevision() int64 {
@@ -2982,7 +3183,7 @@ type ComponentStatus struct {
 
 func (x *ComponentStatus) Reset() {
 	*x = ComponentStatus{}
-	mi := &file_node_proto_msgTypes[41]
+	mi := &file_node_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2994,7 +3195,7 @@ func (x *ComponentStatus) String() string {
 func (*ComponentStatus) ProtoMessage() {}
 
 func (x *ComponentStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[41]
+	mi := &file_node_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3007,7 +3208,7 @@ func (x *ComponentStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComponentStatus.ProtoReflect.Descriptor instead.
 func (*ComponentStatus) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{41}
+	return file_node_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ComponentStatus) GetRemoved() bool {
@@ -3062,7 +3263,7 @@ type ReportResponse struct {
 
 func (x *ReportResponse) Reset() {
 	*x = ReportResponse{}
-	mi := &file_node_proto_msgTypes[42]
+	mi := &file_node_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3074,7 +3275,7 @@ func (x *ReportResponse) String() string {
 func (*ReportResponse) ProtoMessage() {}
 
 func (x *ReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[42]
+	mi := &file_node_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3087,7 +3288,7 @@ func (x *ReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportResponse.ProtoReflect.Descriptor instead.
 func (*ReportResponse) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{42}
+	return file_node_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ReportResponse) GetAccepted() bool {
@@ -3114,7 +3315,7 @@ type StorageConfig struct {
 
 func (x *StorageConfig) Reset() {
 	*x = StorageConfig{}
-	mi := &file_node_proto_msgTypes[43]
+	mi := &file_node_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3126,7 +3327,7 @@ func (x *StorageConfig) String() string {
 func (*StorageConfig) ProtoMessage() {}
 
 func (x *StorageConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_node_proto_msgTypes[43]
+	mi := &file_node_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3139,7 +3340,7 @@ func (x *StorageConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageConfig.ProtoReflect.Descriptor instead.
 func (*StorageConfig) Descriptor() ([]byte, []int) {
-	return file_node_proto_rawDescGZIP(), []int{43}
+	return file_node_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *StorageConfig) GetDriver() string {
@@ -3312,8 +3513,9 @@ const file_node_proto_rawDesc = "" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\"?\n" +
 	"\tPreflight\x12\x16\n" +
 	"\x06passed\x18\x01 \x01(\bR\x06passed\x12\x1a\n" +
-	"\bfailures\x18\x02 \x03(\tR\bfailures\"\xfa\x01\n" +
-	"\x0fRegisterRequest\x12\x1b\n" +
+	"\bfailures\x18\x02 \x03(\tR\bfailures\"\xb6\x02\n" +
+	"\x0fRegisterRequest\x12:\n" +
+	"\x19pool_management_supported\x18\a \x01(\bR\x17poolManagementSupported\x12\x1b\n" +
 	"\tnode_name\x18\x01 \x01(\tR\bnodeName\x12\x12\n" +
 	"\x04arch\x18\x02 \x01(\tR\x04arch\x12\x1f\n" +
 	"\vcli_version\x18\x03 \x01(\tR\n" +
@@ -3343,8 +3545,30 @@ const file_node_proto_rawDesc = "" +
 	"\x03max\x18\x03 \x01(\x05R\x03max\x12#\n" +
 	"\rheadroom_pods\x18\x04 \x01(\x05R\fheadroomPods\x12.\n" +
 	"\x13headroom_cpu_millis\x18\x05 \x01(\x05R\x11headroomCpuMillis\x12.\n" +
-	"\x13headroom_memory_mib\x18\x06 \x01(\x05R\x11headroomMemoryMib\"\xb2\v\n" +
-	"\vInstallPlan\x12#\n" +
+	"\x13headroom_memory_mib\x18\x06 \x01(\x05R\x11headroomMemoryMib\"K\n" +
+	"\tNodeTaint\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\x12\x16\n" +
+	"\x06effect\x18\x03 \x01(\tR\x06effect\"\xe7\x03\n" +
+	"\fWorkerAction\x12)\n" +
+	"\x10finalize_removal\x18\t \x01(\bR\x0ffinalizeRemoval\x12\x1b\n" +
+	"\tnode_name\x18\x01 \x01(\tR\bnodeName\x12\x1f\n" +
+	"\vprovider_id\x18\x02 \x01(\tR\n" +
+	"providerId\x12\x12\n" +
+	"\x04pool\x18\x03 \x01(\tR\x04pool\x12\x16\n" +
+	"\x06remove\x18\x04 \x01(\bR\x06remove\x12=\n" +
+	"\x06labels\x18\x05 \x03(\v2%.clusternode.WorkerAction.LabelsEntryR\x06labels\x12.\n" +
+	"\x06taints\x18\x06 \x03(\v2\x16.clusternode.NodeTaintR\x06taints\x12.\n" +
+	"\x13previous_label_keys\x18\a \x03(\tR\x11previousLabelKeys\x12?\n" +
+	"\x0fprevious_taints\x18\b \x03(\v2\x16.clusternode.NodeTaintR\x0epreviousTaints\x12'\n" +
+	"\x0frollback_cordon\x18\n" +
+	" \x01(\bR\x0erollbackCordon\x1a9\n" +
+	"\vLabelsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa4\f\n" +
+	"\vInstallPlan\x12@\n" +
+	"\x0eworker_actions\x18# \x03(\v2\x19.clusternode.WorkerActionR\rworkerActions\x12.\n" +
+	"\x06taints\x18$ \x03(\v2\x16.clusternode.NodeTaintR\x06taints\x12#\n" +
 	"\rassignment_id\x18\x01 \x01(\tR\fassignmentId\x12\x14\n" +
 	"\x05phase\x18\x02 \x01(\tR\x05phase\x12\x12\n" +
 	"\x04role\x18\x03 \x01(\tR\x04role\x12\x18\n" +
@@ -3520,7 +3744,7 @@ func file_node_proto_rawDescGZIP() []byte {
 }
 
 var file_node_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_node_proto_msgTypes = make([]protoimpl.MessageInfo, 48)
+var file_node_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
 var file_node_proto_goTypes = []any{
 	(Assignment_Action)(0),                     // 0: clusternode.Assignment.Action
 	(*GetClusterAccessTaskRequest)(nil),        // 1: clusternode.GetClusterAccessTaskRequest
@@ -3555,22 +3779,25 @@ var file_node_proto_goTypes = []any{
 	(*Artifact)(nil),                           // 30: clusternode.Artifact
 	(*Component)(nil),                          // 31: clusternode.Component
 	(*NodePool)(nil),                           // 32: clusternode.NodePool
-	(*InstallPlan)(nil),                        // 33: clusternode.InstallPlan
-	(*TelemetryConfig)(nil),                    // 34: clusternode.TelemetryConfig
-	(*Assignment)(nil),                         // 35: clusternode.Assignment
-	(*EtcdMember)(nil),                         // 36: clusternode.EtcdMember
-	(*Health)(nil),                             // 37: clusternode.Health
-	(*HostHealth)(nil),                         // 38: clusternode.HostHealth
-	(*FilesystemHealth)(nil),                   // 39: clusternode.FilesystemHealth
-	(*WireGuardPeerStatus)(nil),                // 40: clusternode.WireGuardPeerStatus
-	(*ReportRequest)(nil),                      // 41: clusternode.ReportRequest
-	(*ComponentStatus)(nil),                    // 42: clusternode.ComponentStatus
-	(*ReportResponse)(nil),                     // 43: clusternode.ReportResponse
-	(*StorageConfig)(nil),                      // 44: clusternode.StorageConfig
-	nil,                                        // 45: clusternode.InstallPlan.LabelsEntry
-	nil,                                        // 46: clusternode.StorageConfig.SecretDataEntry
-	nil,                                        // 47: clusternode.StorageConfig.ParametersEntry
-	nil,                                        // 48: clusternode.StorageConfig.NodeSecretDataEntry
+	(*NodeTaint)(nil),                          // 33: clusternode.NodeTaint
+	(*WorkerAction)(nil),                       // 34: clusternode.WorkerAction
+	(*InstallPlan)(nil),                        // 35: clusternode.InstallPlan
+	(*TelemetryConfig)(nil),                    // 36: clusternode.TelemetryConfig
+	(*Assignment)(nil),                         // 37: clusternode.Assignment
+	(*EtcdMember)(nil),                         // 38: clusternode.EtcdMember
+	(*Health)(nil),                             // 39: clusternode.Health
+	(*HostHealth)(nil),                         // 40: clusternode.HostHealth
+	(*FilesystemHealth)(nil),                   // 41: clusternode.FilesystemHealth
+	(*WireGuardPeerStatus)(nil),                // 42: clusternode.WireGuardPeerStatus
+	(*ReportRequest)(nil),                      // 43: clusternode.ReportRequest
+	(*ComponentStatus)(nil),                    // 44: clusternode.ComponentStatus
+	(*ReportResponse)(nil),                     // 45: clusternode.ReportResponse
+	(*StorageConfig)(nil),                      // 46: clusternode.StorageConfig
+	nil,                                        // 47: clusternode.WorkerAction.LabelsEntry
+	nil,                                        // 48: clusternode.InstallPlan.LabelsEntry
+	nil,                                        // 49: clusternode.StorageConfig.SecretDataEntry
+	nil,                                        // 50: clusternode.StorageConfig.ParametersEntry
+	nil,                                        // 51: clusternode.StorageConfig.NodeSecretDataEntry
 }
 var file_node_proto_depIdxs = []int32{
 	2,  // 0: clusternode.ClusterAccessTask.leases:type_name -> clusternode.ClusterAccessLease
@@ -3581,57 +3808,62 @@ var file_node_proto_depIdxs = []int32{
 	20, // 5: clusternode.NetworkConfig.allowed_ports:type_name -> clusternode.PortRange
 	26, // 6: clusternode.RegisterRequest.preflight:type_name -> clusternode.Preflight
 	30, // 7: clusternode.Component.chart:type_name -> clusternode.Artifact
-	30, // 8: clusternode.InstallPlan.k3s_binary:type_name -> clusternode.Artifact
-	30, // 9: clusternode.InstallPlan.k3s_airgap_images:type_name -> clusternode.Artifact
-	30, // 10: clusternode.InstallPlan.cilium_chart:type_name -> clusternode.Artifact
-	30, // 11: clusternode.InstallPlan.etcd_archive:type_name -> clusternode.Artifact
-	31, // 12: clusternode.InstallPlan.components:type_name -> clusternode.Component
-	32, // 13: clusternode.InstallPlan.node_pools:type_name -> clusternode.NodePool
-	45, // 14: clusternode.InstallPlan.labels:type_name -> clusternode.InstallPlan.LabelsEntry
-	34, // 15: clusternode.InstallPlan.telemetry:type_name -> clusternode.TelemetryConfig
-	44, // 16: clusternode.InstallPlan.storage:type_name -> clusternode.StorageConfig
-	0,  // 17: clusternode.Assignment.action:type_name -> clusternode.Assignment.Action
-	33, // 18: clusternode.Assignment.plan:type_name -> clusternode.InstallPlan
-	36, // 19: clusternode.Health.etcd_members:type_name -> clusternode.EtcdMember
-	40, // 20: clusternode.Health.wireguard_peers:type_name -> clusternode.WireGuardPeerStatus
-	38, // 21: clusternode.Health.host:type_name -> clusternode.HostHealth
-	39, // 22: clusternode.HostHealth.filesystems:type_name -> clusternode.FilesystemHealth
-	37, // 23: clusternode.ReportRequest.health:type_name -> clusternode.Health
-	42, // 24: clusternode.ReportRequest.components:type_name -> clusternode.ComponentStatus
-	46, // 25: clusternode.StorageConfig.secret_data:type_name -> clusternode.StorageConfig.SecretDataEntry
-	47, // 26: clusternode.StorageConfig.parameters:type_name -> clusternode.StorageConfig.ParametersEntry
-	48, // 27: clusternode.StorageConfig.node_secret_data:type_name -> clusternode.StorageConfig.NodeSecretDataEntry
-	1,  // 28: clusternode.NodeAgent.GetClusterAccessTask:input_type -> clusternode.GetClusterAccessTaskRequest
-	4,  // 29: clusternode.NodeAgent.ReportClusterAccessTask:input_type -> clusternode.ClusterAccessReport
-	16, // 30: clusternode.NodeAgent.Enroll:input_type -> clusternode.EnrollRequest
-	27, // 31: clusternode.NodeAgent.Register:input_type -> clusternode.RegisterRequest
-	29, // 32: clusternode.NodeAgent.GetAssignment:input_type -> clusternode.GetAssignmentRequest
-	41, // 33: clusternode.NodeAgent.Report:input_type -> clusternode.ReportRequest
-	22, // 34: clusternode.NodeAgent.GetSnapshotTask:input_type -> clusternode.GetSnapshotTaskRequest
-	24, // 35: clusternode.NodeAgent.ReportSnapshot:input_type -> clusternode.ReportSnapshotRequest
-	18, // 36: clusternode.NodeAgent.GetNetwork:input_type -> clusternode.GetNetworkRequest
-	9,  // 37: clusternode.NodeAgent.ReportLoadBalancerServices:input_type -> clusternode.LoadBalancerServiceSnapshot
-	6,  // 38: clusternode.NodeAgent.IssueNodeLoadBalancerCertificate:input_type -> clusternode.NodeLoadBalancerCertificateRequest
-	7,  // 39: clusternode.NodeAgent.IssueEdgeLoadBalancerCertificate:input_type -> clusternode.EdgeLoadBalancerCertificateRequest
-	13, // 40: clusternode.NodeAgent.GetLoadBalancerAddresses:input_type -> clusternode.LoadBalancerAddressRequest
-	3,  // 41: clusternode.NodeAgent.GetClusterAccessTask:output_type -> clusternode.ClusterAccessTask
-	5,  // 42: clusternode.NodeAgent.ReportClusterAccessTask:output_type -> clusternode.ClusterAccessReceipt
-	17, // 43: clusternode.NodeAgent.Enroll:output_type -> clusternode.EnrollResponse
-	28, // 44: clusternode.NodeAgent.Register:output_type -> clusternode.RegisterResponse
-	35, // 45: clusternode.NodeAgent.GetAssignment:output_type -> clusternode.Assignment
-	43, // 46: clusternode.NodeAgent.Report:output_type -> clusternode.ReportResponse
-	23, // 47: clusternode.NodeAgent.GetSnapshotTask:output_type -> clusternode.SnapshotTask
-	25, // 48: clusternode.NodeAgent.ReportSnapshot:output_type -> clusternode.ReportSnapshotResponse
-	19, // 49: clusternode.NodeAgent.GetNetwork:output_type -> clusternode.NetworkConfig
-	12, // 50: clusternode.NodeAgent.ReportLoadBalancerServices:output_type -> clusternode.LoadBalancerServiceReceipt
-	8,  // 51: clusternode.NodeAgent.IssueNodeLoadBalancerCertificate:output_type -> clusternode.LoadBalancerCertificate
-	8,  // 52: clusternode.NodeAgent.IssueEdgeLoadBalancerCertificate:output_type -> clusternode.LoadBalancerCertificate
-	14, // 53: clusternode.NodeAgent.GetLoadBalancerAddresses:output_type -> clusternode.LoadBalancerAddressList
-	41, // [41:54] is the sub-list for method output_type
-	28, // [28:41] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	47, // 8: clusternode.WorkerAction.labels:type_name -> clusternode.WorkerAction.LabelsEntry
+	33, // 9: clusternode.WorkerAction.taints:type_name -> clusternode.NodeTaint
+	33, // 10: clusternode.WorkerAction.previous_taints:type_name -> clusternode.NodeTaint
+	34, // 11: clusternode.InstallPlan.worker_actions:type_name -> clusternode.WorkerAction
+	33, // 12: clusternode.InstallPlan.taints:type_name -> clusternode.NodeTaint
+	30, // 13: clusternode.InstallPlan.k3s_binary:type_name -> clusternode.Artifact
+	30, // 14: clusternode.InstallPlan.k3s_airgap_images:type_name -> clusternode.Artifact
+	30, // 15: clusternode.InstallPlan.cilium_chart:type_name -> clusternode.Artifact
+	30, // 16: clusternode.InstallPlan.etcd_archive:type_name -> clusternode.Artifact
+	31, // 17: clusternode.InstallPlan.components:type_name -> clusternode.Component
+	32, // 18: clusternode.InstallPlan.node_pools:type_name -> clusternode.NodePool
+	48, // 19: clusternode.InstallPlan.labels:type_name -> clusternode.InstallPlan.LabelsEntry
+	36, // 20: clusternode.InstallPlan.telemetry:type_name -> clusternode.TelemetryConfig
+	46, // 21: clusternode.InstallPlan.storage:type_name -> clusternode.StorageConfig
+	0,  // 22: clusternode.Assignment.action:type_name -> clusternode.Assignment.Action
+	35, // 23: clusternode.Assignment.plan:type_name -> clusternode.InstallPlan
+	38, // 24: clusternode.Health.etcd_members:type_name -> clusternode.EtcdMember
+	42, // 25: clusternode.Health.wireguard_peers:type_name -> clusternode.WireGuardPeerStatus
+	40, // 26: clusternode.Health.host:type_name -> clusternode.HostHealth
+	41, // 27: clusternode.HostHealth.filesystems:type_name -> clusternode.FilesystemHealth
+	39, // 28: clusternode.ReportRequest.health:type_name -> clusternode.Health
+	44, // 29: clusternode.ReportRequest.components:type_name -> clusternode.ComponentStatus
+	49, // 30: clusternode.StorageConfig.secret_data:type_name -> clusternode.StorageConfig.SecretDataEntry
+	50, // 31: clusternode.StorageConfig.parameters:type_name -> clusternode.StorageConfig.ParametersEntry
+	51, // 32: clusternode.StorageConfig.node_secret_data:type_name -> clusternode.StorageConfig.NodeSecretDataEntry
+	1,  // 33: clusternode.NodeAgent.GetClusterAccessTask:input_type -> clusternode.GetClusterAccessTaskRequest
+	4,  // 34: clusternode.NodeAgent.ReportClusterAccessTask:input_type -> clusternode.ClusterAccessReport
+	16, // 35: clusternode.NodeAgent.Enroll:input_type -> clusternode.EnrollRequest
+	27, // 36: clusternode.NodeAgent.Register:input_type -> clusternode.RegisterRequest
+	29, // 37: clusternode.NodeAgent.GetAssignment:input_type -> clusternode.GetAssignmentRequest
+	43, // 38: clusternode.NodeAgent.Report:input_type -> clusternode.ReportRequest
+	22, // 39: clusternode.NodeAgent.GetSnapshotTask:input_type -> clusternode.GetSnapshotTaskRequest
+	24, // 40: clusternode.NodeAgent.ReportSnapshot:input_type -> clusternode.ReportSnapshotRequest
+	18, // 41: clusternode.NodeAgent.GetNetwork:input_type -> clusternode.GetNetworkRequest
+	9,  // 42: clusternode.NodeAgent.ReportLoadBalancerServices:input_type -> clusternode.LoadBalancerServiceSnapshot
+	6,  // 43: clusternode.NodeAgent.IssueNodeLoadBalancerCertificate:input_type -> clusternode.NodeLoadBalancerCertificateRequest
+	7,  // 44: clusternode.NodeAgent.IssueEdgeLoadBalancerCertificate:input_type -> clusternode.EdgeLoadBalancerCertificateRequest
+	13, // 45: clusternode.NodeAgent.GetLoadBalancerAddresses:input_type -> clusternode.LoadBalancerAddressRequest
+	3,  // 46: clusternode.NodeAgent.GetClusterAccessTask:output_type -> clusternode.ClusterAccessTask
+	5,  // 47: clusternode.NodeAgent.ReportClusterAccessTask:output_type -> clusternode.ClusterAccessReceipt
+	17, // 48: clusternode.NodeAgent.Enroll:output_type -> clusternode.EnrollResponse
+	28, // 49: clusternode.NodeAgent.Register:output_type -> clusternode.RegisterResponse
+	37, // 50: clusternode.NodeAgent.GetAssignment:output_type -> clusternode.Assignment
+	45, // 51: clusternode.NodeAgent.Report:output_type -> clusternode.ReportResponse
+	23, // 52: clusternode.NodeAgent.GetSnapshotTask:output_type -> clusternode.SnapshotTask
+	25, // 53: clusternode.NodeAgent.ReportSnapshot:output_type -> clusternode.ReportSnapshotResponse
+	19, // 54: clusternode.NodeAgent.GetNetwork:output_type -> clusternode.NetworkConfig
+	12, // 55: clusternode.NodeAgent.ReportLoadBalancerServices:output_type -> clusternode.LoadBalancerServiceReceipt
+	8,  // 56: clusternode.NodeAgent.IssueNodeLoadBalancerCertificate:output_type -> clusternode.LoadBalancerCertificate
+	8,  // 57: clusternode.NodeAgent.IssueEdgeLoadBalancerCertificate:output_type -> clusternode.LoadBalancerCertificate
+	14, // 58: clusternode.NodeAgent.GetLoadBalancerAddresses:output_type -> clusternode.LoadBalancerAddressList
+	46, // [46:59] is the sub-list for method output_type
+	33, // [33:46] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_node_proto_init() }
@@ -3639,15 +3871,15 @@ func file_node_proto_init() {
 	if File_node_proto != nil {
 		return
 	}
-	file_node_proto_msgTypes[37].OneofWrappers = []any{}
-	file_node_proto_msgTypes[38].OneofWrappers = []any{}
+	file_node_proto_msgTypes[39].OneofWrappers = []any{}
+	file_node_proto_msgTypes[40].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_node_proto_rawDesc), len(file_node_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   48,
+			NumMessages:   51,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

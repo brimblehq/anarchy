@@ -31,6 +31,7 @@ type NodeInstaller interface {
 }
 
 type Worker struct {
+	MaintainWorkers                 func(context.Context, *nodepb.InstallPlan) error
 	OnHeartbeat                     func()
 	OnIdle                          func() error
 	Prepare                         func(context.Context) error
@@ -108,7 +109,8 @@ func (w Worker) Run(ctx context.Context) (result error) {
 			return fmt.Errorf("unknown assignment action")
 		}
 		if plan != nil {
-			if plan.GetPhase() != "components" && (plan.GetPhase() != "install" || w.NodeInstaller == nil) {
+			maintenance := plan.GetPhase() == "pool-drain" || plan.GetPhase() == "pool-configure" || plan.GetPhase() == "pool-rollback"
+			if !maintenance && plan.GetPhase() != "components" && (plan.GetPhase() != "install" || w.NodeInstaller == nil) {
 				return fmt.Errorf("UNIMPLEMENTED: node components cannot execute %q; the node installer must finish first", plan.GetPhase())
 			}
 			if plan.GetAssignmentId() == "" {
@@ -128,7 +130,13 @@ func (w Worker) Run(ctx context.Context) (result error) {
 				if !accepted {
 					continue
 				}
-				if plan.GetPhase() == "install" {
+				if maintenance {
+					if w.MaintainWorkers == nil {
+						workErr = fmt.Errorf("worker maintenance executor is unavailable")
+					} else {
+						workErr = w.owned(ctx, plan, func(ctx context.Context) error { return w.MaintainWorkers(ctx, plan) })
+					}
+				} else if plan.GetPhase() == "install" {
 					health, workErr = w.install(ctx, plan)
 				} else {
 					observed, workErr = w.apply(ctx, plan)
@@ -145,7 +153,7 @@ func (w Worker) Run(ctx context.Context) (result error) {
 				if health == nil || !health.GetReady() || health.GetK3SVersion() != plan.GetK3SVersion() {
 					state, detail = "failed", "assigned node version and readiness have not been verified"
 				}
-			} else if !allReady(plan, observed) {
+			} else if !maintenance && !allReady(plan, observed) {
 				state, detail = "failed", "a managed component is missing, unpinned or not ready"
 			}
 			if workErr != nil {
