@@ -7,9 +7,12 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/brimblehq/anarchy/internal/clusteregress"
+	"github.com/brimblehq/anarchy/internal/egresspb"
 	"github.com/brimblehq/anarchy/internal/nodeaccess"
 	"github.com/brimblehq/anarchy/internal/nodeagent"
 	"github.com/brimblehq/anarchy/internal/nodecomponents"
@@ -28,7 +31,7 @@ import (
 
 func newNodeInstallCmd() *cobra.Command {
 	var role, address, tokenFile, joinTokenFile, caFile, observabilityFile, scalingFile, wireguardEndpoint string
-	var byo, dedicated, reportLoadBalancers bool
+	var byo, dedicated, reportLoadBalancers, appEgress bool
 	var timeout time.Duration
 	cmd := &cobra.Command{Use: "install", Short: "Register and install an assigned k3s node", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if runtime.GOOS != "linux" || os.Geteuid() != 0 {
@@ -89,6 +92,30 @@ func newNodeInstallCmd() *cobra.Command {
 		defer func() { _ = conn.Close() }()
 		client := nodepb.NewNodeAgentClient(conn)
 		network.Agent = client
+		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
+		var egressOnce sync.Once
+		if !byo {
+			egressOnce.Do(func() {
+				go func() {
+					for cmd.Context().Err() == nil {
+						name, err := os.Hostname()
+						if err == nil {
+							err = clusteregress.RunControl(cmd.Context(), egresspb.NewEgressNodeClient(conn), strings.ToLower(strings.TrimSpace(name)), kubectl, logf)
+						}
+						if err != nil && cmd.Context().Err() == nil {
+							logf("cluster egress reconciliation failed; node installation continues: %v", err)
+						}
+						timer := time.NewTimer(30 * time.Second)
+						select {
+						case <-cmd.Context().Done():
+							timer.Stop()
+							return
+						case <-timer.C:
+						}
+					}
+				}()
+			})
+		}
 		registrationCtx, cancel := context.WithTimeout(cmd.Context(), 15*time.Minute)
 		warnings, err := nodeinstall.Register(registrationCtx, client, nodeinstall.LocalProbe{}, options, version)
 		cancel()
@@ -98,8 +125,7 @@ func newNodeInstallCmd() *cobra.Command {
 		for _, warning := range warnings {
 			fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", warning)
 		}
-		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options, Peers: network}
-		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
+		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options, Peers: network, AppEgress: appEgress}
 		manager := nodecomponents.RuntimeComponents{DNS: nodecomponents.Manager{Kubectl: kubectl}, Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry}, Scaling: nodescaling.Manager{Kubectl: kubectl, Config: scaling}, Storage: nodestorage.Manager{Kubectl: kubectl}}
 		// Control planes also take the encrypted etcd snapshots the cluster service schedules (BRI-792).
 		snapshots, stopSnapshots := context.WithCancel(cmd.Context())
@@ -140,6 +166,7 @@ func newNodeInstallCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&byo, "bring-your-own", false, "Own machine: do not require cloud-init/provider identity (node token still required)")
 	cmd.Flags().BoolVar(&dedicated, "require-virtualization", false, "Check virtualization support on dedicated hosts")
 	cmd.Flags().BoolVar(&reportLoadBalancers, "report-load-balancer-services", false, "Report Kubernetes LoadBalancer service inventory from control planes")
+	cmd.Flags().BoolVar(&appEgress, "application-egress", false, "Explicitly enable the qualified Cilium application egress profile")
 	cmd.Flags().StringVar(&wireguardEndpoint, "wireguard-endpoint", "", "Bring-your-own: host:port other nodes reach this machine's WireGuard on (UDP); default this machine's primary address and port 51820")
 	cmd.Flags().DurationVar(&timeout, "install-timeout", 15*time.Minute, "Time limit for an assigned installation")
 	cmd.Flags().StringVar(&observabilityFile, "observability-config", "", "Private file with external telemetry endpoints and credential file paths")

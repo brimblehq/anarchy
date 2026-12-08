@@ -25,12 +25,15 @@ type CommandRunner interface {
 type LocalRunner struct{}
 
 type Installer struct {
-	Files    Files
-	Probe    Probe
-	Commands CommandRunner
-	Fetcher  Fetcher
-	Options  Options
-	Poll     time.Duration
+	// AppEgress is explicit opt-in; ordinary managed and BYO installs retain
+	// their baseline Cilium and systemd configuration.
+	AppEgress bool
+	Files     Files
+	Probe     Probe
+	Commands  CommandRunner
+	Fetcher   Fetcher
+	Options   Options
+	Poll      time.Duration
 	// Peers reports what this node's WireGuard sees of the other nodes, sent with every health report.
 	Peers PeerReporter
 }
@@ -41,6 +44,7 @@ type PeerReporter interface {
 }
 
 type installation struct {
+	AppEgress bool `json:"appEgress,omitempty"`
 	InstallRecord
 	ConfigHash  string `json:"configHash"`
 	BinaryHash  string `json:"binaryHash"`
@@ -65,6 +69,7 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 	}
 	configHash := sha256.Sum256(config)
 	intent := installation{InstallRecord: InstallRecord{Owner: "brimble-node-installer-v1", Role: i.Options.Role, ClusterID: plan.GetClusterId(), NodeName: plan.GetNodeName(), K3sVersion: plan.GetK3SVersion()}, ConfigHash: hex.EncodeToString(configHash[:]), BinaryHash: plan.GetK3SBinary().GetSha256(), ImagesHash: plan.GetK3SAirgapImages().GetSha256(), EtcdHash: plan.GetEtcdArchive().GetSha256(), CiliumHash: plan.GetCiliumChart().GetSha256(), PodCIDR: plan.GetPodCidr(), ServiceCIDR: plan.GetServiceCidr(), CiliumMTU: plan.GetCiliumMtu()}
+	intent.AppEgress = i.AppEgress
 	if old, err := os.ReadFile(i.Files.Path(IntentPath)); err == nil {
 		var existing installation
 		if json.Unmarshal(old, &existing) != nil || existing != intent {
@@ -126,9 +131,29 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		if err := checkChart(chart, "cilium", plan.GetCiliumVersion()); err != nil {
 			return nil, err
 		}
-		cilium, err = CiliumManifest(plan, chart)
+		enabled := i.AppEgress
+		if marker, markerErr := os.ReadFile(i.Files.Path(AppEgressMarker)); markerErr == nil {
+			if string(marker) != "enabled\n" {
+				return nil, fmt.Errorf("invalid persisted application egress opt-in")
+			}
+			enabled = true
+		} else if !errors.Is(markerErr, os.ErrNotExist) {
+			return nil, markerErr
+		}
+		cilium, err = CiliumEgressManifest(plan, chart, enabled)
 		if err != nil {
 			return nil, err
+		}
+		if marker, markerErr := os.ReadFile(i.Files.Path(EgressHostRoutingMarker)); markerErr == nil {
+			if string(marker) != "enabled\n" {
+				return nil, fmt.Errorf("invalid persisted egress host-routing opt-in")
+			}
+			cilium, err = CiliumHostRoutingManifest(cilium)
+			if err != nil {
+				return nil, err
+			}
+		} else if !errors.Is(markerErr, os.ErrNotExist) {
+			return nil, markerErr
 		}
 	}
 	if err := ctx.Err(); err != nil {
