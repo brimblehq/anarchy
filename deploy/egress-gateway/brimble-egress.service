@@ -1,0 +1,28 @@
+[Unit]
+Description=Brimble leased outgoing gateway policy
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+UMask=0077
+StateDirectory=brimble/egress-gateway
+StateDirectoryMode=0700
+EnvironmentFile=/etc/brimble/egress/gateway.env
+ExecStart=/usr/local/bin/brimble node egress gateway-agent --gateway-id ${BRIMBLE_EGRESS_GATEWAY_ID} --service-address ${BRIMBLE_EGRESS_SERVICE_ADDRESS} --token-file /etc/brimble/egress/gateway.token --ca-file /etc/brimble/egress/control-ca.pem
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/brimble/egress-gateway
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
