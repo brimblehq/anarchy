@@ -136,7 +136,10 @@ message EnrollResponse {
   string pool = 5;
 }
 
-message GetNetworkRequest {}
+message GetNetworkRequest {
+  // What this agent supports, e.g. "peer-rules". Brimble access hubs are only sent to agents that apply peer rules.
+  repeated string capabilities = 1;
+}
 
 message NetworkConfig {
   reserved 1;
@@ -151,6 +154,15 @@ message NetworkConfig {
   // The public IPs of the Brimble load balancer machines serving this cluster: the only sources that may open the
   // node's load balancer listener (TCP 10443) on any interface. Empty: nothing may.
   repeated string load_balancer_sources = 7;
+  // Narrower rules for single WireGuard sources, such as Brimble's private API access hubs. Apply them before
+  // allowed_ports: the source may open only these ports, and everything else it sends on wg0 is dropped.
+  repeated PeerRule peer_rules = 8;
+}
+
+message PeerRule {
+  // A single private address on the WireGuard network.
+  string source = 1;
+  repeated PortRange ports = 2;
 }
 
 message PortRange {

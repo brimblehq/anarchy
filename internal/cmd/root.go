@@ -110,7 +110,7 @@ Inside a linked directory, commands default to the linked project, so
 		newDeployCmd(), newStatusCmd(), newOpenCmd(), newLogCmd(), newSSHCmd(),
 	)
 	add(groupManage,
-		newProjectCmd(), newDatabaseCmd(), newConfigCmd(), newEnvCmd(), newDomainCmd(), newEnvironmentCmd(),
+		newProjectCmd(), newDatabaseCmd(), newClusterCmd(), newConfigCmd(), newEnvCmd(), newDomainCmd(), newEnvironmentCmd(),
 		newTeamCmd(), newMetaCmd(), newAuthCmd(), newUpgradeCmd(), newCICmd(), newNodeCmd(),
 	)
 	root.SetHelpCommandGroupID(groupManage)

@@ -34,8 +34,8 @@ var ipv6Enabled = func() bool {
 
 // applyFirewall replaces the chain's rules in one iptables-restore, so there is never a moment with half of them, and
 // sends wg0's traffic through it.
-func (m Manager) applyFirewall(ctx context.Context, ports []*nodepb.PortRange) error {
-	if _, err := m.Commands.Run(ctx, firewallRules(ports), "iptables-restore", "-w", "--noflush"); err != nil {
+func (m Manager) applyFirewall(ctx context.Context, ports []*nodepb.PortRange, peers []*nodepb.PeerRule) error {
+	if _, err := m.Commands.Run(ctx, firewallRulesWithPeers(ports, peers), "iptables-restore", "-w", "--noflush"); err != nil {
 		return fmt.Errorf("apply the %s firewall: %w", Interface, err)
 	}
 	return m.ensureJump(ctx, "iptables", "-i", Interface, "-j", Chain)
@@ -115,18 +115,53 @@ func checkSources(sources []string) error {
 // firewallRules accepts replies to this node's own connections, ping (Cilium's health checks use it) and the allowed
 // ports, and drops the rest. Ports must have passed checkPorts.
 func firewallRules(ports []*nodepb.PortRange) []byte {
+	return firewallRulesWithPeers(ports, nil)
+}
+
+// firewallRulesWithPeers puts each peer rule before everything but replies: its source may open only its own ports,
+// and the rest of what it sends is dropped, so the generic allowed ports never apply to it. Rules must have passed
+// checkPeerRules.
+func firewallRulesWithPeers(ports []*nodepb.PortRange, peers []*nodepb.PeerRule) []byte {
 	lines := []string{
 		"*filter",
 		":" + Chain + " - [0:0]",
 		"-F " + Chain,
 		"-A " + Chain + " -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT",
-		"-A " + Chain + " -p icmp -j ACCEPT",
 	}
+	for _, peer := range peers {
+		source := netip.PrefixFrom(netip.MustParseAddr(peer.GetSource()), 32)
+		for _, allowed := range peer.GetPorts() {
+			lines = append(lines, fmt.Sprintf("-A %s -s %s -p %s --dport %d:%d -j ACCEPT", Chain, source, allowed.GetProtocol(), allowed.GetFirst(), allowed.GetLast()))
+		}
+		lines = append(lines, fmt.Sprintf("-A %s -s %s -j DROP", Chain, source))
+	}
+	lines = append(lines, "-A "+Chain+" -p icmp -j ACCEPT")
 	for _, allowed := range ports {
 		lines = append(lines, fmt.Sprintf("-A %s -p %s --dport %d:%d -j ACCEPT", Chain, allowed.GetProtocol(), allowed.GetFirst(), allowed.GetLast()))
 	}
 	lines = append(lines, "-A "+Chain+" -j DROP", "COMMIT", "")
 	return []byte(strings.Join(lines, "\n"))
+}
+
+// maxPeerRules bounds what the cluster service may send; Brimble uses one rule per access hub.
+const maxPeerRules = 16
+
+// checkPeerRules refuses anything but a single IPv4 address inside this node's WireGuard network with plain port
+// ranges, so nothing else reaches iptables-restore.
+func checkPeerRules(rules []*nodepb.PeerRule, network netip.Prefix) error {
+	if len(rules) > maxPeerRules {
+		return fmt.Errorf("at most %d peer rules", maxPeerRules)
+	}
+	for _, rule := range rules {
+		source, err := netip.ParseAddr(rule.GetSource())
+		if err != nil || !source.Is4() || source.String() != rule.GetSource() || !network.Contains(source) {
+			return errors.New("a peer rule's source must be one address on the WireGuard network")
+		}
+		if err := checkPorts(rule.GetPorts()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // checkPorts refuses anything that isn't a plain TCP or UDP port range, so nothing else reaches iptables-restore.
