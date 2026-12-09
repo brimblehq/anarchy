@@ -141,11 +141,12 @@ func TestApplyCreatesTheInterfaceAndKeepsTheKeyOffTheCommandLine(t *testing.T) {
 		"ip link show dev wg0",
 		"ip link add dev wg0 type wireguard",
 		"ip address replace 100.96.0.2/16 dev wg0",
-		"wg syncconf wg0 /dev/stdin",
-		"ip link set dev wg0 mtu 1420 up",
+		// The firewall goes in before the peers: a peer that comes with a peer rule is never on wg0 without it.
 		"iptables-restore -w --noflush",
 		"iptables -w -C INPUT -i wg0 -j BRIMBLE-WG0",
 		"iptables -w -I INPUT 1 -i wg0 -j BRIMBLE-WG0",
+		"wg syncconf wg0 /dev/stdin",
+		"ip link set dev wg0 mtu 1420 up",
 		"iptables-restore -w --noflush",
 		"iptables -w -C INPUT -p tcp --dport 10443 -j BRIMBLE-LB",
 		"iptables -w -I INPUT 1 -p tcp --dport 10443 -j BRIMBLE-LB",
@@ -158,7 +159,12 @@ func TestApplyCreatesTheInterfaceAndKeepsTheKeyOffTheCommandLine(t *testing.T) {
 	}
 	stored, _ := os.ReadFile(filepath.Join(manager.Dir, keyFile))
 	private := strings.TrimSpace(string(stored))
-	conf := m.calls[5].input
+	var conf string
+	for _, c := range m.calls {
+		if c.name == "wg" && len(c.args) > 0 && c.args[0] == "syncconf" {
+			conf = c.input
+		}
+	}
 	for _, line := range []string{"PrivateKey = " + private, "ListenPort = 51820", "PublicKey = " + peerKey, "Endpoint = 203.0.113.10:51820", "AllowedIPs = 100.96.0.1/32", "PersistentKeepalive = 25"} {
 		if !strings.Contains(conf, line) {
 			t.Fatalf("configuration lacks %q:\n%s", line, conf)
