@@ -140,7 +140,14 @@ func BuildConfig(plan *nodepb.InstallPlan) ([]byte, error) {
 		config["etcd-snapshot-schedule-cron"] = "0 */6 * * *"
 		config["etcd-snapshot-retention"] = 8
 		config["etcd-expose-metrics"] = true
-		config["kube-apiserver-arg"] = []string{"audit-policy-file=/var/lib/rancher/k3s/server/audit-policy.yaml", "audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log", "audit-log-maxage=30", "audit-log-maxbackup=10", "audit-log-maxsize=100"}
+		apiserver := []string{"audit-policy-file=/var/lib/rancher/k3s/server/audit-policy.yaml", "audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log", "audit-log-maxage=30", "audit-log-maxbackup=10", "audit-log-maxsize=100"}
+		if supported, gate := staticAdmission(plan.GetKubernetesVersion()); supported {
+			apiserver = append(apiserver, "admission-control-config-file="+AdmissionConfigPath)
+			if gate {
+				apiserver = append(apiserver, "feature-gates="+staticGate+"=true")
+			}
+		}
+		config["kube-apiserver-arg"] = apiserver
 		if plan.GetDedicatedControlPlane() {
 			config["node-taint"] = []string{"CriticalAddonsOnly=true:NoExecute"}
 		}
