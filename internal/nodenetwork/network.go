@@ -43,6 +43,10 @@ const (
 	keepaliveSecs = 25
 )
 
+// Capabilities tell the cluster service what this agent applies. "peer-rules": it enforces NetworkConfig.peer_rules,
+// so it may be given Brimble's private-API access hubs as peers.
+var Capabilities = []string{"peer-rules"}
+
 var base64Key = regexp.MustCompile(`^[A-Za-z0-9+/]{43}=$`)
 
 type Agent interface {
@@ -115,7 +119,7 @@ func (m Manager) privateKey() (*ecdh.PrivateKey, error) {
 // Sync fetches the network once and applies it when it changed.
 func (m Manager) Sync(ctx context.Context, applied *string) error {
 	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
-	config, err := m.Agent.GetNetwork(callCtx, &nodepb.GetNetworkRequest{})
+	config, err := m.Agent.GetNetwork(callCtx, &nodepb.GetNetworkRequest{Capabilities: Capabilities})
 	cancel()
 	if err != nil {
 		return err
@@ -192,14 +196,15 @@ func (m Manager) Apply(ctx context.Context, config *nodepb.NetworkConfig) error 
 	if _, err := m.Commands.Run(ctx, nil, "ip", "address", "replace", address.String(), "dev", Interface); err != nil {
 		return fmt.Errorf("address %s: %w", Interface, err)
 	}
+	// Firewall first: a new peer that comes with a peer rule must never be on wg0 before its rule is.
+	if err := m.applyFirewall(ctx, config.GetAllowedPorts(), config.GetPeerRules()); err != nil {
+		return err
+	}
 	if _, err := m.Commands.Run(ctx, render(private, config), "wg", "syncconf", Interface, "/dev/stdin"); err != nil {
 		return fmt.Errorf("configure %s: %w", Interface, err)
 	}
 	if _, err := m.Commands.Run(ctx, nil, "ip", "link", "set", "dev", Interface, "mtu", strconv.Itoa(int(config.GetMtu())), "up"); err != nil {
 		return fmt.Errorf("bring up %s: %w", Interface, err)
-	}
-	if err := m.applyFirewall(ctx, config.GetAllowedPorts()); err != nil {
-		return err
 	}
 	if err := m.applyLoadBalancerFirewall(ctx, config.GetLoadBalancerSources()); err != nil {
 		return err
@@ -301,6 +306,9 @@ func checkConfig(config *nodepb.NetworkConfig) (netip.Prefix, error) {
 		return netip.Prefix{}, err
 	}
 	if err := checkSources(config.GetLoadBalancerSources()); err != nil {
+		return netip.Prefix{}, err
+	}
+	if err := checkPeerRules(config.GetPeerRules(), address.Masked()); err != nil {
 		return netip.Prefix{}, err
 	}
 	for _, peer := range config.GetPeers() {
