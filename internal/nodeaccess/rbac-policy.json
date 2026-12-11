@@ -44,7 +44,7 @@
       ],
       "validations": [
         {
-          "expression": "!variables.target.metadata.name.startsWith('brimble-') && !variables.target.metadata.name.startsWith('system:') && !(has(variables.target.metadata.labels) && 'app.kubernetes.io/managed-by' in variables.target.metadata.labels && variables.target.metadata.labels['app.kubernetes.io/managed-by'] == 'brimble')",
+          "expression": "!variables.target.metadata.name.startsWith('brimble-') && !variables.target.metadata.name.startsWith('system:') && !(has(variables.target.metadata.labels) && 'app.kubernetes.io/managed-by' in variables.target.metadata.labels && variables.target.metadata.labels['app.kubernetes.io/managed-by'] == 'brimble') && !(has(variables.target.metadata.labels) && 'kubernetes.io/bootstrapping' in variables.target.metadata.labels && variables.target.metadata.labels['kubernetes.io/bootstrapping'] == 'rbac-defaults')",
           "message": "Brimble-managed RBAC cannot be modified by customer identities"
         }
       ]

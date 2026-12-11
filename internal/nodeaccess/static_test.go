@@ -155,3 +155,70 @@ func TestNetworkGuardrailsCannotBeRemovedByCustomers(t *testing.T) {
 		t.Fatal("the guard must also be file-loaded: an API-created copy could be deleted first")
 	}
 }
+
+// D1: customer webhooks and admission policies must not reach Brimble's namespaces. The rules run on admission
+// objects, which only static policies can, so they must exist only in the static set and match only customers.
+func TestStaticPoliciesLimitWhatCustomerWebhooksCanReach(t *testing.T) {
+	fallback, err := Policies(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range fallback {
+		name := p["metadata"].(map[string]interface{})["name"].(string)
+		if name == "brimble-webhook-scope" || name == "brimble-admission-policy-scope" {
+			t.Fatalf("%s must be static only: an API-created policy is never run on admission objects", name)
+		}
+	}
+	want := map[string][]string{
+		"brimble-webhook-scope" + StaticSuffix:          {"validatingwebhookconfigurations", "mutatingwebhookconfigurations"},
+		"brimble-admission-policy-scope" + StaticSuffix: {"validatingadmissionpolicies", "mutatingadmissionpolicies"},
+	}
+	for _, dedicated := range []bool{false, true} {
+		found := map[string]bool{}
+		for _, item := range renderStatic(t, dedicated) {
+			resources, ok := want[item.Metadata.Name]
+			if !ok || item.Kind != "ValidatingAdmissionPolicy" {
+				continue
+			}
+			found[item.Metadata.Name] = true
+			raw, _ := json.Marshal(item.Spec)
+			var spec struct {
+				FailurePolicy    string `json:"failurePolicy"`
+				MatchConstraints struct {
+					ResourceRules []struct{ Operations, Resources []string }
+				} `json:"matchConstraints"`
+				MatchConditions []struct{ Expression string } `json:"matchConditions"`
+				Variables       []struct{ Name, Expression string }
+				Validations     []struct{ Expression, Message string }
+			}
+			if err := json.Unmarshal(raw, &spec); err != nil {
+				t.Fatal(err)
+			}
+			if spec.FailurePolicy != "Fail" || len(spec.MatchConstraints.ResourceRules) != 1 || !reflect.DeepEqual(spec.MatchConstraints.ResourceRules[0].Resources, resources) {
+				t.Fatalf("%s must fail closed on %v", item.Metadata.Name, resources)
+			}
+			if !reflect.DeepEqual(spec.MatchConstraints.ResourceRules[0].Operations, []string{"CREATE", "UPDATE"}) {
+				t.Fatalf("%s must check creates and updates, and leave deletes to customers", item.Metadata.Name)
+			}
+			if len(spec.MatchConditions) != 1 || spec.MatchConditions[0].Expression != customerIdentity {
+				t.Fatalf("%s must only judge customer identities, or Brimble could not install its own webhooks", item.Metadata.Name)
+			}
+			for _, ns := range nodenetguard.ExemptNamespaces {
+				if !strings.Contains(spec.Variables[0].Expression, "'"+ns+"'") {
+					t.Fatalf("%s does not protect namespace %s", item.Metadata.Name, ns)
+				}
+			}
+			for _, group := range []string{"*", "", "rbac.authorization.k8s.io", "apiextensions.k8s.io", "admissionregistration.k8s.io", "cilium.io"} {
+				if !strings.Contains(spec.Variables[1].Expression, "'"+group+"'") {
+					t.Fatalf("%s lets cluster-scoped rules reach API group %q", item.Metadata.Name, group)
+				}
+			}
+			if len(spec.Validations) != 1 || spec.Validations[0].Message != ScopeMessage || !strings.Contains(spec.Validations[0].Expression, "namespaceSelector") {
+				t.Fatalf("%s must require a namespace selector and say how to fix it", item.Metadata.Name)
+			}
+		}
+		if len(found) != len(want) {
+			t.Fatalf("dedicated=%v: want %d scope policies, got %v", dedicated, len(want), found)
+		}
+	}
+}
