@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/brimblehq/anarchy/internal/nodenetguard"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"google.golang.org/grpc"
 )
@@ -178,6 +179,30 @@ func TestInstallerChecksBeforeMutationAndRejectsBadArtifact(t *testing.T) {
 	}
 }
 
+func TestEveryServerWritesNetworkGuardrails(t *testing.T) {
+	for _, role := range []string{"server-init", "server-join"} {
+		t.Run(role, func(t *testing.T) {
+			i, p, _, _ := installerFixture(t)
+			p.Role = role
+			if role == "server-join" {
+				p.JoinUrl = "https://10.0.0.2:6443"
+				p.CiliumChart = nil
+			}
+			if _, err := i.Install(context.Background(), p); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(i.Files.Path(nodenetguard.ManifestPath))
+			if err != nil {
+				t.Fatalf("%s did not write the network rules: %v", role, err)
+			}
+			want, _ := nodenetguard.Manifest()
+			if !bytes.Equal(got, want) {
+				t.Fatal("network rules file differs from the rendered rules")
+			}
+		})
+	}
+}
+
 func TestInstallerWorkerOmitsServerFiles(t *testing.T) {
 	i, p, _, _ := installerFixture(t)
 	p.Role = "agent"
@@ -189,7 +214,7 @@ func TestInstallerWorkerOmitsServerFiles(t *testing.T) {
 	if _, err := i.Install(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/usr/local/bin/brimble-etcdctl", "/etc/systemd/system/k3s.service", "/var/lib/rancher/k3s/server/audit-policy.yaml"} {
+	for _, path := range []string{"/usr/local/bin/brimble-etcdctl", "/etc/systemd/system/k3s.service", "/var/lib/rancher/k3s/server/audit-policy.yaml", nodenetguard.ManifestPath} {
 		if _, err := os.Stat(i.Files.Path(path)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("worker installed %s", path)
 		}

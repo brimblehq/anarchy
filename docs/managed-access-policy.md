@@ -44,6 +44,22 @@ Brimble/kube namespace workloads are exempt so managed CSI, telemetry and DNS co
 
 BYO and non-dedicated/shared-node clusters do not receive these scheduling restrictions. On a shared control-plane/worker machine, a privileged workload or host mount can expose that cluster's etcd, CA keys and node-held cluster credentials. On dedicated clusters, compromise of a worker similarly exposes that worker's credentials and node plugin tokens. Cluster-scoped storage grants and network boundaries must prevent these from reaching another customer's resources.
 
+## Customer network rules
+
+Every control plane writes `/var/lib/rancher/k3s/server/manifests/brimble-network-guardrails.yaml`, which k3s applies. It holds three `CiliumClusterwideNetworkPolicy` objects for pods outside `kube-system`, `kube-public`, `kube-node-lease`, `brimble-system` and `brimble-access`:
+
+- `brimble-guard-metadata` denies egress to `169.254.169.254/32`, where providers serve first-boot data (which holds the node's credential).
+- `brimble-guard-node-ports` denies egress to every node (`host`, `remote-node`) on TCP 2379-2380 (etcd) and 10443 (load-balancer listener).
+- `brimble-allow-dns` allows egress to `kube-dns` on port 53, so a customer deny-all policy cannot break DNS.
+
+All three set `enableDefaultDeny` to false for both directions: selecting a pod adds only that rule and never switches the pod to deny-by-default. A Cilium deny wins over any allow, so customer policies cannot reopen the ports. The Kubernetes API (6443, reached through the `kubernetes` Service and matched after translation) and the kubelet (10250) stay open.
+
+The file-loaded and API-copy policy `brimble-network-guardrails` stops customer identities creating, changing or deleting `CiliumClusterwideNetworkPolicy` objects named `brimble-*` and any `*.cilium.io` CustomResourceDefinition (deleting the CRD would remove every cluster-wide policy).
+
+Limit: pods with `hostNetwork` are the node and are not covered; customers who run them already have root on their workers.
+
+`brimble node verify-network --guardrails` proves the rules from a disposable customer namespace. Each blocked target is first reached from a host-network pod on a control plane; a target the node itself cannot reach is reported as not proven (etcd must always be reachable). It also checks that the Kubernetes API still works, then that DNS survives a customer deny-all egress policy whose enforcement is proven first. The image needs BusyBox `nc` with `-z` and `nslookup`. Not yet run on a real cluster.
+
 ## Remaining isolation limits
 
 Customers retain admission-object permissions for their tools. Where the file-loaded policies are active, customers cannot remove Brimble's policies, and webhooks are not called on admission objects, so they cannot block policy changes. Where only the fallback runs, customers can delete Brimble's API-managed policies until the caretaker restores them. In both cases a customer webhook can still alter or block other requests affecting managed components (for example Pods in `brimble-*` namespaces); a file-loaded rule that refuses webhook configurations not excluding `kube-*`/`brimble-*` namespaces is follow-up work. Never describe this implementation as preventing every route to control-plane root.

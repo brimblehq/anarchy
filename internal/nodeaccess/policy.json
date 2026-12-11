@@ -54,6 +54,77 @@
           "Deny"
         ]
       }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-network-guardrails"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                "cilium.io"
+              ],
+              "apiVersions": [
+                "*"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "resources": [
+                "ciliumclusterwidenetworkpolicies"
+              ]
+            },
+            {
+              "apiGroups": [
+                "apiextensions.k8s.io"
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "resources": [
+                "customresourcedefinitions"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "member-identity",
+            "expression": "request.userInfo.username.startsWith('system:serviceaccount:brimble-access:member-') || (request.userInfo.username.startsWith('system:serviceaccount:') && !request.userInfo.username.startsWith('system:serviceaccount:brimble-') && !request.userInfo.username.startsWith('system:serviceaccount:kube-'))"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "request.resource.group == 'apiextensions.k8s.io' ? !(request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name).endsWith('.cilium.io') : !(request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name).startsWith('brimble-')",
+            "message": "Brimble managed-cluster access policy denied this request"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-network-guardrails"
+      },
+      "spec": {
+        "policyName": "brimble-network-guardrails",
+        "validationActions": [
+          "Deny"
+        ]
+      }
     }
   ],
   "dedicated": [
