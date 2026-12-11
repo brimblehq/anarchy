@@ -125,6 +125,129 @@
           "Deny"
         ]
       }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-managed-crds"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                "apiextensions.k8s.io"
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "resources": [
+                "customresourcedefinitions"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "member-identity",
+            "expression": "request.userInfo.username.startsWith('system:serviceaccount:brimble-access:member-') || (request.userInfo.username.startsWith('system:serviceaccount:') && !request.userInfo.username.startsWith('system:serviceaccount:brimble-') && !request.userInfo.username.startsWith('system:serviceaccount:kube-'))"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "!(variables.group in variables.protected || variables.group.endsWith('.cilium.io') || variables.group.endsWith('.brimble.app')) && !(has(variables.target.metadata.labels) && 'app.kubernetes.io/managed-by' in variables.target.metadata.labels && variables.target.metadata.labels['app.kubernetes.io/managed-by'] == 'brimble')",
+            "message": "Brimble managed-cluster access policy denied this request"
+          }
+        ],
+        "variables": [
+          {
+            "name": "target",
+            "expression": "request.operation == 'CREATE' ? object : oldObject"
+          },
+          {
+            "name": "group",
+            "expression": "variables.target.metadata.name.substring(variables.target.metadata.name.indexOf('.') + 1)"
+          },
+          {
+            "name": "protected",
+            "expression": "['cilium.io', 'helm.cattle.io', 'k3s.cattle.io', 'snapshot.storage.k8s.io']"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-managed-crds"
+      },
+      "spec": {
+        "policyName": "brimble-managed-crds",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-service-external-ips"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE"
+              ],
+              "resources": [
+                "services"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "member-identity",
+            "expression": "request.userInfo.username.startsWith('system:serviceaccount:brimble-access:member-') || (request.userInfo.username.startsWith('system:serviceaccount:') && !request.userInfo.username.startsWith('system:serviceaccount:brimble-') && !request.userInfo.username.startsWith('system:serviceaccount:kube-'))"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "!has(object.spec.externalIPs) || size(object.spec.externalIPs) == 0",
+            "message": "Brimble managed-cluster access policy denied this request: Services may not set spec.externalIPs (CVE-2020-8554); use a LoadBalancer Service"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-service-external-ips"
+      },
+      "spec": {
+        "policyName": "brimble-service-external-ips",
+        "validationActions": [
+          "Deny"
+        ]
+      }
     }
   ],
   "dedicated": [

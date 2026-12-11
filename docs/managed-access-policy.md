@@ -60,9 +60,27 @@ Limit: pods with `hostNetwork` are the node and are not covered; customers who r
 
 `brimble node verify-network --guardrails` proves the rules from a disposable customer namespace. Each blocked target is first reached from a host-network pod on a control plane; a target the node itself cannot reach is reported as not proven (etcd must always be reachable). It also checks that the Kubernetes API still works, then that DNS survives a customer deny-all egress policy whose enforcement is proven first. The image needs BusyBox `nc` with `-z` and `nslookup`. Not yet run on a real cluster.
 
+## Customer webhooks, admission policies, CRDs and Services
+
+Customers keep admission webhooks and admission policies for their own tools (cert-manager, Istio, Kyverno), but those may not reach Brimble. Without this, a customer mutating webhook on Pods in all namespaces could add a privileged container to Cilium's pods in `kube-system`; those pods are exempt from Brimble's rules and run on control planes, so the customer would be root on every control plane. A webhook on Secrets would also read every Secret Brimble's components write.
+
+Two file-loaded rules check every customer create or update of a webhook configuration (`brimble-webhook-scope`) or admission policy (`brimble-admission-policy-scope`). Every webhook, and every policy, must:
+- have a `namespaceSelector` that keeps out every Brimble namespace (`kube-system`, `kube-public`, `kube-node-lease`, `brimble-system`, `brimble-access`): a `kubernetes.io/metadata.name` `NotIn` listing all of them, or `In` / `matchLabels` naming none of them;
+- set `scope: Namespaced` on any rule for the core, RBAC, CRD, admission, certificate, authentication, authorization, storage, Cilium or k3s API groups, or `*`. Cluster-scoped objects (Nodes, PersistentVolumes, CSRs, TokenReviews, cluster roles) have no namespace, so the selector alone does not keep webhooks away from them. Rules for other groups, such as `cert-manager.io`, are unchanged.
+
+The refusal message says what to add. These rules exist only as file-loaded policies: the API server never runs API-created policies on admission objects. Deletes are not checked. Rules for webhooks that already exist apply at their next update; until then an existing broad webhook still reaches Brimble's namespaces (see limits below).
+
+`brimble-managed-crds` (file-loaded and API copy) stops customers creating, changing or deleting CRDs in `cilium.io` (and its subgroups), `helm.cattle.io`, `k3s.cattle.io` and `snapshot.storage.k8s.io`, plus `*.brimble.app`, or any CRD labelled `app.kubernetes.io/managed-by: brimble`. Updates and deletes are judged on the stored object, so dropping the label in the same request does not help. Customers keep full rights on their own CRDs.
+
+`brimble-managed-rbac` now also protects the built-in roles labelled `kubernetes.io/bootstrapping: rbac-defaults` (`admin`, `edit`, `view`, `cluster-admin`), which customers could otherwise delete or shrink.
+
+`brimble-service-external-ips` refuses Services that set `spec.externalIPs` (CVE-2020-8554: any IP, including another tenant's, could be hijacked inside the cluster). Use a LoadBalancer Service instead.
+
+Customers hold no rights to create CertificateSigningRequests or to impersonate users outside their own namespaces, so GKE Autopilot's rules for those have nothing to block here. Revisit if the customer role ever gains them.
+
 ## Remaining isolation limits
 
-Customers retain admission-object permissions for their tools. Where the file-loaded policies are active, customers cannot remove Brimble's policies, and webhooks are not called on admission objects, so they cannot block policy changes. Where only the fallback runs, customers can delete Brimble's API-managed policies until the caretaker restores them. In both cases a customer webhook can still alter or block other requests affecting managed components (for example Pods in `brimble-*` namespaces); a file-loaded rule that refuses webhook configurations not excluding `kube-*`/`brimble-*` namespaces is follow-up work. Never describe this implementation as preventing every route to control-plane root.
+Customers retain admission-object permissions for their tools. Where the file-loaded policies are active, customers cannot remove Brimble's policies, and webhooks are not called on admission objects, so they cannot block policy changes. Where only the fallback runs, customers can delete Brimble's API-managed policies until the caretaker restores them. Where the file-loaded policies are active, new or updated customer webhooks and admission policies cannot reach Brimble's namespaces or cluster-scoped objects. A customer webhook created before these rules, or created where only the fallback runs, can still alter or block requests affecting managed components (for example Pods in `brimble-*` namespaces) until it is changed or removed; finding and reporting such webhooks is follow-up work. Never describe this implementation as preventing every route to control-plane root.
 
 The local host still holds its administrator kubeconfig and cluster credentials; these are never returned by the member-download flow. Cross-cluster containment still requires the BRI-762 worst-case review of all node-held tokens, provider/network boundaries and storage scopes. That review and a decision on the residual admission-object risk are rollout prerequisites.
 

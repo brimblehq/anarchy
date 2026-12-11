@@ -122,3 +122,33 @@ func TestDedicatedRulesCoverControllerCreatedPodsAndBindingBypass(t *testing.T) 
 		t.Fatal("dedicated-node rules applied to shared/BYO machines")
 	}
 }
+
+// D2 and CVE-2020-8554: the CRDs Brimble runs on, the built-in roles and Service externalIPs are closed to customers.
+func TestPoliciesProtectSharedCRDsBuiltInRolesAndExternalIPs(t *testing.T) {
+	for _, dedicated := range []bool{false, true} {
+		policies, err := Policies(dedicated)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expressions := map[string]string{}
+		for _, p := range policies {
+			if p["kind"] != "ValidatingAdmissionPolicy" {
+				continue
+			}
+			raw, _ := json.Marshal(p)
+			expressions[p["metadata"].(map[string]interface{})["name"].(string)] = string(raw)
+		}
+		crds := expressions["brimble-managed-crds"]
+		for _, group := range []string{"cilium.io", "helm.cattle.io", "k3s.cattle.io", "snapshot.storage.k8s.io", ".brimble.app", "app.kubernetes.io/managed-by", "oldObject", "DELETE"} {
+			if !strings.Contains(crds, group) {
+				t.Fatalf("dedicated=%v: CRD policy is missing %q", dedicated, group)
+			}
+		}
+		if !strings.Contains(expressions["brimble-managed-rbac"], "rbac-defaults") {
+			t.Fatalf("dedicated=%v: built-in roles (admin, edit, view, cluster-admin) are not protected", dedicated)
+		}
+		if !strings.Contains(expressions["brimble-service-external-ips"], "externalIPs") {
+			t.Fatalf("dedicated=%v: Services may still set externalIPs", dedicated)
+		}
+	}
+}
