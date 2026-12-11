@@ -78,11 +78,8 @@ func newNodeInstallCmd() *cobra.Command {
 			return err
 		}
 		options.Role = nodeinstall.Role(role)
-		token, err := nodecomponents.ReadToken(tokenFile)
-		if err != nil {
-			return err
-		}
-		conn, err := nodecomponents.Connect(address, token, caFile)
+		// Every call reads the token file again if it changed, so the token Register swaps in is used at once.
+		conn, err := nodecomponents.ConnectFile(address, tokenFile, caFile, logf)
 		if err != nil {
 			return err
 		}
@@ -90,7 +87,8 @@ func newNodeInstallCmd() *cobra.Command {
 		client := nodepb.NewNodeAgentClient(conn)
 		network.Agent = client
 		registrationCtx, cancel := context.WithTimeout(cmd.Context(), 15*time.Minute)
-		warnings, err := nodeinstall.Register(registrationCtx, client, nodeinstall.LocalProbe{}, options, version)
+		replace := func(token string) error { return nodeenroll.ReplaceToken(tokenFile, token) }
+		warnings, err := nodeinstall.Register(registrationCtx, client, nodeinstall.LocalProbe{}, options, version, replace)
 		cancel()
 		if err != nil {
 			return err

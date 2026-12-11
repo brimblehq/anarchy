@@ -1644,8 +1644,11 @@ type RegisterRequest struct {
 	// host:port other nodes can reach this machine's WireGuard on (UDP). Bring-your-own machines only: a machine Core
 	// created is reached on the public IP Core recorded.
 	WireguardEndpoint string `protobuf:"bytes,6,opt,name=wireguard_endpoint,json=wireguardEndpoint,proto3" json:"wireguard_endpoint,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// The agent can replace its first-boot token: it saves machine_token from the reply over its token file and uses
+	// only that from then on. Older agents leave it false and keep the first-boot token.
+	RotateToken   bool `protobuf:"varint,7,opt,name=rotate_token,json=rotateToken,proto3" json:"rotate_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RegisterRequest) Reset() {
@@ -1720,12 +1723,22 @@ func (x *RegisterRequest) GetWireguardEndpoint() string {
 	return ""
 }
 
+func (x *RegisterRequest) GetRotateToken() bool {
+	if x != nil {
+		return x.RotateToken
+	}
+	return false
+}
+
 type RegisterResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	ClusterId string                 `protobuf:"bytes,1,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
 	MachineId string                 `protobuf:"bytes,2,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	// Problems the machine can still run with, for the installer to show, e.g. a private WireGuard endpoint.
-	Warnings      []string `protobuf:"bytes,3,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	Warnings []string `protobuf:"bytes,3,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	// Set when the first-boot token was replaced: save it, then use it for every call. The first-boot token keeps
+	// working for Register only, until the first call made with this one.
+	MachineToken  string `protobuf:"bytes,4,opt,name=machine_token,json=machineToken,proto3" json:"machine_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1779,6 +1792,13 @@ func (x *RegisterResponse) GetWarnings() []string {
 		return x.Warnings
 	}
 	return nil
+}
+
+func (x *RegisterResponse) GetMachineToken() string {
+	if x != nil {
+		return x.MachineToken
+	}
+	return ""
 }
 
 type GetAssignmentRequest struct {
@@ -3312,7 +3332,7 @@ const file_node_proto_rawDesc = "" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\"?\n" +
 	"\tPreflight\x12\x16\n" +
 	"\x06passed\x18\x01 \x01(\bR\x06passed\x12\x1a\n" +
-	"\bfailures\x18\x02 \x03(\tR\bfailures\"\xfa\x01\n" +
+	"\bfailures\x18\x02 \x03(\tR\bfailures\"\x9d\x02\n" +
 	"\x0fRegisterRequest\x12\x1b\n" +
 	"\tnode_name\x18\x01 \x01(\tR\bnodeName\x12\x12\n" +
 	"\x04arch\x18\x02 \x01(\tR\x04arch\x12\x1f\n" +
@@ -3320,13 +3340,15 @@ const file_node_proto_rawDesc = "" +
 	"cliVersion\x124\n" +
 	"\tpreflight\x18\x04 \x01(\v2\x16.clusternode.PreflightR\tpreflight\x120\n" +
 	"\x14wireguard_public_key\x18\x05 \x01(\tR\x12wireguardPublicKey\x12-\n" +
-	"\x12wireguard_endpoint\x18\x06 \x01(\tR\x11wireguardEndpoint\"l\n" +
+	"\x12wireguard_endpoint\x18\x06 \x01(\tR\x11wireguardEndpoint\x12!\n" +
+	"\frotate_token\x18\a \x01(\bR\vrotateToken\"\x91\x01\n" +
 	"\x10RegisterResponse\x12\x1d\n" +
 	"\n" +
 	"cluster_id\x18\x01 \x01(\tR\tclusterId\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x02 \x01(\tR\tmachineId\x12\x1a\n" +
-	"\bwarnings\x18\x03 \x03(\tR\bwarnings\"\x16\n" +
+	"\bwarnings\x18\x03 \x03(\tR\bwarnings\x12#\n" +
+	"\rmachine_token\x18\x04 \x01(\tR\fmachineToken\"\x16\n" +
 	"\x14GetAssignmentRequest\"4\n" +
 	"\bArtifact\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n" +

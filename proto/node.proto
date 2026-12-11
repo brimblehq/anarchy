@@ -217,6 +217,9 @@ message RegisterRequest {
   // host:port other nodes can reach this machine's WireGuard on (UDP). Bring-your-own machines only: a machine Core
   // created is reached on the public IP Core recorded.
   string wireguard_endpoint = 6;
+  // The agent can replace its first-boot token: it saves machine_token from the reply over its token file and uses
+  // only that from then on. Older agents leave it false and keep the first-boot token.
+  bool rotate_token = 7;
 }
 
 message RegisterResponse {
@@ -224,6 +227,9 @@ message RegisterResponse {
   string machine_id = 2;
   // Problems the machine can still run with, for the installer to show, e.g. a private WireGuard endpoint.
   repeated string warnings = 3;
+  // Set when the first-boot token was replaced: save it, then use it for every call. The first-boot token keeps
+  // working for Register only, until the first call made with this one.
+  string machine_token = 4;
 }
 
 message GetAssignmentRequest {}
