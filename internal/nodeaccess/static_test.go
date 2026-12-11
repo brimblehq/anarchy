@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/brimblehq/anarchy/internal/nodenetguard"
 )
 
 type staticObject struct {
@@ -107,5 +109,49 @@ func TestAdmissionObjectPolicyOnlyGuardsBrimbleNamesFromCustomers(t *testing.T) 
 	expression := policy["validations"].([]manifest)[0]["expression"].(string)
 	if !strings.Contains(expression, "oldObject.metadata.name") || !strings.Contains(expression, "startsWith('brimble-')") {
 		t.Fatalf("unexpected guard expression %q", expression)
+	}
+}
+
+func TestNetworkGuardrailsCannotBeRemovedByCustomers(t *testing.T) {
+	for _, dedicated := range []bool{false, true} {
+		policies, err := Policies(dedicated)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var guard manifest
+		bound := false
+		for _, p := range policies {
+			name := p["metadata"].(map[string]interface{})["name"]
+			if name != "brimble-network-guardrails" {
+				continue
+			}
+			if p["kind"] == "ValidatingAdmissionPolicyBinding" {
+				bound = p["spec"].(map[string]interface{})["policyName"] == "brimble-network-guardrails"
+			} else {
+				guard = p
+			}
+		}
+		if guard == nil || !bound {
+			t.Fatalf("dedicated=%v: the network rules guard and its binding must be in the common set", dedicated)
+		}
+		raw, _ := json.Marshal(guard["spec"])
+		spec := string(raw)
+		for _, want := range []string{`"cilium.io"`, `"ciliumclusterwidenetworkpolicies"`, `"customresourcedefinitions"`, `"DELETE"`, `"UPDATE"`, "endsWith('.cilium.io')", "startsWith('brimble-')", "oldObject.metadata.name", "system:serviceaccount:brimble-access:member-"} {
+			if !strings.Contains(spec, want) {
+				t.Fatalf("guard is missing %s", want)
+			}
+		}
+	}
+	for _, p := range nodenetguard.Policies() {
+		if name := p["metadata"].(map[string]any)["name"].(string); !strings.HasPrefix(name, "brimble-") {
+			t.Fatalf("network rule %s is not covered by the brimble-* guard", name)
+		}
+	}
+	found := false
+	for _, item := range renderStatic(t, false) {
+		found = found || item.Metadata.Name == "brimble-network-guardrails"+StaticSuffix
+	}
+	if !found {
+		t.Fatal("the guard must also be file-loaded: an API-created copy could be deleted first")
 	}
 }

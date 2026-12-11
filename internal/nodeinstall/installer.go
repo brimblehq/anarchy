@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/brimblehq/anarchy/internal/nodenetguard"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 )
 
@@ -190,6 +191,15 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 			if _, err := i.Files.Write("/var/lib/rancher/k3s/server/manifests/brimble-cilium.json", cilium, 0o600); err != nil {
 				return nil, err
 			}
+		}
+		// Every server writes the network rules (not only the first), so losing the first server loses nothing.
+		// k3s applies the file and retries until Cilium's policy types exist; no restart is needed.
+		guardrails, err := nodenetguard.Manifest()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := i.Files.Write(nodenetguard.ManifestPath, guardrails, 0o600); err != nil {
+			return nil, err
 		}
 	}
 	if _, err := i.Commands.Run(ctx, nil, "systemctl", "daemon-reload"); err != nil {
