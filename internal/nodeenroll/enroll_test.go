@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/brimblehq/anarchy/internal/nodecomponents"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -127,5 +128,29 @@ func TestSaveTokenNeverReplacesAnEnrolledMachine(t *testing.T) {
 	}
 	if err := SaveToken(filepath.Join(t.TempDir(), "t"), "short"); err == nil {
 		t.Fatal("an invalid token was saved")
+	}
+}
+
+func TestReplaceTokenSwapsTheWholeFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "brimble", "bootstrap-token")
+	first, second := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	if err := ReplaceToken(path, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplaceToken(path, second); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := nodecomponents.ReadToken(path); err != nil || got != second {
+		t.Fatalf("got %q %v", got, err)
+	}
+	if err := ReplaceToken(path, "short"); err == nil {
+		t.Fatal("an invalid token was saved")
+	}
+	if got, _ := nodecomponents.ReadToken(path); got != second {
+		t.Fatal("a refused token changed the file")
+	}
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	if len(entries) != 1 {
+		t.Fatalf("temporary files left behind: %v", entries)
 	}
 }

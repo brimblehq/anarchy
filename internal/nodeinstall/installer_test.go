@@ -288,7 +288,7 @@ func TestRegisterReportsFailedPreflight(t *testing.T) {
 	host.arch = "riscv64"
 	host.commands["hostname"] = "invalid_name"
 	r := &registrationRecorder{}
-	_, err := Register(context.Background(), r, host, checkOptions(), "test")
+	_, err := Register(context.Background(), r, host, checkOptions(), "test", nil)
 	if err == nil || r.request == nil || r.request.Preflight.Passed || r.request.Arch != "riscv64" || len(r.request.Preflight.Failures) < 2 {
 		t.Fatalf("failed preflight not reported: %+v %v", r.request, err)
 	}
@@ -299,7 +299,7 @@ func TestRegisterSendsTheWireGuardPublicKeyAndEndpoint(t *testing.T) {
 	options := checkOptions()
 	options.WireGuardPublicKey, options.WireGuardEndpoint = "cHVibGljLWtleS1ub3Qtc2VjcmV0LTMyLWJ5dGVzISE=", "203.0.113.7:51820"
 	r.warnings = []string{"the endpoint is private"}
-	warnings, err := Register(context.Background(), r, healthyProbe(), options, "test")
+	warnings, err := Register(context.Background(), r, healthyProbe(), options, "test", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +315,7 @@ func TestManagedRegisterLeavesEndpointForCoreToSupply(t *testing.T) {
 	r := &registrationRecorder{}
 	options := checkOptions()
 	options.WireGuardPublicKey = "cHVibGljLWtleS1ub3Qtc2VjcmV0LTMyLWJ5dGVzISE="
-	if _, err := Register(context.Background(), r, healthyProbe(), options, "test"); err != nil {
+	if _, err := Register(context.Background(), r, healthyProbe(), options, "test", nil); err != nil {
 		t.Fatal(err)
 	}
 	if r.request.GetWireguardPublicKey() != options.WireGuardPublicKey || r.request.GetWireguardEndpoint() != "" {

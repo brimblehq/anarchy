@@ -88,6 +88,40 @@ func Enroll(ctx context.Context, client Enroller, request *nodepb.EnrollRequest,
 // SaveToken writes the machine token to path, private to root, replacing nothing: it is written to a temporary file
 // in the same directory and linked into place, so a crash never leaves a half-written token.
 func SaveToken(path, token string) error {
+	return writeToken(path, token, func(temp string) error {
+		// A hard link never replaces an existing file, unlike a rename.
+		if err := os.Link(temp, path); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return fmt.Errorf("%s already exists: this machine is already enrolled", path)
+			}
+			return err
+		}
+		return nil
+	})
+}
+
+// ReplaceToken puts the token Heracle gave in exchange for the first-boot one over path. The rename swaps the whole
+// file at once, so every reader sees either the old token or the new one, never part of either.
+// The folder is synced too: Heracle stops accepting the old token once the new one is used, so a rename lost in a
+// power cut would lock the machine out.
+func ReplaceToken(path, token string) error {
+	return writeToken(path, token, func(temp string) error {
+		if err := os.Rename(temp, path); err != nil {
+			return err
+		}
+		if runtime.GOOS == "windows" {
+			return nil
+		}
+		dir, err := os.Open(filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = dir.Close() }()
+		return dir.Sync()
+	})
+}
+
+func writeToken(path, token string, place func(temp string) error) error {
 	if !validToken(token) {
 		return errors.New("refusing to save an invalid machine token")
 	}
@@ -117,11 +151,7 @@ func SaveToken(path, token string) error {
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("save the machine token: %w", err)
 	}
-	// A hard link never replaces an existing file, unlike a rename.
-	if err := os.Link(file.Name(), path); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("%s already exists: this machine is already enrolled", path)
-		}
+	if err := place(file.Name()); err != nil {
 		return fmt.Errorf("save the machine token: %w", err)
 	}
 	return nil
