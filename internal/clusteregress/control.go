@@ -203,13 +203,11 @@ func RunControl(ctx context.Context, client NodeControl, nodeName string, k node
 					probeCtx, done := context.WithTimeout(ctx, 5*time.Second)
 					source, probeErr := observe(probeCtx, config.ObserverURL, config.NodeAlias, nil)
 					done()
-					if probeErr == nil {
-						report.ObservedIP = source
-						if source != config.Default.PublicIP {
-							report.Health = "degraded"
-							report.Detail = "outside source differs from assigned cluster IP"
-							_ = m.Apply(ctx, config, false)
-						}
+					if judgeGatewayProbe(&report, config.Default.PublicIP, source, probeErr) {
+						_ = m.Apply(ctx, config, false)
+					}
+					if probeErr != nil && logf != nil {
+						logf("egress gateway probe failed: %v", probeErr)
 					}
 				}
 			}
@@ -229,6 +227,26 @@ func RunControl(ctx context.Context, client NodeControl, nodeName string, k node
 		case <-timer.C:
 		}
 	}
+}
+
+// judgeGatewayProbe records what the observer saw of traffic sent out through the gateway tunnel, and says whether to
+// fall back to the worker IP. A fresh handshake only shows the tunnel handshakes: it can keep doing that while
+// packets get through one way only (Fly.io saw this on Linux 5.15). So a probe that fails marks the worker degraded.
+// It does not change routing: the observer itself may be down, and that must not move every node off its static IP.
+// A probe that comes back from the wrong address still falls back, as before.
+func judgeGatewayProbe(report *Report, assigned, observed string, probeErr error) (fallBack bool) {
+	if probeErr != nil {
+		report.Health = "degraded"
+		report.Detail = "gateway tunnel is up but test traffic through it got no answer"
+		return false
+	}
+	report.ObservedIP = observed
+	if observed != assigned {
+		report.Health = "degraded"
+		report.Detail = "outside source differs from assigned cluster IP"
+		return true
+	}
+	return false
 }
 
 func externalDevice(ctx context.Context, commands egressnet.Commands) (string, error) {
