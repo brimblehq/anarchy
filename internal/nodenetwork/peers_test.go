@@ -3,7 +3,11 @@ package nodenetwork
 import (
 	"context"
 	"encoding/base64"
+	"errors"
+	"fmt"
+	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -101,10 +105,85 @@ func TestFirewallJumpIsAddedOnce(t *testing.T) {
 // reporting answers `wg show wg0 <field>` with canned output.
 type reporting struct {
 	outputs map[string]string
+	// pings maps a pinged address to the ping program's result (nil = a reply came back).
+	pings map[string]error
+	// failing names `wg show` fields that fail.
+	failing map[string]bool
+	mu      sync.Mutex
 	asked   []string
 }
 
-func (r *reporting) Run(_ context.Context, _ []byte, _ string, args ...string) ([]byte, error) {
-	r.asked = append(r.asked, strings.Join(args, " "))
-	return []byte(r.outputs[args[len(args)-1]]), nil
+func (r *reporting) Run(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.asked = append(r.asked, name+" "+strings.Join(args, " "))
+	last := args[len(args)-1]
+	if name == "ping" {
+		return nil, r.pings[last]
+	}
+	if r.failing[last] {
+		return nil, errors.New("wg failed")
+	}
+	return []byte(r.outputs[last]), nil
+}
+
+func TestPeerStatusPingsEachPeerOverWG0(t *testing.T) {
+	quiet := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("q", 32)))
+	hub := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("h", 32)))
+	m := &reporting{
+		outputs: map[string]string{
+			"latest-handshakes": peerKey + "\t1764676800\n" + quiet + "\t1764676800\n" + hub + "\t0\n",
+			"endpoints":         peerKey + "\t198.51.100.7:40001\n" + quiet + "\t198.51.100.8:40001\n" + hub + "\t(none)\n",
+			"transfer":          peerKey + "\t4096\t8192\n" + quiet + "\t4096\t8192\n" + hub + "\t0\t0\n",
+			// A peer with a range first still uses its single address; one with no address isn't pinged.
+			"allowed-ips": peerKey + "\t10.42.0.0/16 100.64.0.2/32\n" + quiet + "\t100.64.0.3/32\n" + hub + "\t(none)\n",
+		},
+		// quiet handshakes and counts bytes, but its reply never comes back: the one-way tunnel.
+		pings: map[string]error{"100.64.0.3": fmt.Errorf("ping failed: %w", errors.New("exit status 1"))},
+	}
+	peers, err := Manager{Commands: m}.PeerStatus(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !peers[0].GetProbed() || !peers[0].GetReplied() {
+		t.Fatalf("answering peer: %+v", peers[0])
+	}
+	if !peers[1].GetProbed() || peers[1].GetReplied() {
+		t.Fatalf("peer whose reply never came back: %+v", peers[1])
+	}
+	if peers[2].GetProbed() {
+		t.Fatalf("peer with no address was probed: %+v", peers[2])
+	}
+	found := false
+	for _, asked := range m.asked {
+		if asked == "ping -n -q -c 1 -W 1 -I wg0 100.64.0.2" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no ping over wg0 to the peer's address: %v", m.asked)
+	}
+}
+
+func TestPeerStatusWithoutPingFallsBackToBytes(t *testing.T) {
+	outputs := map[string]string{
+		"latest-handshakes": peerKey + "\t1764676800\n",
+		"endpoints":         peerKey + "\t198.51.100.7:40001\n",
+		"transfer":          peerKey + "\t4096\t8192\n",
+		"allowed-ips":       peerKey + "\t100.64.0.2/32\n",
+	}
+	for name, m := range map[string]*reporting{
+		"no ping program":        {outputs: outputs, pings: map[string]error{"100.64.0.2": fmt.Errorf("ping failed: %w", exec.ErrNotFound)}},
+		"allowed-ips unreadable": {outputs: outputs, failing: map[string]bool{"allowed-ips": true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			peers, err := Manager{Commands: m}.PeerStatus(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if peers[0].GetProbed() || peers[0].GetReplied() || peers[0].GetReceivedBytes() != 4096 {
+				t.Fatalf("got %+v, want bytes and no probe", peers[0])
+			}
+		})
+	}
 }
