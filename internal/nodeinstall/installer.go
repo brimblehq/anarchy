@@ -143,6 +143,22 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		return nil, err
 	}
 	changed = changed || imagesChanged
+	// Policy files go first: an API server pointed at a missing or invalid file will not start.
+	if supported, _ := staticAdmission(plan.GetKubernetesVersion()); supported && i.Options.Role == Server {
+		policies, err := staticPolicies(plan.GetDedicatedControlPlane())
+		if err != nil {
+			return nil, err
+		}
+		// The API server reloads changed policies by itself; only the config file needs a restart.
+		if _, err := i.Files.Write(StaticPolicyPath, policies, 0o600); err != nil {
+			return nil, err
+		}
+		admissionChanged, err := i.Files.Write(AdmissionConfigPath, admissionConfig(), 0o600)
+		if err != nil {
+			return nil, err
+		}
+		changed = changed || admissionChanged
+	}
 	configChanged, err := i.Files.Write(ConfigPath, config, 0o600)
 	if err != nil {
 		return nil, err

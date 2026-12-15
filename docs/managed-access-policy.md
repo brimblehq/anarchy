@@ -4,6 +4,21 @@ The existing control-plane agent runs the member-access reconciler alongside sna
 
 Heracle enables continuous protection with CLUSTER_MANAGED_POLICY_ENABLED=true, independently of member downloads, Atlas and customer API endpoint configuration. One leased caretaker restores policies and member bindings about every thirty seconds on active clusters. Issuance has its own switch and always requires policy reconciliation. Failed reconciliation prevents credential issuance, records a safe error code on the cluster and emits a private Heracle warning when the report can be delivered. Node logs identify the failed stage without printing tokens. A missing/changed policy is reapplied; its whole spec is replaced so an attacker's unowned extra match condition cannot survive server-side apply. Issuance waits for the API server's policy type checking to catch up without warnings.
 
+## Default: policies loaded from files; fallback: API copies
+
+On Kubernetes 1.36 and later, `brimble node install` also writes the same policies to every control plane's disk, and the API server loads them through manifest-based admission control (KEP-5793). These copies cannot be seen, edited or deleted through the Kubernetes API, by anyone. This is the default protection.
+
+- Files: `/var/lib/rancher/k3s/server/brimble-admission-policies/brimble-policies.json` (one `v1` List, so a reload swaps every policy and binding together) and `/var/lib/rancher/k3s/server/brimble-admission-config.json` (the `AdmissionConfiguration`, outside the loaded directory). Both are written before k3s starts or restarts; an API server pointed at a missing or invalid policy file does not start.
+- Names end in `.static.k8s.io`, as Kubernetes requires. Bindings point only at policies in the same file. No `paramKind` or `paramRef`.
+- Flags: `admission-control-config-file` on every control plane. On 1.36 only, `feature-gates=ManifestBasedAdmissionControlConfig=true`, because the gate is alpha and off there. From 1.37 it is on by default and the flag is not passed, since passing a gate after Kubernetes removes it stops the API server. Recheck this on every Kubernetes version bump.
+- One extra rule exists only as a file: customers cannot create, change or delete admission objects named `brimble-*`. That keeps the API-created fallback copies intact; an API-created version of this rule could simply be deleted first.
+- The API server reloads changed policy files by itself. Only a change to the config file restarts k3s.
+- Provider-agnostic: the installer runs the same way on Nobus, Pantech, BYO and lab machines. Providers are not involved.
+
+The API-created copies and the thirty-second caretaker described above stay in place as the fallback, unchanged. They protect clusters on Kubernetes older than 1.36, clusters installed before this change until their control planes are reinstalled, and any control plane where the files are not loaded. Both copies enforce the same rules, so running both is harmless.
+
+On BYO the customer has root on the machine and can change the files, as they could already read the administrator kubeconfig. There the files guard against mistakes; they are not a security boundary.
+
 ## Permissions
 
 Kubernetes RBAC cannot subtract namespaces from a global grant. The member identity therefore receives:
@@ -31,10 +46,10 @@ BYO and non-dedicated/shared-node clusters do not receive these scheduling restr
 
 ## Remaining isolation limits
 
-Customers retain admission-object permissions for their tools. They can delete Brimble's API-managed admission policies until the caretaker restores them. A malicious or broken webhook can block repairs or alter requests affecting managed components, and normal reconciliation cannot make that a hard isolation guarantee. During such a gap, a determined customer may reach their own control plane and recover that cluster's privileged credentials. Never describe this implementation as preventing every route to control-plane root.
+Customers retain admission-object permissions for their tools. Where the file-loaded policies are active, customers cannot remove Brimble's policies, and webhooks are not called on admission objects, so they cannot block policy changes. Where only the fallback runs, customers can delete Brimble's API-managed policies until the caretaker restores them. In both cases a customer webhook can still alter or block other requests affecting managed components (for example Pods in `brimble-*` namespaces); a file-loaded rule that refuses webhook configurations not excluding `kube-*`/`brimble-*` namespaces is follow-up work. Never describe this implementation as preventing every route to control-plane root.
 
 The local host still holds its administrator kubeconfig and cluster credentials; these are never returned by the member-download flow. Cross-cluster containment still requires the BRI-762 worst-case review of all node-held tokens, provider/network boundaries and storage scopes. That review and a decision on the residual admission-object risk are rollout prerequisites.
 
-Before enablement, verify these rules on the pinned k3s version with normal workloads, privileged/broad-toleration DaemonSets, direct bindings, ephemeral containers, policy deletion/drift and managed-component reinstall. Verify that a member cannot read protected Secrets, grant itself global admin, modify Node objects or receive an overlong token. Live checks and policy approval have not been performed.
+Before enablement, verify on a real k3s 1.36 control plane that the API server starts with the file-loaded policies (and that k3s does not already pass its own `admission-control-config-file`), that `apiserver_manifest_admission_config_controller_last_config_info` shows the same hash on every control plane, that a member cannot delete or edit `brimble-*` admission objects, and that the `matchConditions` behave the same as the API copies. Also verify these rules on the pinned k3s version with normal workloads, privileged/broad-toleration DaemonSets, direct bindings, ephemeral containers, policy deletion/drift and managed-component reinstall. Verify that a member cannot read protected Secrets, grant itself global admin, modify Node objects or receive an overlong token. Live checks and policy approval have not been performed.
 
 This is an implementation draft of the proposal in POLICY_AS_CODE.md. Release-catalog representation, external alert routing and full Kubernetes API audit integration remain follow-up work; the current repair mechanism ships with the pinned CLI and uses the existing agent connection.
