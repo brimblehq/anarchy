@@ -161,7 +161,7 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		if err := i.installEtcd(cache(plan.GetEtcdArchive())); err != nil {
 			return nil, err
 		}
-		audit, _ := json.Marshal(map[string]any{"apiVersion": "audit.k8s.io/v1", "kind": "Policy", "rules": []any{map[string]any{"level": "Metadata", "resources": []any{map[string]any{"group": "", "resources": []string{"secrets", "serviceaccounts/token"}}, map[string]any{"group": "authentication.k8s.io", "resources": []string{"tokenreviews"}}}}, map[string]any{"level": "Request", "verbs": []string{"create", "update", "patch", "delete", "deletecollection"}}, map[string]any{"level": "Metadata"}}})
+		audit := recoveryAuditPolicy()
 		auditChanged, err := i.Files.Write("/var/lib/rancher/k3s/server/audit-policy.yaml", audit, 0o600)
 		if err != nil {
 			return nil, err
@@ -213,6 +213,10 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 }
 
 func (i Installer) installEtcd(path string) error {
+	return i.installEtcdInto(path, "/usr/local/bin/brimble-")
+}
+
+func (i Installer) installEtcdInto(path, prefix string) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
@@ -244,7 +248,7 @@ func (i Installer) installEtcd(path string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := i.Files.Write("/usr/local/bin/brimble-"+name, data, 0o755); err != nil {
+		if _, err := i.Files.Write(prefix+name, data, 0o755); err != nil {
 			return err
 		}
 		found[name] = true

@@ -17,34 +17,43 @@ type Manager struct {
 	Poll    time.Duration
 }
 
-func (m Manager) Apply(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error) {
+// Stage publishes the same validated manifests while recovery keeps workload
+// agents stopped. Readiness is checked after their controlled restart.
+func (m Manager) Stage(ctx context.Context, plan *nodepb.InstallPlan) error {
 	if m.Kubectl == nil {
-		return nil, fmt.Errorf("storage kubectl is required")
+		return fmt.Errorf("storage kubectl is required")
 	}
 	chart, err := chartResource(plan)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err := m.checkDefault(ctx, plan); err != nil {
-		return nil, err
+		return err
 	}
 	if plan.GetStorage().GetSnapshotsEnabled() {
 		if err := m.installSnapshotDefinitions(ctx); err != nil {
-			return nil, err
+			return err
 		}
 		if err := m.checkSnapshotDefault(ctx, plan); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	base, err := baseResources(plan)
 	if err != nil {
-		return nil, fmt.Errorf("encode private storage resources")
+		return fmt.Errorf("encode private storage resources")
 	}
 	// Apply credentials separately so chart values and Helm release records never contain the key.
 	for _, manifest := range [][]byte{base, chart} {
 		if _, err := m.Kubectl.Run(ctx, manifest, "apply", "--server-side", "--field-manager=brimble-storage", "-f", "-"); err != nil {
-			return nil, fmt.Errorf("could not apply managed storage resources")
+			return fmt.Errorf("could not apply managed storage resources")
 		}
+	}
+	return nil
+}
+
+func (m Manager) Apply(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error) {
+	if err := m.Stage(ctx, plan); err != nil {
+		return nil, err
 	}
 	poll := m.Poll
 	if poll <= 0 {
