@@ -81,6 +81,16 @@ A bring-your-own machine has no machine token at first. The install command from
 
 When the token file already exists, the join token is ignored, so rerunning the command is safe. An enrollment retried after a lost reply gets the same node and a new token. A refused join token, a full role and a cluster that is no longer being created stop the command with a clear message. Join tokens are refused without `--bring-your-own`.
 
+## Replacing the first-boot token (managed machines)
+
+A managed machine gets its first token from cloud-init, so a copy stays in the provider's metadata service. `node install` asks Heracle to replace it (`RegisterRequest.rotate_token`):
+
+1. Register with the first-boot token. Heracle returns a new token in `machine_token`.
+2. The installer saves it over `--token-file`: a temporary 0600 file in the same folder, synced, renamed into place, then the folder is synced. A reader sees the old token or the new one, never part of either.
+3. Every connection (`node install`, `node components`) reads the token file again before each call if the file changed (inode, size or modification time), so the next call uses the new token. Heracle then stops accepting the first-boot token. Before that it is accepted for Register only, so a machine that lost the reply can ask again.
+
+Only Register's reply can change the file. No error from Heracle makes the CLI change the token, write or delete the file, go back to an older token, re-enroll, or call another address: `Unauthenticated` is retried with backoff like any other error. A token file that changes into something invalid or disappears keeps the token in memory and logs a warning. Bring-your-own machines already hold a Heracle-made token and keep it. Older CLI versions don't ask, and keep the first-boot token.
+
 ## etcd snapshots (control planes)
 
 On `--role server`, `node install` also polls the cluster service's `NodeAgent/GetSnapshotTask` about once a minute (BRI-792). For each task it:

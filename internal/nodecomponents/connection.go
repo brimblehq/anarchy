@@ -58,6 +58,10 @@ func ReadToken(path string) (string, error) {
 
 // Connect always uses TLS and keeps the node token out of command-line arguments.
 func Connect(address, token, caFile string) (*grpc.ClientConn, error) {
+	return connect(address, bearerToken(token), caFile)
+}
+
+func connect(address string, token credentials.PerRPCCredentials, caFile string) (*grpc.ClientConn, error) {
 	host, port, splitErr := net.SplitHostPort(address)
 	number, portErr := strconv.Atoi(port)
 	if splitErr != nil || portErr != nil || host == "" || strings.ContainsAny(host, "/?#") || number < 1 || number > 65535 {
@@ -75,5 +79,5 @@ func Connect(address, token, caFile string) (*grpc.ClientConn, error) {
 		}
 		config.RootCAs = pool
 	}
-	return grpc.NewClient(address, grpc.WithTransportCredentials(credentials.NewTLS(config)), grpc.WithPerRPCCredentials(bearerToken(token)), grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: time.Second, Multiplier: 1.6, Jitter: 0.2, MaxDelay: 30 * time.Second}, MinConnectTimeout: 5 * time.Second}))
+	return grpc.NewClient(address, grpc.WithTransportCredentials(credentials.NewTLS(config)), grpc.WithPerRPCCredentials(token), grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: time.Second, Multiplier: 1.6, Jitter: 0.2, MaxDelay: 30 * time.Second}, MinConnectTimeout: 5 * time.Second}))
 }

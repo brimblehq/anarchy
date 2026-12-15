@@ -29,11 +29,7 @@ func newNodeCmd() *cobra.Command {
 			if timeout <= 0 {
 				return fmt.Errorf("--install-timeout must be positive")
 			}
-			token, err := nodecomponents.ReadToken(tokenFile)
-			if err != nil {
-				return err
-			}
-			conn, err := nodecomponents.Connect(address, token, caFile)
+			conn, err := nodecomponents.ConnectFile(address, tokenFile, caFile, func(format string, args ...any) { fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...) })
 			if err != nil {
 				return err
 			}
