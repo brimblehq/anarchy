@@ -12,6 +12,7 @@ import (
 
 	"github.com/brimblehq/anarchy/internal/nodeaccess"
 	"github.com/brimblehq/anarchy/internal/nodeagent"
+	"github.com/brimblehq/anarchy/internal/nodebaseline"
 	"github.com/brimblehq/anarchy/internal/nodecomponents"
 	"github.com/brimblehq/anarchy/internal/nodeenroll"
 	"github.com/brimblehq/anarchy/internal/nodeinstall"
@@ -49,6 +50,9 @@ func newNodeInstallCmd() *cobra.Command {
 		}
 		if timeout <= 0 {
 			return fmt.Errorf("--install-timeout must be positive")
+		}
+		if err := (nodebaseline.Engine{}).Startup(cmd.Context(), byo, role); err != nil {
+			return fmt.Errorf("node OS baseline: %w", err)
 		}
 		var telemetry *nodetelemetry.Config
 		if observabilityFile != "" {

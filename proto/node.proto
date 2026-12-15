@@ -341,6 +341,7 @@ message Health {
 }
 
 message HostHealth {
+  NodeOSHealth node_os = 6;
   optional uint64 memory_total_bytes = 1;
   optional uint64 memory_available_bytes = 2;
   repeated FilesystemHealth filesystems = 3;
@@ -404,4 +405,16 @@ message StorageConfig {
   map<string, string> node_secret_data = 5;
   bool snapshots_enabled = 6;
   bool resize_enabled = 7;
+}
+
+// Diagnostic OS evidence; not an authorization or provider-acceptance signal.
+message NodeOSHealth {
+ string baseline_version = 1;
+ string status = 2;
+ string os_release = 3;
+ string kernel = 4;
+ string arch = 5;
+ string instance_id = 6;
+ optional bool reboot_required = 7;
+ string patch_policy = 8;
 }

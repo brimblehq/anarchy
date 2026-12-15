@@ -66,12 +66,35 @@ func (m Manager) applyLoadBalancerFirewall(ctx context.Context, sources []string
 	return nil
 }
 
-// ensureJump puts the rule first in INPUT unless it is already there, so reapplying never adds a second copy.
+// ensureJump keeps cluster rules after an existing managed host guard; otherwise it inserts first. Existing jumps are retained.
 func (m Manager) ensureJump(ctx context.Context, tables string, rule ...string) error {
 	if _, err := m.Commands.Run(ctx, nil, tables, append([]string{"-w", "-C", "INPUT"}, rule...)...); err == nil {
 		return nil
 	}
-	if _, err := m.Commands.Run(ctx, nil, tables, append([]string{"-w", "-I", "INPUT", "1"}, rule...)...); err != nil {
+	position := "1"
+	if _, hostErr := m.Commands.Run(ctx, nil, tables, "-w", "-C", "INPUT", "-j", "BRIMBLE-HOST"); hostErr == nil {
+		rules, listErr := m.Commands.Run(ctx, nil, tables, "-w", "-S", "INPUT")
+		if listErr != nil {
+			return listErr
+		}
+		index := 0
+		found := false
+		for _, line := range strings.Split(string(rules), "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "-A INPUT ") {
+				index++
+			}
+			if line == "-A INPUT -j BRIMBLE-HOST" {
+				position = strconv.Itoa(index + 1)
+				found = true
+				break
+			}
+		}
+		if !found {
+			return errors.New("managed host firewall jump changed while placing cluster rules")
+		}
+	}
+	if _, err := m.Commands.Run(ctx, nil, tables, append([]string{"-w", "-I", "INPUT", position}, rule...)...); err != nil {
 		return fmt.Errorf("add the INPUT rule %s: %w", strings.Join(rule, " "), err)
 	}
 	return nil

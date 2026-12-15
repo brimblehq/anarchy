@@ -64,6 +64,7 @@ func newNodeCmd() *cobra.Command {
 	drain.Flags().StringVar(&drainNode, "node", "", "Node about to be drained")
 	components.AddCommand(drain)
 	node.AddCommand(components)
+	node.AddCommand(newNodeBaselineCmd())
 	node.AddCommand(newNodeUpdateCmd())
 	node.AddCommand(&cobra.Command{Use: "agent-version", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]string{"Version": version, "OS": runtime.GOOS, "Arch": runtime.GOARCH})
