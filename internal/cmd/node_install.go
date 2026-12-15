@@ -14,6 +14,7 @@ import (
 	"github.com/brimblehq/anarchy/internal/nodeagent"
 	"github.com/brimblehq/anarchy/internal/nodecomponents"
 	"github.com/brimblehq/anarchy/internal/nodeenroll"
+	"github.com/brimblehq/anarchy/internal/nodeetcd"
 	"github.com/brimblehq/anarchy/internal/nodeinstall"
 	"github.com/brimblehq/anarchy/internal/nodeloadbalancer"
 	"github.com/brimblehq/anarchy/internal/nodenetwork"
@@ -116,6 +117,8 @@ func newNodeInstallCmd() *cobra.Command {
 				go memberAccess.Run(snapshots)
 				taker := nodesnapshot.Taker{Agent: client, Commands: nodesnapshot.LocalCommands{}, K3s: nodeinstall.BinaryPath, Logf: logf}
 				go func() { _ = taker.Run(snapshots) }()
+				maintainer := nodeetcd.Maintainer{Agent: client, Commands: nodeetcd.LocalCommands{}, Logf: logf}
+				go func() { _ = maintainer.Run(snapshots) }()
 				if reportLoadBalancers {
 					reporter := nodeloadbalancer.Reporter{Kubectl: kubectl, Agent: client, Logf: logf}
 					go reporter.Run(snapshots)
