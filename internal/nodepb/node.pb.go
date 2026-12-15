@@ -2821,6 +2821,11 @@ type WireGuardPeerStatus struct {
 	// seconds, so a fresh handshake with received bytes that stopped growing is a tunnel that only works one way.
 	ReceivedBytes int64 `protobuf:"varint,4,opt,name=received_bytes,json=receivedBytes,proto3" json:"received_bytes,omitempty"`
 	SentBytes     int64 `protobuf:"varint,5,opt,name=sent_bytes,json=sentBytes,proto3" json:"sent_bytes,omitempty"`
+	// probed: this node pinged the peer's wg0 address while building this report. replied: the echo reply came back.
+	// Received bytes also count handshake packets, and a one-way tunnel keeps handshaking, so only a reply proves
+	// packets flow both ways. Older agents send probed = false and are judged on bytes.
+	Probed        bool `protobuf:"varint,6,opt,name=probed,proto3" json:"probed,omitempty"`
+	Replied       bool `protobuf:"varint,7,opt,name=replied,proto3" json:"replied,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2888,6 +2893,20 @@ func (x *WireGuardPeerStatus) GetSentBytes() int64 {
 		return x.SentBytes
 	}
 	return 0
+}
+
+func (x *WireGuardPeerStatus) GetProbed() bool {
+	if x != nil {
+		return x.Probed
+	}
+	return false
+}
+
+func (x *WireGuardPeerStatus) GetReplied() bool {
+	if x != nil {
+		return x.Replied
+	}
+	return false
 }
 
 type ReportRequest struct {
@@ -3554,7 +3573,7 @@ const file_node_proto_rawDesc = "" +
 	"\f_total_bytesB\x12\n" +
 	"\x10_available_bytesB\x0f\n" +
 	"\r_total_inodesB\x13\n" +
-	"\x11_available_inodes\"\xc1\x01\n" +
+	"\x11_available_inodes\"\xf3\x01\n" +
 	"\x13WireGuardPeerStatus\x12\x1d\n" +
 	"\n" +
 	"public_key\x18\x01 \x01(\tR\tpublicKey\x12)\n" +
@@ -3562,7 +3581,9 @@ const file_node_proto_rawDesc = "" +
 	"\bendpoint\x18\x03 \x01(\tR\bendpoint\x12%\n" +
 	"\x0ereceived_bytes\x18\x04 \x01(\x03R\rreceivedBytes\x12\x1d\n" +
 	"\n" +
-	"sent_bytes\x18\x05 \x01(\x03R\tsentBytes\"\xfe\x01\n" +
+	"sent_bytes\x18\x05 \x01(\x03R\tsentBytes\x12\x16\n" +
+	"\x06probed\x18\x06 \x01(\bR\x06probed\x12\x18\n" +
+	"\areplied\x18\a \x01(\bR\areplied\"\xfe\x01\n" +
 	"\rReportRequest\x12-\n" +
 	"\x12telemetry_revision\x18\x06 \x01(\x03R\x11telemetryRevision\x12#\n" +
 	"\rassignment_id\x18\x01 \x01(\tR\fassignmentId\x12\x16\n" +

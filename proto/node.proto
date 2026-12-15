@@ -368,6 +368,11 @@ message WireGuardPeerStatus {
   // seconds, so a fresh handshake with received bytes that stopped growing is a tunnel that only works one way.
   int64 received_bytes = 4;
   int64 sent_bytes = 5;
+  // probed: this node pinged the peer's wg0 address while building this report. replied: the echo reply came back.
+  // Received bytes also count handshake packets, and a one-way tunnel keeps handshaking, so only a reply proves
+  // packets flow both ways. Older agents send probed = false and are judged on bytes.
+  bool probed = 6;
+  bool replied = 7;
 }
 
 message ReportRequest {

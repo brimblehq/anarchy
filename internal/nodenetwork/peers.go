@@ -4,9 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"net/netip"
+	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
 )
@@ -28,7 +33,75 @@ func (m Manager) PeerStatus(ctx context.Context) ([]*nodepb.WireGuardPeerStatus,
 	if err != nil {
 		return nil, fmt.Errorf("read WireGuard transfer: %w", err)
 	}
-	return parsePeerStatus(handshakes, endpoints, transfer)
+	peers, err := parsePeerStatus(handshakes, endpoints, transfer)
+	if err != nil {
+		return nil, err
+	}
+	// The probe is extra evidence: without it the cluster service falls back to bytes, so failing to read the
+	// addresses is not an error.
+	if allowed, err := m.Commands.Run(ctx, nil, "wg", "show", Interface, "allowed-ips"); err == nil {
+		if addresses, err := parseAllowedHosts(allowed); err == nil {
+			m.probePeers(ctx, peers, addresses)
+		}
+	}
+	return peers, nil
+}
+
+// probeParallel bounds the pings in flight; each waits at most probeWait for its reply.
+const (
+	probeParallel = 16
+	probeWait     = "1"
+)
+
+// probePeers pings each peer's wg0 address once, over wg0. The request travels one way through the tunnel and the
+// reply the other, so a reply proves the tunnel carries packets both ways. A fresh handshake doesn't (a tunnel can
+// keep handshaking while packets get through one way only, as Fly.io saw on Linux 5.15), and neither do growing
+// received bytes, which count handshake packets too. Peers allow ICMP on wg0 (firewall.go). Without a ping program,
+// nothing is marked probed and the cluster service keeps judging on bytes.
+func (m Manager) probePeers(ctx context.Context, peers []*nodepb.WireGuardPeerStatus, addresses map[string]string) {
+	var missing atomic.Bool
+	limit := make(chan struct{}, probeParallel)
+	var wg sync.WaitGroup
+	for _, peer := range peers {
+		address, ok := addresses[peer.GetPublicKey()]
+		if !ok {
+			continue
+		}
+		wg.Add(1)
+		limit <- struct{}{}
+		go func() {
+			defer func() { <-limit; wg.Done() }()
+			_, err := m.Commands.Run(ctx, nil, "ping", "-n", "-q", "-c", "1", "-W", probeWait, "-I", Interface, address)
+			if errors.Is(err, exec.ErrNotFound) {
+				missing.Store(true)
+				return
+			}
+			peer.Probed, peer.Replied = true, err == nil
+		}()
+	}
+	wg.Wait()
+	if missing.Load() {
+		for _, peer := range peers {
+			peer.Probed, peer.Replied = false, false
+		}
+	}
+}
+
+// parseAllowedHosts reads `wg show <interface> allowed-ips` ("<key>\t<prefix> <prefix>...", or "(none)") and keeps
+// each peer's first single-address prefix: its wg0 address.
+func parseAllowedHosts(output []byte) (map[string]string, error) {
+	hosts := map[string]string{}
+	err := eachPeerLine(output, func(key, value string) error {
+		for _, field := range strings.Fields(value) {
+			prefix, err := netip.ParsePrefix(field)
+			if err == nil && prefix.IsSingleIP() {
+				hosts[key] = prefix.Addr().String()
+				return nil
+			}
+		}
+		return nil
+	})
+	return hosts, err
 }
 
 // parsePeerStatus reads `wg show <interface> latest-handshakes`, `... endpoints` and `... transfer`: one
