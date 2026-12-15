@@ -27,6 +27,8 @@ const (
 	NodeAgent_Report_FullMethodName                           = "/clusternode.NodeAgent/Report"
 	NodeAgent_GetSnapshotTask_FullMethodName                  = "/clusternode.NodeAgent/GetSnapshotTask"
 	NodeAgent_ReportSnapshot_FullMethodName                   = "/clusternode.NodeAgent/ReportSnapshot"
+	NodeAgent_GetEtcdMaintenanceTask_FullMethodName           = "/clusternode.NodeAgent/GetEtcdMaintenanceTask"
+	NodeAgent_ReportEtcdMaintenance_FullMethodName            = "/clusternode.NodeAgent/ReportEtcdMaintenance"
 	NodeAgent_GetNetwork_FullMethodName                       = "/clusternode.NodeAgent/GetNetwork"
 	NodeAgent_ReportLoadBalancerServices_FullMethodName       = "/clusternode.NodeAgent/ReportLoadBalancerServices"
 	NodeAgent_IssueNodeLoadBalancerCertificate_FullMethodName = "/clusternode.NodeAgent/IssueNodeLoadBalancerCertificate"
@@ -60,6 +62,8 @@ type NodeAgentClient interface {
 	GetSnapshotTask(ctx context.Context, in *GetSnapshotTaskRequest, opts ...grpc.CallOption) (*SnapshotTask, error)
 	// ReportSnapshot says how a snapshot task ended. Safe to repeat.
 	ReportSnapshot(ctx context.Context, in *ReportSnapshotRequest, opts ...grpc.CallOption) (*ReportSnapshotResponse, error)
+	GetEtcdMaintenanceTask(ctx context.Context, in *GetEtcdMaintenanceTaskRequest, opts ...grpc.CallOption) (*EtcdMaintenanceTask, error)
+	ReportEtcdMaintenance(ctx context.Context, in *ReportEtcdMaintenanceRequest, opts ...grpc.CallOption) (*ReportEtcdMaintenanceResponse, error)
 	// GetNetwork returns this node's WireGuard configuration. Every cluster runs on its own Brimble-managed WireGuard
 	// network. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
 	GetNetwork(ctx context.Context, in *GetNetworkRequest, opts ...grpc.CallOption) (*NetworkConfig, error)
@@ -159,6 +163,26 @@ func (c *nodeAgentClient) ReportSnapshot(ctx context.Context, in *ReportSnapshot
 	return out, nil
 }
 
+func (c *nodeAgentClient) GetEtcdMaintenanceTask(ctx context.Context, in *GetEtcdMaintenanceTaskRequest, opts ...grpc.CallOption) (*EtcdMaintenanceTask, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EtcdMaintenanceTask)
+	err := c.cc.Invoke(ctx, NodeAgent_GetEtcdMaintenanceTask_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeAgentClient) ReportEtcdMaintenance(ctx context.Context, in *ReportEtcdMaintenanceRequest, opts ...grpc.CallOption) (*ReportEtcdMaintenanceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReportEtcdMaintenanceResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_ReportEtcdMaintenance_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *nodeAgentClient) GetNetwork(ctx context.Context, in *GetNetworkRequest, opts ...grpc.CallOption) (*NetworkConfig, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(NetworkConfig)
@@ -235,6 +259,8 @@ type NodeAgentServer interface {
 	GetSnapshotTask(context.Context, *GetSnapshotTaskRequest) (*SnapshotTask, error)
 	// ReportSnapshot says how a snapshot task ended. Safe to repeat.
 	ReportSnapshot(context.Context, *ReportSnapshotRequest) (*ReportSnapshotResponse, error)
+	GetEtcdMaintenanceTask(context.Context, *GetEtcdMaintenanceTaskRequest) (*EtcdMaintenanceTask, error)
+	ReportEtcdMaintenance(context.Context, *ReportEtcdMaintenanceRequest) (*ReportEtcdMaintenanceResponse, error)
 	// GetNetwork returns this node's WireGuard configuration. Every cluster runs on its own Brimble-managed WireGuard
 	// network. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
 	GetNetwork(context.Context, *GetNetworkRequest) (*NetworkConfig, error)
@@ -277,6 +303,12 @@ func (UnimplementedNodeAgentServer) GetSnapshotTask(context.Context, *GetSnapsho
 }
 func (UnimplementedNodeAgentServer) ReportSnapshot(context.Context, *ReportSnapshotRequest) (*ReportSnapshotResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReportSnapshot not implemented")
+}
+func (UnimplementedNodeAgentServer) GetEtcdMaintenanceTask(context.Context, *GetEtcdMaintenanceTaskRequest) (*EtcdMaintenanceTask, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetEtcdMaintenanceTask not implemented")
+}
+func (UnimplementedNodeAgentServer) ReportEtcdMaintenance(context.Context, *ReportEtcdMaintenanceRequest) (*ReportEtcdMaintenanceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReportEtcdMaintenance not implemented")
 }
 func (UnimplementedNodeAgentServer) GetNetwork(context.Context, *GetNetworkRequest) (*NetworkConfig, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetNetwork not implemented")
@@ -458,6 +490,42 @@ func _NodeAgent_ReportSnapshot_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeAgent_GetEtcdMaintenanceTask_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetEtcdMaintenanceTaskRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).GetEtcdMaintenanceTask(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_GetEtcdMaintenanceTask_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).GetEtcdMaintenanceTask(ctx, req.(*GetEtcdMaintenanceTaskRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeAgent_ReportEtcdMaintenance_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReportEtcdMaintenanceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).ReportEtcdMaintenance(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_ReportEtcdMaintenance_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).ReportEtcdMaintenance(ctx, req.(*ReportEtcdMaintenanceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NodeAgent_GetNetwork_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetNetworkRequest)
 	if err := dec(in); err != nil {
@@ -586,6 +654,14 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReportSnapshot",
 			Handler:    _NodeAgent_ReportSnapshot_Handler,
+		},
+		{
+			MethodName: "GetEtcdMaintenanceTask",
+			Handler:    _NodeAgent_GetEtcdMaintenanceTask_Handler,
+		},
+		{
+			MethodName: "ReportEtcdMaintenance",
+			Handler:    _NodeAgent_ReportEtcdMaintenance_Handler,
 		},
 		{
 			MethodName: "GetNetwork",

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/brimblehq/anarchy/internal/nodeetcd"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 )
 
@@ -132,6 +133,12 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	endpointHealth := map[string]bool{}
 	for _, endpoint := range endpoints {
 		endpointHealth[endpoint.Endpoint] = endpoint.Health
+	}
+	if statusData, err := i.Commands.Run(ctx, nil, i.Files.Path(nodeetcd.Etcdctl), append(base, "endpoint", "status", "-w", "json")...); err == nil {
+		if storage, err := nodeetcd.ParseStatus(statusData); err == nil {
+			storage.QuotaBytes = nodeetcd.Quota(ctx, nil)
+			health.EtcdStorage = storage
+		}
 	}
 	allNodesData, err := kubectl("get", "nodes", "-o", "json")
 	if err != nil {
