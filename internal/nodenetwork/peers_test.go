@@ -89,7 +89,7 @@ func TestFirewallJumpIsAddedOnce(t *testing.T) {
 	}
 	inserted := 0
 	for _, command := range m.commands() {
-		if strings.HasPrefix(command, "iptables -w -I INPUT") {
+		if strings.HasPrefix(command, "iptables -w -I INPUT 1 -i wg0") {
 			inserted++
 		}
 	}

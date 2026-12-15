@@ -1,0 +1,66 @@
+[
+  {
+    "apiVersion": "admissionregistration.k8s.io/v1",
+    "kind": "ValidatingAdmissionPolicy",
+    "metadata": {
+      "name": "brimble-managed-rbac"
+    },
+    "spec": {
+      "failurePolicy": "Fail",
+      "matchConstraints": {
+        "resourceRules": [
+          {
+            "apiGroups": [
+              "rbac.authorization.k8s.io"
+            ],
+            "apiVersions": [
+              "v1"
+            ],
+            "operations": [
+              "CREATE",
+              "UPDATE",
+              "DELETE"
+            ],
+            "resources": [
+              "roles",
+              "rolebindings",
+              "clusterroles",
+              "clusterrolebindings"
+            ]
+          }
+        ]
+      },
+      "matchConditions": [
+        {
+          "name": "customer-identity",
+          "expression": "request.userInfo.username.startsWith('system:serviceaccount:brimble-access:member-') || (request.userInfo.username.startsWith('system:serviceaccount:') && !request.userInfo.username.startsWith('system:serviceaccount:brimble-') && !request.userInfo.username.startsWith('system:serviceaccount:kube-'))"
+        }
+      ],
+      "variables": [
+        {
+          "name": "target",
+          "expression": "request.operation == 'CREATE' ? object : oldObject"
+        }
+      ],
+      "validations": [
+        {
+          "expression": "!variables.target.metadata.name.startsWith('brimble-') && !variables.target.metadata.name.startsWith('system:') && !(has(variables.target.metadata.labels) && 'app.kubernetes.io/managed-by' in variables.target.metadata.labels && variables.target.metadata.labels['app.kubernetes.io/managed-by'] == 'brimble')",
+          "message": "Brimble-managed RBAC cannot be modified by customer identities"
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "admissionregistration.k8s.io/v1",
+    "kind": "ValidatingAdmissionPolicyBinding",
+    "metadata": {
+      "name": "brimble-managed-rbac"
+    },
+    "spec": {
+      "policyName": "brimble-managed-rbac",
+      "validationActions": [
+        "Deny"
+      ]
+    }
+  }
+]

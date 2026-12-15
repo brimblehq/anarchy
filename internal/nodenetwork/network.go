@@ -201,6 +201,9 @@ func (m Manager) Apply(ctx context.Context, config *nodepb.NetworkConfig) error 
 	if err := m.applyFirewall(ctx, config.GetAllowedPorts()); err != nil {
 		return err
 	}
+	if err := m.applyLoadBalancerFirewall(ctx, config.GetLoadBalancerSources()); err != nil {
+		return err
+	}
 	data, err := protojson.Marshal(config)
 	if err != nil {
 		return err
@@ -295,6 +298,9 @@ func checkConfig(config *nodepb.NetworkConfig) (netip.Prefix, error) {
 		return netip.Prefix{}, errors.New("the MTU must be 1280..9000")
 	}
 	if err := checkPorts(config.GetAllowedPorts()); err != nil {
+		return netip.Prefix{}, err
+	}
+	if err := checkSources(config.GetLoadBalancerSources()); err != nil {
 		return netip.Prefix{}, err
 	}
 	for _, peer := range config.GetPeers() {

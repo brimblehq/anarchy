@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/brimblehq/anarchy/internal/nodebackoff"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"github.com/brimblehq/anarchy/internal/nodetelemetry"
 	"google.golang.org/grpc"
@@ -30,6 +31,10 @@ type NodeInstaller interface {
 }
 
 type Worker struct {
+	OnHeartbeat                     func()
+	OnIdle                          func() error
+	Prepare                         func(context.Context) error
+	Logf                            func(string, ...any)
 	Agent                           Agent
 	Components                      Components
 	NodeInstaller                   NodeInstaller
@@ -45,7 +50,7 @@ func (w Worker) report(ctx context.Context, report *nodepb.ReportRequest) (bool,
 	return response.GetAccepted(), err
 }
 
-func (w Worker) Run(ctx context.Context) error {
+func (w Worker) Run(ctx context.Context) (result error) {
 	if w.Agent == nil || w.Components == nil {
 		return fmt.Errorf("agent and component installer are required")
 	}
@@ -53,6 +58,29 @@ func (w Worker) Run(ctx context.Context) error {
 	if poll <= 0 {
 		poll = 15 * time.Second
 	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	stopped := make(chan struct{})
+	if !w.Once {
+		go func() { defer close(stopped); w.heartbeat(ctx, cancel) }()
+	} else {
+		close(stopped)
+	}
+	defer func() {
+		cause := context.Cause(ctx)
+		cancel(context.Canceled)
+		<-stopped
+		if errors.Is(cause, errNodeReleased) {
+			result = nil
+		} else if cause != nil && result != nil {
+			result = cause
+		}
+	}()
+	if w.Prepare != nil {
+		if err := w.Prepare(ctx); err != nil {
+			return err
+		}
+	}
+	var reconnect nodebackoff.Policy
 	for {
 		callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		assignment, err := w.Agent.GetAssignment(callCtx, &nodepb.GetAssignmentRequest{})
@@ -62,8 +90,8 @@ func (w Worker) Run(ctx context.Context) error {
 				return ctx.Err()
 			}
 			switch status.Code(err) {
-			case codes.Unavailable, codes.DeadlineExceeded, codes.Unauthenticated:
-				if err := sleep(ctx, poll); err != nil {
+			case codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted:
+				if err := sleep(ctx, reconnect.Next()); err != nil {
 					return err
 				}
 				continue
@@ -71,6 +99,7 @@ func (w Worker) Run(ctx context.Context) error {
 				return fmt.Errorf("get component assignment (the node must already be registered): %w", err)
 			}
 		}
+		reconnect.Reset()
 		if assignment.GetAction() == nodepb.Assignment_RELEASED {
 			return nil
 		}
@@ -122,7 +151,12 @@ func (w Worker) Run(ctx context.Context) error {
 			if workErr != nil {
 				detail = "installation failed: " + workErr.Error()
 			}
-			accepted, err := w.report(ctx, &nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: state, Detail: detail, Components: observed, Health: health, TelemetryRevision: plan.GetTelemetryRevision()})
+			// The independent sampler is the sole periodic health writer; a late assignment result cannot refresh old health.
+			var reportedHealth *nodepb.Health
+			if w.Once {
+				reportedHealth = health
+			}
+			accepted, err := w.report(ctx, &nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: state, Detail: detail, Components: observed, Health: reportedHealth, TelemetryRevision: plan.GetTelemetryRevision()})
 			if w.OnStatus != nil {
 				w.OnStatus(observed)
 			}
@@ -142,9 +176,9 @@ func (w Worker) Run(ctx context.Context) error {
 				return nil
 			}
 		}
-		if w.NodeInstaller != nil {
-			if health, err := w.NodeInstaller.Health(ctx); err == nil {
-				_, _ = w.report(ctx, &nodepb.ReportRequest{Health: health})
+		if w.OnIdle != nil {
+			if err := w.OnIdle(); err != nil {
+				return err
 			}
 		}
 		if err := sleep(ctx, poll); err != nil {

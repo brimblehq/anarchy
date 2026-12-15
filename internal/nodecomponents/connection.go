@@ -11,8 +11,10 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials"
 )
 
@@ -24,6 +26,13 @@ func (t bearerToken) GetRequestMetadata(context.Context, ...string) (map[string]
 func (bearerToken) RequireTransportSecurity() bool { return true }
 
 func ReadToken(path string) (string, error) {
+	before, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !before.Mode().IsRegular() {
+		return "", fmt.Errorf("node token must not be a symlink or special file")
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("open node token file: %w", err)
@@ -33,7 +42,7 @@ func ReadToken(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !info.Mode().IsRegular() || (runtime.GOOS == "linux" && info.Mode().Perm()&0o077 != 0) {
+	if !os.SameFile(before, info) || !tokenOwner(info) || !info.Mode().IsRegular() || (runtime.GOOS == "linux" && info.Mode().Perm()&0o077 != 0) {
 		return "", fmt.Errorf("node token must be a regular file private to its owner (0600)")
 	}
 	data, err := io.ReadAll(io.LimitReader(file, 4097))
@@ -66,5 +75,5 @@ func Connect(address, token, caFile string) (*grpc.ClientConn, error) {
 		}
 		config.RootCAs = pool
 	}
-	return grpc.NewClient(address, grpc.WithTransportCredentials(credentials.NewTLS(config)), grpc.WithPerRPCCredentials(bearerToken(token)))
+	return grpc.NewClient(address, grpc.WithTransportCredentials(credentials.NewTLS(config)), grpc.WithPerRPCCredentials(bearerToken(token)), grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: time.Second, Multiplier: 1.6, Jitter: 0.2, MaxDelay: 30 * time.Second}, MinConnectTimeout: 5 * time.Second}))
 }
