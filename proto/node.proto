@@ -219,7 +219,7 @@ message RegisterRequest {
   string wireguard_endpoint = 6;
   // The agent can replace its first-boot token: it saves machine_token from the reply over its token file and uses
   // only that from then on. Older agents leave it false and keep the first-boot token.
-  bool rotate_token = 7;
+  bool rotate_token = 8;
 }
 
 message RegisterResponse {

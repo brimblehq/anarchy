@@ -1646,7 +1646,7 @@ type RegisterRequest struct {
 	WireguardEndpoint string `protobuf:"bytes,6,opt,name=wireguard_endpoint,json=wireguardEndpoint,proto3" json:"wireguard_endpoint,omitempty"`
 	// The agent can replace its first-boot token: it saves machine_token from the reply over its token file and uses
 	// only that from then on. Older agents leave it false and keep the first-boot token.
-	RotateToken   bool `protobuf:"varint,7,opt,name=rotate_token,json=rotateToken,proto3" json:"rotate_token,omitempty"`
+	RotateToken   bool `protobuf:"varint,8,opt,name=rotate_token,json=rotateToken,proto3" json:"rotate_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3341,7 +3341,7 @@ const file_node_proto_rawDesc = "" +
 	"\tpreflight\x18\x04 \x01(\v2\x16.clusternode.PreflightR\tpreflight\x120\n" +
 	"\x14wireguard_public_key\x18\x05 \x01(\tR\x12wireguardPublicKey\x12-\n" +
 	"\x12wireguard_endpoint\x18\x06 \x01(\tR\x11wireguardEndpoint\x12!\n" +
-	"\frotate_token\x18\a \x01(\bR\vrotateToken\"\x91\x01\n" +
+	"\frotate_token\x18\b \x01(\bR\vrotateToken\"\x91\x01\n" +
 	"\x10RegisterResponse\x12\x1d\n" +
 	"\n" +
 	"cluster_id\x18\x01 \x01(\tR\tclusterId\x12\x1d\n" +
