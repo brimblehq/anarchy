@@ -31,6 +31,9 @@ func newNodeInstallCmd() *cobra.Command {
 	var byo, dedicated, reportLoadBalancers bool
 	var timeout time.Duration
 	cmd := &cobra.Command{Use: "install", Short: "Register and install an assigned k3s node", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		if _, err := os.Lstat("/var/lib/rancher/brimble/recovery/hold.json"); !os.IsNotExist(err) {
+			return fmt.Errorf("normal node work is held for recovery; use the separate recovery service")
+		}
 		if runtime.GOOS != "linux" || os.Geteuid() != 0 {
 			return fmt.Errorf("node install must run as root on Linux")
 		}
