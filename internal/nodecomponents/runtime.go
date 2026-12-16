@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/brimblehq/anarchy/internal/nodeaddons"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"github.com/brimblehq/anarchy/internal/nodescaling"
 	"github.com/brimblehq/anarchy/internal/nodestorage"
@@ -18,11 +19,44 @@ type RuntimeComponents struct {
 	Telemetry Components
 	Scaling   Components
 	Storage   Components
+	Addons    Components
 }
 
 type componentRemover interface {
 	Remove(context.Context, *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error)
 	ObserveRemoved(context.Context, *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error)
+}
+
+type addonRemover interface {
+	Remove(context.Context, *nodepb.InstallPlan, []string) ([]*nodepb.ComponentStatus, error)
+	ObserveRemoved(context.Context, *nodepb.InstallPlan, []string) ([]*nodepb.ComponentStatus, error)
+}
+
+// splitRemovals routes every removal to its family. Telemetry keeps its own one-group rule.
+func splitRemovals(p *nodepb.InstallPlan) (*nodepb.InstallPlan, []string, error) {
+	var telemetry, addons []string
+	for _, name := range p.GetRemoveComponents() {
+		switch {
+		case nodeaddons.Supports(name):
+			addons = append(addons, name)
+		default:
+			telemetry = append(telemetry, name)
+		}
+	}
+	var telemetryPlan *nodepb.InstallPlan
+	if len(telemetry) > 0 {
+		telemetryPlan = proto.Clone(p).(*nodepb.InstallPlan)
+		telemetryPlan.RemoveComponents = telemetry
+		if err := nodetelemetry.ValidateRemoval(telemetryPlan); err != nil {
+			return nil, nil, err
+		}
+	}
+	if len(addons) > 0 {
+		if _, err := nodeaddons.ValidateRemoval(p, addons); err != nil {
+			return nil, nil, err
+		}
+	}
+	return telemetryPlan, addons, nil
 }
 
 func (r RuntimeComponents) Apply(ctx context.Context, p *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error) {
@@ -35,11 +69,10 @@ func (r RuntimeComponents) run(ctx context.Context, p *nodepb.InstallPlan, apply
 	if p == nil || p.GetPhase() != "components" || len(p.GetComponents()) == 0 {
 		return nil, fmt.Errorf("component assignment required")
 	}
-	groups := [][]*nodepb.Component{nil, nil, nil, nil}
-	if len(p.GetRemoveComponents()) > 0 {
-		if err := nodetelemetry.ValidateRemoval(p); err != nil {
-			return nil, err
-		}
+	groups := [][]*nodepb.Component{nil, nil, nil, nil, nil}
+	telemetryRemoval, addonRemovals, err := splitRemovals(p)
+	if err != nil {
+		return nil, err
 	}
 	results := map[string]*nodepb.ComponentStatus{}
 	var failures []error
@@ -57,13 +90,15 @@ func (r RuntimeComponents) run(ctx context.Context, p *nodepb.InstallPlan, apply
 			groups[3] = append(groups[3], c)
 		case nodescaling.Supports(c.GetName()):
 			groups[2] = append(groups[2], c)
+		case nodeaddons.Supports(c.GetName()):
+			groups[4] = append(groups[4], c)
 		default:
 			err := fmt.Errorf("UNIMPLEMENTED: no installer for component %s", c.GetName())
 			results[c.GetName()].Detail = err.Error()
 			failures = append(failures, err)
 		}
 	}
-	for index, executor := range []Components{r.DNS, r.Telemetry, r.Scaling, r.Storage} {
+	for index, executor := range []Components{r.DNS, r.Telemetry, r.Scaling, r.Storage, r.Addons} {
 		if len(groups[index]) == 0 {
 			continue
 		}
@@ -74,7 +109,6 @@ func (r RuntimeComponents) run(ctx context.Context, p *nodepb.InstallPlan, apply
 		sub := proto.Clone(p).(*nodepb.InstallPlan)
 		sub.Components = groups[index]
 		var observed []*nodepb.ComponentStatus
-		var err error
 		if apply {
 			observed, err = executor.Apply(ctx, sub)
 		} else {
@@ -98,17 +132,32 @@ func (r RuntimeComponents) run(ctx context.Context, p *nodepb.InstallPlan, apply
 	for _, c := range p.GetComponents() {
 		ordered = append(ordered, results[c.GetName()])
 	}
-	if len(p.GetRemoveComponents()) > 0 {
+	if telemetryRemoval != nil {
 		remover, ok := r.Telemetry.(componentRemover)
 		if !ok {
 			return ordered, fmt.Errorf("telemetry removal executor is unavailable")
 		}
 		var removed []*nodepb.ComponentStatus
-		var err error
 		if apply {
-			removed, err = remover.Remove(ctx, p)
+			removed, err = remover.Remove(ctx, telemetryRemoval)
 		} else {
-			removed, err = remover.ObserveRemoved(ctx, p)
+			removed, err = remover.ObserveRemoved(ctx, telemetryRemoval)
+		}
+		ordered = append(ordered, removed...)
+		if err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if len(addonRemovals) > 0 {
+		remover, ok := r.Addons.(addonRemover)
+		if !ok {
+			return ordered, fmt.Errorf("add-on removal executor is unavailable")
+		}
+		var removed []*nodepb.ComponentStatus
+		if apply {
+			removed, err = remover.Remove(ctx, p, addonRemovals)
+		} else {
+			removed, err = remover.ObserveRemoved(ctx, p, addonRemovals)
 		}
 		ordered = append(ordered, removed...)
 		if err != nil {
