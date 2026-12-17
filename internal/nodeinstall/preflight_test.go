@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 type probeSimulator struct {
@@ -167,5 +168,32 @@ func TestInvalidOptionsDoNotProbeAndBYOWarns(t *testing.T) {
 	result, err := Preflight(context.Background(), host, options)
 	if err != nil || !result.Passed() {
 		t.Fatalf("BYO should warn about instance id: %+v %v", result, err)
+	}
+}
+
+// syncingProbe reports the clock as not synchronised for the first few checks, like a machine seconds after boot.
+type syncingProbe struct {
+	*probeSimulator
+	notYet int
+}
+
+func (p *syncingProbe) Run(ctx context.Context, name string, args ...string) (string, error) {
+	if name == "timedatectl" && p.notYet > 0 {
+		p.notYet--
+		return "no", nil
+	}
+	return p.probeSimulator.Run(ctx, name, args...)
+}
+
+func TestPreflightWaitsForClockSync(t *testing.T) {
+	probe := &syncingProbe{probeSimulator: healthyProbe(), notYet: 1}
+	result, err := Preflight(context.Background(), probe, Options{Role: Server, ServiceAddress: "10.0.0.1:7443", ClockWait: 10 * time.Second})
+	if err != nil || !result.Passed() {
+		t.Fatalf("expected the clock to pass once synced, got %v %v", result.Failures(), err)
+	}
+	probe = &syncingProbe{probeSimulator: healthyProbe(), notYet: 100}
+	result, _ = Preflight(context.Background(), probe, Options{Role: Server, ServiceAddress: "10.0.0.1:7443", ClockWait: 3 * time.Second})
+	if result.Passed() {
+		t.Fatal("a clock that never syncs must still fail after the wait")
 	}
 }

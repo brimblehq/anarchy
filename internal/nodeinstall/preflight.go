@@ -10,6 +10,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
+)
+
+const (
+	// DefaultClockWait covers a machine that registers seconds after boot, before NTP first syncs.
+	DefaultClockWait  = 2 * time.Minute
+	clockPollInterval = 2 * time.Second
 )
 
 type Role string
@@ -56,6 +63,8 @@ type Options struct {
 	// WireGuardPublicKey and WireGuardEndpoint join the cluster's WireGuard network (bring-your-own machines).
 	WireGuardPublicKey string
 	WireGuardEndpoint  string
+	// ClockWait is how long the clock check waits for NTP to sync; it returns as soon as it does.
+	ClockWait time.Duration
 }
 
 // Probe intentionally has no mutation methods. Check-only and failed preflight never install or repair anything.
@@ -139,6 +148,14 @@ func Preflight(ctx context.Context, host Probe, options Options) (Result, error)
 	}
 	add("disk", err == nil && free >= 10*1024*1024*1024, "at least 10 GiB must be free in /var/lib")
 	sync, err := host.Run(ctx, "timedatectl", "show", "--property=NTPSynchronized", "--value")
+	for deadline := time.Now().Add(options.ClockWait); (err != nil || strings.TrimSpace(sync) != "yes") && time.Now().Before(deadline); {
+		select {
+		case <-ctx.Done():
+			return Result{}, ctx.Err()
+		case <-time.After(clockPollInterval):
+		}
+		sync, err = host.Run(ctx, "timedatectl", "show", "--property=NTPSynchronized", "--value")
+	}
 	add("clock", err == nil && strings.TrimSpace(sync) == "yes", "enable NTP/chrony and wait for clock synchronisation")
 	unit := "k3s"
 	if options.Role == Worker {

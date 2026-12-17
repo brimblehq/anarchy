@@ -62,7 +62,7 @@ func newKubernetesSimulator(t *testing.T) *kubernetesSimulator {
 
 func (k *kubernetesSimulator) Run(_ context.Context, input []byte, args ...string) ([]byte, error) {
 	if args[0] == "apply" {
-		if !slices.Contains(args, "--server-side") || !slices.Contains(args, "--field-manager=brimble-dns") {
+		if !slices.Contains(args, "--server-side") || !slices.Contains(args, "--field-manager=brimble-dns") || !slices.Contains(args, "--validate=false") {
 			return nil, fmt.Errorf("apply must use explicit server-side field ownership")
 		}
 		k.applied = append(k.applied, slices.Clone(input))

@@ -48,7 +48,9 @@ func (m Manager) Apply(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb
 		if err != nil {
 			return nil, err
 		}
-		if _, err := m.Kubectl.Run(ctx, manifest, "apply", "--server-side", "--field-manager=brimble-dns", "--force-conflicts", "-f", "-"); err != nil {
+		// The coredns entry is partial (only the fields Brimble owns), which kubectl's client-side check rejects.
+		// The API server still validates everything it creates or merges.
+		if _, err := m.Kubectl.Run(ctx, manifest, "apply", "--server-side", "--field-manager=brimble-dns", "--force-conflicts", "--validate=false", "-f", "-"); err != nil {
 			return nil, err
 		}
 	}
