@@ -2,8 +2,6 @@ package nodenetwork
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -11,7 +9,6 @@ import (
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -71,18 +68,11 @@ func (m Manager) expireBrimbleMachines(ctx context.Context, applied *string) err
 	if !m.confirmationExpired() {
 		return nil
 	}
-	data, err := os.ReadFile(filepath.Join(m.dir(), stateFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	config, err := m.saved()
+	if err != nil || config == nil {
+		return err
 	}
-	if err != nil {
-		return fmt.Errorf("read the saved WireGuard network: %w", err)
-	}
-	var config nodepb.NetworkConfig
-	if err := protojson.Unmarshal(data, &config); err != nil {
-		return errors.New("the saved WireGuard network is damaged")
-	}
-	stripped, changed := withoutBrimbleMachines(&config)
+	stripped, changed := withoutBrimbleMachines(config)
 	if !changed {
 		return nil
 	}

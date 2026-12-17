@@ -231,12 +231,14 @@ func TestHealthMapsEtcdNamesWithoutLosingLargeMemberIDs(t *testing.T) {
 }
 
 type peerReport struct {
-	peers []*nodepb.WireGuardPeerStatus
-	err   error
+	peers    []*nodepb.WireGuardPeerStatus
+	err      error
+	drops    []*nodepb.PeerRuleDrops
+	dropsErr error
 }
 
 func (p peerReport) PeerRuleDrops(context.Context) ([]*nodepb.PeerRuleDrops, error) {
-	return nil, nil
+	return p.drops, p.dropsErr
 }
 
 func (p peerReport) PeerStatus(context.Context) ([]*nodepb.WireGuardPeerStatus, error) {
@@ -260,6 +262,24 @@ func TestHealthReportsWireGuardPeersBestEffort(t *testing.T) {
 		t.Fatalf("an unreadable WireGuard spoiled the rest of the report: %+v %v", health, err)
 	}
 }
+// Unreadable drop counters are reported as unknown, not as a quiet node, and don't spoil the rest of the report.
+func TestHealthReportsUnreadableDropCountersAsUnknown(t *testing.T) {
+	i, p, _, _ := installerFixture(t)
+	if _, err := i.Install(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	i.Peers = peerReport{drops: []*nodepb.PeerRuleDrops{{Source: "100.96.255.240", Packets: 3}}}
+	health, err := i.Health(context.Background())
+	if err != nil || health.GetPeerRuleDropsUnknown() || len(health.GetPeerRuleDrops()) != 1 {
+		t.Fatalf("readable counters: unknown %v, drops %v, %v", health.GetPeerRuleDropsUnknown(), health.GetPeerRuleDrops(), err)
+	}
+	i.Peers = peerReport{dropsErr: errors.New("iptables-save: not found")}
+	health, err = i.Health(context.Background())
+	if err != nil || !health.GetPeerRuleDropsUnknown() || len(health.GetPeerRuleDrops()) != 0 || len(health.GetEtcdMembers()) != 1 {
+		t.Fatalf("unreadable counters: unknown %v, drops %v, %v", health.GetPeerRuleDropsUnknown(), health.GetPeerRuleDrops(), err)
+	}
+}
+
 func TestInstallerWaitsForVoterAndCurrentCilium(t *testing.T) {
 	for _, mode := range []string{"learner", "cilium"} {
 		t.Run(mode, func(t *testing.T) {

@@ -366,6 +366,9 @@ message Health {
   bool agent_token_configured = 8;
   // Packets each peer rule's source sent to a port it may not open, since the rules were last applied.
   repeated PeerRuleDrops peer_rule_drops = 9;
+  // The node has peer rules but could not read all their counters, so peer_rule_drops is incomplete or empty. A
+  // missing count is not a zero. Legacy agents omit this.
+  bool peer_rule_drops_unknown = 10;
 }
 
 message HostHealth {

@@ -2,9 +2,16 @@ package nodenetwork
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/brimblehq/anarchy/internal/nodepb"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 func TestPeerRuleDropsReadOnlyThePeerDropRules(t *testing.T) {
@@ -34,13 +41,63 @@ COMMIT
 	}
 }
 
+// withPeerRules saves an applied network whose peer rules come from these sources.
+func withPeerRules(t *testing.T, sources ...string) Manager {
+	t.Helper()
+	config := config()
+	for _, source := range sources {
+		config.PeerRules = append(config.PeerRules, &nodepb.PeerRule{Source: source, Ports: []*nodepb.PortRange{{Protocol: "tcp", First: 10443, Last: 10443}}})
+	}
+	data, err := protojson.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, stateFile), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return Manager{Dir: dir}
+}
+
 func TestPeerRuleDropsRunsIptablesSave(t *testing.T) {
-	m := &reporting{outputs: map[string]string{"filter": "[2:120] -A BRIMBLE-WG0 -s 100.96.255.241/32 -j DROP\n"}}
-	drops, err := Manager{Commands: m}.PeerRuleDrops(context.Background())
+	m := &reporting{outputs: map[string]string{"filter": "[2:120] -A BRIMBLE-WG0 -s 100.96.255.241/32 -j DROP\n[9:0] -A BRIMBLE-WG0 -s 100.96.255.250/32 -j DROP\n"}}
+	manager := withPeerRules(t, "100.96.255.241")
+	manager.Commands = m
+	drops, err := manager.PeerRuleDrops(context.Background())
 	if err != nil || len(drops) != 1 || drops[0].GetSource() != "100.96.255.241" || drops[0].GetPackets() != 2 {
-		t.Fatalf("drops = %v, err = %v", drops, err)
+		t.Fatalf("drops = %v, err = %v; want only the applied rule's counter", drops, err)
 	}
 	if !slices.Equal(m.asked, []string{"-c -t filter"}) {
 		t.Fatalf("ran %v", m.asked)
+	}
+}
+
+// A node without peer rules has nothing to count: that is known, not unknown.
+func TestPeerRuleDropsWithoutPeerRulesCountNothing(t *testing.T) {
+	for name, manager := range map[string]Manager{"never applied": {Dir: t.TempDir()}, "no rules": withPeerRules(t)} {
+		m := &reporting{}
+		manager.Commands = m
+		if drops, err := manager.PeerRuleDrops(context.Background()); err != nil || drops != nil || len(m.asked) != 0 {
+			t.Fatalf("%s: drops %v, err %v, ran %v", name, drops, err, m.asked)
+		}
+	}
+}
+
+type failingSave struct{}
+
+func (failingSave) Run(context.Context, []byte, string, ...string) ([]byte, error) {
+	return nil, errors.New("iptables-save: not found")
+}
+
+// A failed read, or a peer rule whose counter isn't there, is an error and never a zero.
+func TestPeerRuleDropsNeverTurnAMissingCounterIntoZero(t *testing.T) {
+	manager := withPeerRules(t, "100.96.255.241", "100.96.255.254")
+	manager.Commands = failingSave{}
+	if _, err := manager.PeerRuleDrops(context.Background()); err == nil {
+		t.Fatal("a failed iptables-save was reported as no drops")
+	}
+	manager.Commands = &reporting{outputs: map[string]string{"filter": "[2:120] -A BRIMBLE-WG0 -s 100.96.255.241/32 -j DROP\n"}}
+	if _, err := manager.PeerRuleDrops(context.Background()); err == nil || !strings.Contains(err.Error(), "100.96.255.254") {
+		t.Fatalf("a missing counter was not reported: %v", err)
 	}
 }

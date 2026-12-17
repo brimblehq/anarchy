@@ -172,24 +172,33 @@ func (m Manager) Run(ctx context.Context) error {
 // and load balancer edges are left out when the network was last confirmed longer than BrimbleMachineGrace ago (or
 // never): the next successful sync brings back the ones still allowed.
 func (m Manager) Up(ctx context.Context) error {
-	data, err := os.ReadFile(filepath.Join(m.dir(), stateFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read the saved WireGuard network: %w", err)
-	}
-	var config nodepb.NetworkConfig
-	if err := protojson.Unmarshal(data, &config); err != nil {
-		return errors.New("the saved WireGuard network is damaged")
+	config, err := m.saved()
+	if err != nil || config == nil {
+		return err
 	}
 	if m.confirmationExpired() {
-		if stripped, changed := withoutBrimbleMachines(&config); changed {
+		if stripped, changed := withoutBrimbleMachines(config); changed {
 			m.logf("the saved WireGuard network is not confirmed within %s: restoring it without access hubs and load balancer edges", BrimbleMachineGrace)
 			return m.Apply(ctx, stripped)
 		}
 	}
-	return m.Apply(ctx, &config)
+	return m.Apply(ctx, config)
+}
+
+// saved reads the last applied network; nil when none was ever applied.
+func (m Manager) saved() (*nodepb.NetworkConfig, error) {
+	data, err := os.ReadFile(filepath.Join(m.dir(), stateFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the saved WireGuard network: %w", err)
+	}
+	var config nodepb.NetworkConfig
+	if err := protojson.Unmarshal(data, &config); err != nil {
+		return nil, errors.New("the saved WireGuard network is damaged")
+	}
+	return &config, nil
 }
 
 // Apply brings the interface to exactly this configuration and saves it for the next boot.

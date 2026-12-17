@@ -2704,8 +2704,11 @@ type Health struct {
 	AgentTokenConfigured bool `protobuf:"varint,8,opt,name=agent_token_configured,json=agentTokenConfigured,proto3" json:"agent_token_configured,omitempty"`
 	// Packets each peer rule's source sent to a port it may not open, since the rules were last applied.
 	PeerRuleDrops []*PeerRuleDrops `protobuf:"bytes,9,rep,name=peer_rule_drops,json=peerRuleDrops,proto3" json:"peer_rule_drops,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The node has peer rules but could not read all their counters, so peer_rule_drops is incomplete or empty. A
+	// missing count is not a zero. Legacy agents omit this.
+	PeerRuleDropsUnknown bool `protobuf:"varint,10,opt,name=peer_rule_drops_unknown,json=peerRuleDropsUnknown,proto3" json:"peer_rule_drops_unknown,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *Health) Reset() {
@@ -2799,6 +2802,13 @@ func (x *Health) GetPeerRuleDrops() []*PeerRuleDrops {
 		return x.PeerRuleDrops
 	}
 	return nil
+}
+
+func (x *Health) GetPeerRuleDropsUnknown() bool {
+	if x != nil {
+		return x.PeerRuleDropsUnknown
+	}
+	return false
 }
 
 type HostHealth struct {
@@ -3631,7 +3641,7 @@ const file_node_proto_rawDesc = "" +
 	"EtcdMember\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\alearner\x18\x02 \x01(\bR\alearner\x12\x18\n" +
-	"\ahealthy\x18\x03 \x01(\bR\ahealthy\"\xc1\x03\n" +
+	"\ahealthy\x18\x03 \x01(\bR\ahealthy\"\xf8\x03\n" +
 	"\x06Health\x12\x1f\n" +
 	"\vk3s_version\x18\x01 \x01(\tR\n" +
 	"k3sVersion\x12\x14\n" +
@@ -3642,7 +3652,9 @@ const file_node_proto_rawDesc = "" +
 	"\x04host\x18\x06 \x01(\v2\x17.clusternode.HostHealthR\x04host\x12+\n" +
 	"\x11readiness_unknown\x18\a \x01(\bR\x10readinessUnknown\x124\n" +
 	"\x16agent_token_configured\x18\b \x01(\bR\x14agentTokenConfigured\x12B\n" +
-	"\x0fpeer_rule_drops\x18\t \x03(\v2\x1a.clusternode.PeerRuleDropsR\rpeerRuleDrops\"\xe4\x02\n" +
+	"\x0fpeer_rule_drops\x18\t \x03(\v2\x1a.clusternode.PeerRuleDropsR\rpeerRuleDrops\x125\n" +
+	"\x17peer_rule_drops_unknown\x18\n" +
+	" \x01(\bR\x14peerRuleDropsUnknown\"\xe4\x02\n" +
 	"\n" +
 	"HostHealth\x121\n" +
 	"\x12memory_total_bytes\x18\x01 \x01(\x04H\x00R\x10memoryTotalBytes\x88\x01\x01\x129\n" +
