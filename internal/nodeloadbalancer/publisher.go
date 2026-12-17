@@ -32,12 +32,14 @@ func (p Publisher) Run(ctx context.Context) {
 }
 
 func (p Publisher) run(ctx context.Context, wait func(context.Context, time.Duration) bool) {
+	var unreserved map[string]bool
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 		pollCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-		err := p.publish(pollCtx)
+		var err error
+		unreserved, err = p.publish(pollCtx, unreserved)
 		cancel()
 		delay := pollInterval
 		if status.Code(err) == codes.Unimplemented {
@@ -52,44 +54,83 @@ func (p Publisher) run(ctx context.Context, wait func(context.Context, time.Dura
 	}
 }
 
-// publish patches every Service whose status does not already show exactly its reserved address. One failed
-// patch does not stop the others.
-func (p Publisher) publish(ctx context.Context) error {
+// publish patches every Service whose status does not already show exactly its reserved address, and takes the
+// address off a Service whose reservation is gone, so the customer's DNS or automation never keeps pointing at an IP
+// Brimble released (and may give to someone else). One failed patch does not stop the others.
+//
+// The cluster service answers with an error whenever it can't read the reservations, so a successful answer, even an
+// empty one, is the current list. Clearing still waits for a second answer in a row without the Service:
+// previouslyUnreserved is what the last poll found, and publish returns what this one found. A failed poll returns
+// previouslyUnreserved unchanged, so it neither counts towards clearing nor resets it.
+func (p Publisher) publish(ctx context.Context, previouslyUnreserved map[string]bool) (map[string]bool, error) {
 	list, err := p.Agent.GetLoadBalancerAddresses(ctx, &nodepb.LoadBalancerAddressRequest{})
 	if err != nil {
-		return err
-	}
-	if len(list.GetAddresses()) == 0 {
-		return nil
+		return previouslyUnreserved, err
 	}
 	addresses := make(map[string]string, len(list.GetAddresses()))
 	for _, item := range list.GetAddresses() {
 		address, err := netip.ParseAddr(item.GetIp())
 		if err != nil || address.Zone() != "" || address.Is4In6() {
-			return fmt.Errorf("the cluster service sent an invalid address for Service %q", item.GetUid())
+			return previouslyUnreserved, fmt.Errorf("the cluster service sent an invalid address for Service %q", item.GetUid())
 		}
 		addresses[item.GetUid()] = address.String()
 	}
 	_, services, err := listLoadBalancers(ctx, p.Kubectl)
 	if err != nil {
-		return err
+		return previouslyUnreserved, err
 	}
+	unreserved := map[string]bool{}
 	var failed []error
 	for _, item := range services {
 		address, ok := addresses[item.Metadata.UID]
-		if !ok || item.shows(address) {
+		if !ok {
+			if !item.showsOneAddress() {
+				continue
+			}
+			unreserved[item.Metadata.UID] = true
+			if previouslyUnreserved[item.Metadata.UID] {
+				if err := p.clear(ctx, item); err != nil {
+					failed = append(failed, err)
+				}
+			}
+			continue
+		}
+		if item.shows(address) {
 			continue
 		}
 		if err := p.patch(ctx, item, address); err != nil {
 			failed = append(failed, err)
 		}
 	}
-	return errors.Join(failed...)
+	return unreserved, errors.Join(failed...)
 }
 
 func (s service) shows(address string) bool {
+	return s.showsOneAddress() && s.Status.LoadBalancer.Ingress[0].IP == address
+}
+
+// showsOneAddress reports whether the status holds what the publisher writes: one IP and no hostname. Anything else
+// was not written by Brimble and is left alone.
+func (s service) showsOneAddress() bool {
 	ingress := s.Status.LoadBalancer.Ingress
-	return len(ingress) == 1 && ingress[0].IP == address && ingress[0].Hostname == ""
+	return len(ingress) == 1 && ingress[0].IP != "" && ingress[0].Hostname == ""
+}
+
+// clear removes the address from the status. Like patch, the UID guard stops it touching a Service recreated under the
+// same name since the list.
+func (p Publisher) clear(ctx context.Context, item service) error {
+	body, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{"uid": item.Metadata.UID},
+		"status":   map[string]any{"loadBalancer": map[string]any{"ingress": nil}},
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := p.Kubectl.Run(ctx, nil, "patch", "service", "--namespace", item.Metadata.Namespace, item.Metadata.Name,
+		"--subresource=status", "--type=merge", "--patch", string(body)); err != nil {
+		return fmt.Errorf("clear the withdrawn address of Service %s/%s: %w", item.Metadata.Namespace, item.Metadata.Name, err)
+	}
+	return nil
 }
 
 // patch sets the status by name. The UID in the patch is immutable, so if the Service was deleted and recreated

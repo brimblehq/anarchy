@@ -62,7 +62,7 @@ func reserved(pairs ...string) addressList {
 func TestPublishPatchesOnlyServicesShowingTheWrongAddress(t *testing.T) {
 	kube := &cluster{list: services}
 	publisher := Publisher{Kubectl: kube, Agent: reserved("one", "1.1.1.1", "two", "8.8.4.4", "three", "2606:4700::1111", "five", "8.8.8.8")}
-	if err := publisher.publish(context.Background()); err != nil {
+	if _, err := publisher.publish(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
@@ -76,21 +76,111 @@ func TestPublishPatchesOnlyServicesShowingTheWrongAddress(t *testing.T) {
 
 func TestPublishKeepsGoingPastAFailedPatch(t *testing.T) {
 	kube := &cluster{list: services, fail: "new"}
-	err := Publisher{Kubectl: kube, Agent: reserved("one", "1.1.1.1", "three", "8.8.8.8")}.publish(context.Background())
+	_, err := Publisher{Kubectl: kube, Agent: reserved("one", "1.1.1.1", "three", "8.8.8.8")}.publish(context.Background(), nil)
 	if err == nil || len(kube.patches) != 2 {
 		t.Fatalf("error = %v, patches = %v: want the failure reported and the other Service still patched", err, kube.patches)
 	}
 }
 
-func TestPublishRefusesBadAddressesAndSkipsEmptyLists(t *testing.T) {
+func TestPublishRefusesBadAddresses(t *testing.T) {
 	kube := &cluster{list: services}
 	for _, address := range []string{"not-an-ip", "fe80::1%eth0", "::ffff:1.1.1.1"} {
-		if err := (Publisher{Kubectl: kube, Agent: reserved("one", address)}).publish(context.Background()); err == nil {
+		if _, err := (Publisher{Kubectl: kube, Agent: reserved("one", address)}).publish(context.Background(), nil); err == nil {
 			t.Fatalf("address %q was accepted", address)
 		}
 	}
-	if err := (Publisher{Kubectl: kube, Agent: reserved()}).publish(context.Background()); err != nil || len(kube.patches) != 0 {
-		t.Fatalf("error = %v, patches = %v", err, kube.patches)
+	if len(kube.patches) != 0 {
+		t.Fatalf("patches = %v after refused answers", kube.patches)
+	}
+}
+
+// Services whose reservation is gone, as the cluster service lists them. "kept" still has its address; "gone" and
+// "also-gone" lost theirs; "hostname" and "two-ips" show something Brimble never writes; "classed" belongs to another
+// load balancer; "pending" shows nothing.
+const withdrawn = `{"metadata":{"resourceVersion":"9"},"items":[
+	{"metadata":{"namespace":"web","name":"kept","uid":"k"},"spec":{"type":"LoadBalancer"},
+	 "status":{"loadBalancer":{"ingress":[{"ip":"8.8.4.4"}]}}},
+	{"metadata":{"namespace":"web","name":"gone","uid":"g"},"spec":{"type":"LoadBalancer"},
+	 "status":{"loadBalancer":{"ingress":[{"ip":"9.9.9.9"}]}}},
+	{"metadata":{"namespace":"shop","name":"also-gone","uid":"a"},"spec":{"type":"LoadBalancer"},
+	 "status":{"loadBalancer":{"ingress":[{"ip":"1.0.0.1"}]}}},
+	{"metadata":{"namespace":"web","name":"hostname","uid":"h"},"spec":{"type":"LoadBalancer"},
+	 "status":{"loadBalancer":{"ingress":[{"hostname":"lb.example.com"}]}}},
+	{"metadata":{"namespace":"web","name":"two-ips","uid":"t"},"spec":{"type":"LoadBalancer"},
+	 "status":{"loadBalancer":{"ingress":[{"ip":"1.1.1.1"},{"ip":"1.0.0.2"}]}}},
+	{"metadata":{"namespace":"web","name":"classed","uid":"c"},"spec":{"type":"LoadBalancer","loadBalancerClass":"x"},
+	 "status":{"loadBalancer":{"ingress":[{"ip":"1.1.1.2"}]}}},
+	{"metadata":{"namespace":"web","name":"pending","uid":"p"},"spec":{"type":"LoadBalancer"}}
+]}`
+
+func clearPatch(namespace, name, uid string) string {
+	return `patch service --namespace ` + namespace + ` ` + name + ` --subresource=status --type=merge --patch {"metadata":{"uid":"` + uid + `"},"status":{"loadBalancer":{"ingress":null}}}`
+}
+
+// A withdrawn address comes off the Service on the second answer in a row without its reservation, and only where
+// the status is what Brimble writes.
+func TestPublishClearsAWithdrawnAddressOnTheSecondAnswer(t *testing.T) {
+	kube := &cluster{list: withdrawn}
+	publisher := Publisher{Kubectl: kube, Agent: reserved("k", "8.8.4.4")}
+	unreserved, err := publisher.publish(context.Background(), nil)
+	if err != nil || len(kube.patches) != 0 {
+		t.Fatalf("first answer: error %v, patches %v; want nothing cleared yet", err, kube.patches)
+	}
+	if len(unreserved) != 2 || !unreserved["g"] || !unreserved["a"] {
+		t.Fatalf("unreserved = %v, want only the two Services showing a Brimble address", unreserved)
+	}
+	if _, err := publisher.publish(context.Background(), unreserved); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{clearPatch("web", "gone", "g"), clearPatch("shop", "also-gone", "a")}
+	if !slices.Equal(kube.patches, want) {
+		t.Fatalf("patches =\n%s\nwant\n%s", strings.Join(kube.patches, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// An empty list is a real answer: a cluster whose last reservation was released has its address cleared too.
+func TestPublishClearsAfterTheLastReservationIsGone(t *testing.T) {
+	kube := &cluster{list: withdrawn}
+	publisher := Publisher{Kubectl: kube, Agent: reserved()}
+	unreserved, _ := publisher.publish(context.Background(), nil)
+	if _, err := publisher.publish(context.Background(), unreserved); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(kube.patches, clearPatch("web", "kept", "k")) || len(kube.patches) != 3 {
+		t.Fatalf("patches = %v, want the three Brimble addresses cleared", kube.patches)
+	}
+}
+
+// A failed answer neither clears nor forgets: only two successful answers without the reservation clear, and an
+// answer that lists it again starts over.
+func TestPublishClearsOnlyOnSuccessfulAnswers(t *testing.T) {
+	kube := &cluster{list: withdrawn}
+	ok := Publisher{Kubectl: kube, Agent: reserved("k", "8.8.4.4", "a", "1.0.0.1")}
+	failing := Publisher{Kubectl: kube, Agent: addressList{err: status.Error(codes.Unavailable, "down")}}
+	relisted := Publisher{Kubectl: kube, Agent: reserved("k", "8.8.4.4", "a", "1.0.0.1", "g", "9.9.9.9")}
+
+	unreserved, _ := ok.publish(context.Background(), nil)
+	unreserved, err := failing.publish(context.Background(), unreserved)
+	if err == nil || len(kube.patches) != 0 || !unreserved["g"] {
+		t.Fatalf("failed answer: error %v, patches %v, unreserved %v", err, kube.patches, unreserved)
+	}
+	unreserved, _ = relisted.publish(context.Background(), unreserved)
+	if _, err := ok.publish(context.Background(), unreserved); err != nil || len(kube.patches) != 0 {
+		t.Fatalf("an address listed again in between was cleared: %v %v", err, kube.patches)
+	}
+}
+
+func TestPublisherRunCarriesTheUnreservedServicesBetweenPolls(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	kube := &cluster{list: withdrawn}
+	polls := 0
+	Publisher{Kubectl: kube, Agent: reserved("k", "8.8.4.4", "a", "1.0.0.1")}.run(ctx, func(context.Context, time.Duration) bool {
+		polls++
+		return polls < 2
+	})
+	if !slices.Equal(kube.patches, []string{clearPatch("web", "gone", "g")}) {
+		t.Fatalf("patches after two polls = %v, want the withdrawn address cleared once", kube.patches)
 	}
 }
 
