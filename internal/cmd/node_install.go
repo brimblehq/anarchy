@@ -55,7 +55,7 @@ func newNodeInstallCmd() *cobra.Command {
 			}
 		}
 		logf := func(format string, args ...any) { fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...) }
-		options := nodeinstall.Options{ServiceAddress: address, RequireInstanceData: !byo, RequireVirtualization: dedicated}
+		options := nodeinstall.Options{ServiceAddress: address, RequireInstanceData: !byo, RequireVirtualization: dedicated, ClockWait: nodeinstall.DefaultClockWait}
 		network := nodenetwork.Manager{Commands: nodenetwork.LocalCommands{}, Logf: logf}
 		// Bring-your-own machines join the cluster's WireGuard network; only the public key leaves the machine.
 		var err error
