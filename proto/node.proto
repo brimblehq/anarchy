@@ -33,6 +33,10 @@ service NodeAgent {
   rpc ReportLoadBalancerServices (LoadBalancerServiceSnapshot) returns (LoadBalancerServiceReceipt) {}
   rpc IssueNodeLoadBalancerCertificate (NodeLoadBalancerCertificateRequest) returns (LoadBalancerCertificate) {}
   rpc IssueEdgeLoadBalancerCertificate (EdgeLoadBalancerCertificateRequest) returns (LoadBalancerCertificate) {}
+  // A load balancer edge sends its WireGuard key for one cluster and gets its place on that cluster's network: its
+  // inside address and the cluster's nodes as peers. Peers have no endpoint: nodes connect out to the edge, so
+  // workers need no public IP. Poll it like GetNetwork; sending a new key rotates it and keeps the address.
+  rpc GetEdgeNetwork (EdgeNetworkRequest) returns (NetworkConfig) {}
   // Control planes read the address reserved for each Service and write it to the Service's status.loadBalancer.
   rpc GetLoadBalancerAddresses (LoadBalancerAddressRequest) returns (LoadBalancerAddressList) {}
 }
@@ -71,6 +75,16 @@ message EdgeLoadBalancerCertificateRequest {
   string cluster_id = 1;
   string machine_id = 2;
   string csr_pem = 3;
+}
+
+message EdgeNetworkRequest {
+  string cluster_id = 1;
+  string machine_id = 2;
+  // The edge's WireGuard public key for this cluster, made on the edge. Use a different key for every cluster.
+  string wireguard_public_key = 3;
+  // The UDP port this cluster's tunnel listens on at the edge's public IP. One edge serves many clusters, so each
+  // cluster's tunnel has its own port.
+  int32 listen_port = 4;
 }
 
 message LoadBalancerCertificate {
@@ -350,6 +364,8 @@ message Health {
   // A failed readiness probe is unknown, not a fresh negative Kubernetes observation. Legacy agents omit this.
   bool readiness_unknown = 7;
   bool agent_token_configured = 8;
+  // Packets each peer rule's source sent to a port it may not open, since the rules were last applied.
+  repeated PeerRuleDrops peer_rule_drops = 9;
 }
 
 message HostHealth {
@@ -367,6 +383,11 @@ message FilesystemHealth {
   optional uint64 available_bytes = 3;
   optional uint64 total_inodes = 4;
   optional uint64 available_inodes = 5;
+}
+
+message PeerRuleDrops {
+  string source = 1;
+  int64 packets = 2;
 }
 
 message WireGuardPeerStatus {

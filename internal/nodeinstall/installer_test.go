@@ -235,6 +235,10 @@ type peerReport struct {
 	err   error
 }
 
+func (p peerReport) PeerRuleDrops(context.Context) ([]*nodepb.PeerRuleDrops, error) {
+	return nil, nil
+}
+
 func (p peerReport) PeerStatus(context.Context) ([]*nodepb.WireGuardPeerStatus, error) {
 	return p.peers, p.err
 }

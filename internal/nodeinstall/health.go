@@ -51,6 +51,18 @@ func (i Installer) peerStatus(ctx context.Context) []*nodepb.WireGuardPeerStatus
 	return peers
 }
 
+// peerRuleDrops is left out of the report when the counters can't be read; a missing count is not a zero.
+func (i Installer) peerRuleDrops(ctx context.Context) []*nodepb.PeerRuleDrops {
+	if i.Peers == nil {
+		return nil
+	}
+	drops, err := i.Peers.PeerRuleDrops(ctx)
+	if err != nil {
+		return nil
+	}
+	return drops
+}
+
 func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -100,6 +112,7 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 		}
 	}
 	health.WireguardPeers = i.peerStatus(ctx)
+	health.PeerRuleDrops = i.peerRuleDrops(ctx)
 	if record.Role == Worker {
 		return health, nil
 	}

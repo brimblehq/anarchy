@@ -157,6 +157,15 @@ func TestApplyCreatesTheInterfaceAndKeepsTheKeyOffTheCommandLine(t *testing.T) {
 	if got := m.commands(); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("commands:\n%s", strings.Join(got, "\n"))
 	}
+	// The wg0 firewall (the first restore) drops the Brimble machine block of this node's network.
+	for _, c := range m.calls {
+		if c.name == "iptables-restore" && len(c.args) > 0 && c.args[0] == "-w" {
+			if !strings.Contains(c.input, "-A BRIMBLE-WG0 -s 100.96.255.240/28 -j DROP") {
+				t.Fatalf("the wg0 firewall lacks the Brimble machine block:\n%s", c.input)
+			}
+			break
+		}
+	}
 	stored, _ := os.ReadFile(filepath.Join(manager.Dir, keyFile))
 	private := strings.TrimSpace(string(stored))
 	var conf string

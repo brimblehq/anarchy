@@ -31,6 +31,7 @@ const (
 	NodeAgent_ReportLoadBalancerServices_FullMethodName       = "/clusternode.NodeAgent/ReportLoadBalancerServices"
 	NodeAgent_IssueNodeLoadBalancerCertificate_FullMethodName = "/clusternode.NodeAgent/IssueNodeLoadBalancerCertificate"
 	NodeAgent_IssueEdgeLoadBalancerCertificate_FullMethodName = "/clusternode.NodeAgent/IssueEdgeLoadBalancerCertificate"
+	NodeAgent_GetEdgeNetwork_FullMethodName                   = "/clusternode.NodeAgent/GetEdgeNetwork"
 	NodeAgent_GetLoadBalancerAddresses_FullMethodName         = "/clusternode.NodeAgent/GetLoadBalancerAddresses"
 )
 
@@ -67,6 +68,10 @@ type NodeAgentClient interface {
 	ReportLoadBalancerServices(ctx context.Context, in *LoadBalancerServiceSnapshot, opts ...grpc.CallOption) (*LoadBalancerServiceReceipt, error)
 	IssueNodeLoadBalancerCertificate(ctx context.Context, in *NodeLoadBalancerCertificateRequest, opts ...grpc.CallOption) (*LoadBalancerCertificate, error)
 	IssueEdgeLoadBalancerCertificate(ctx context.Context, in *EdgeLoadBalancerCertificateRequest, opts ...grpc.CallOption) (*LoadBalancerCertificate, error)
+	// A load balancer edge sends its WireGuard key for one cluster and gets its place on that cluster's network: its
+	// inside address and the cluster's nodes as peers. Peers have no endpoint: nodes connect out to the edge, so
+	// workers need no public IP. Poll it like GetNetwork; sending a new key rotates it and keeps the address.
+	GetEdgeNetwork(ctx context.Context, in *EdgeNetworkRequest, opts ...grpc.CallOption) (*NetworkConfig, error)
 	// Control planes read the address reserved for each Service and write it to the Service's status.loadBalancer.
 	GetLoadBalancerAddresses(ctx context.Context, in *LoadBalancerAddressRequest, opts ...grpc.CallOption) (*LoadBalancerAddressList, error)
 }
@@ -199,6 +204,16 @@ func (c *nodeAgentClient) IssueEdgeLoadBalancerCertificate(ctx context.Context, 
 	return out, nil
 }
 
+func (c *nodeAgentClient) GetEdgeNetwork(ctx context.Context, in *EdgeNetworkRequest, opts ...grpc.CallOption) (*NetworkConfig, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(NetworkConfig)
+	err := c.cc.Invoke(ctx, NodeAgent_GetEdgeNetwork_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *nodeAgentClient) GetLoadBalancerAddresses(ctx context.Context, in *LoadBalancerAddressRequest, opts ...grpc.CallOption) (*LoadBalancerAddressList, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(LoadBalancerAddressList)
@@ -242,6 +257,10 @@ type NodeAgentServer interface {
 	ReportLoadBalancerServices(context.Context, *LoadBalancerServiceSnapshot) (*LoadBalancerServiceReceipt, error)
 	IssueNodeLoadBalancerCertificate(context.Context, *NodeLoadBalancerCertificateRequest) (*LoadBalancerCertificate, error)
 	IssueEdgeLoadBalancerCertificate(context.Context, *EdgeLoadBalancerCertificateRequest) (*LoadBalancerCertificate, error)
+	// A load balancer edge sends its WireGuard key for one cluster and gets its place on that cluster's network: its
+	// inside address and the cluster's nodes as peers. Peers have no endpoint: nodes connect out to the edge, so
+	// workers need no public IP. Poll it like GetNetwork; sending a new key rotates it and keeps the address.
+	GetEdgeNetwork(context.Context, *EdgeNetworkRequest) (*NetworkConfig, error)
 	// Control planes read the address reserved for each Service and write it to the Service's status.loadBalancer.
 	GetLoadBalancerAddresses(context.Context, *LoadBalancerAddressRequest) (*LoadBalancerAddressList, error)
 	mustEmbedUnimplementedNodeAgentServer()
@@ -289,6 +308,9 @@ func (UnimplementedNodeAgentServer) IssueNodeLoadBalancerCertificate(context.Con
 }
 func (UnimplementedNodeAgentServer) IssueEdgeLoadBalancerCertificate(context.Context, *EdgeLoadBalancerCertificateRequest) (*LoadBalancerCertificate, error) {
 	return nil, status.Error(codes.Unimplemented, "method IssueEdgeLoadBalancerCertificate not implemented")
+}
+func (UnimplementedNodeAgentServer) GetEdgeNetwork(context.Context, *EdgeNetworkRequest) (*NetworkConfig, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetEdgeNetwork not implemented")
 }
 func (UnimplementedNodeAgentServer) GetLoadBalancerAddresses(context.Context, *LoadBalancerAddressRequest) (*LoadBalancerAddressList, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetLoadBalancerAddresses not implemented")
@@ -530,6 +552,24 @@ func _NodeAgent_IssueEdgeLoadBalancerCertificate_Handler(srv interface{}, ctx co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeAgent_GetEdgeNetwork_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EdgeNetworkRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).GetEdgeNetwork(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_GetEdgeNetwork_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).GetEdgeNetwork(ctx, req.(*EdgeNetworkRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NodeAgent_GetLoadBalancerAddresses_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(LoadBalancerAddressRequest)
 	if err := dec(in); err != nil {
@@ -602,6 +642,10 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "IssueEdgeLoadBalancerCertificate",
 			Handler:    _NodeAgent_IssueEdgeLoadBalancerCertificate_Handler,
+		},
+		{
+			MethodName: "GetEdgeNetwork",
+			Handler:    _NodeAgent_GetEdgeNetwork_Handler,
 		},
 		{
 			MethodName: "GetLoadBalancerAddresses",

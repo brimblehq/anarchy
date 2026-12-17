@@ -32,10 +32,28 @@ var ipv6Enabled = func() bool {
 	return err == nil
 }
 
+// brimbleMachineBits sizes the block at the top of the WireGuard network that the cluster service keeps for Brimble
+// machines joining a cluster (access hubs, load balancer edges). Nodes always sit below it.
+const brimbleMachineBits = 28
+
+// brimbleMachines returns that block for the node's network, or false when the network is too small to have one.
+func brimbleMachines(network netip.Prefix) (netip.Prefix, bool) {
+	network = network.Masked()
+	if !network.Addr().Is4() || network.Bits() > brimbleMachineBits {
+		return netip.Prefix{}, false
+	}
+	last := network.Addr().As4()
+	for i := network.Bits(); i < 32; i++ {
+		last[i/8] |= 1 << (7 - i%8)
+	}
+	return netip.PrefixFrom(netip.AddrFrom4(last), brimbleMachineBits).Masked(), true
+}
+
 // applyFirewall replaces the chain's rules in one iptables-restore, so there is never a moment with half of them, and
 // sends wg0's traffic through it.
-func (m Manager) applyFirewall(ctx context.Context, ports []*nodepb.PortRange, peers []*nodepb.PeerRule) error {
-	if _, err := m.Commands.Run(ctx, firewallRulesWithPeers(ports, peers), "iptables-restore", "-w", "--noflush"); err != nil {
+func (m Manager) applyFirewall(ctx context.Context, network netip.Prefix, ports []*nodepb.PortRange, peers []*nodepb.PeerRule) error {
+	reserved, _ := brimbleMachines(network)
+	if _, err := m.Commands.Run(ctx, firewallRulesWithPeers(ports, peers, reserved), "iptables-restore", "-w", "--noflush"); err != nil {
 		return fmt.Errorf("apply the %s firewall: %w", Interface, err)
 	}
 	return m.ensureJump(ctx, "iptables", "-i", Interface, "-j", Chain)
@@ -115,13 +133,17 @@ func checkSources(sources []string) error {
 // firewallRules accepts replies to this node's own connections, ping (Cilium's health checks use it) and the allowed
 // ports, and drops the rest. Ports must have passed checkPorts.
 func firewallRules(ports []*nodepb.PortRange) []byte {
-	return firewallRulesWithPeers(ports, nil)
+	return firewallRulesWithPeers(ports, nil, netip.Prefix{})
 }
 
 // firewallRulesWithPeers puts each peer rule before everything but replies: its source may open only its own ports,
 // and the rest of what it sends is dropped, so the generic allowed ports never apply to it. Rules must have passed
 // checkPeerRules.
-func firewallRulesWithPeers(ports []*nodepb.PortRange, peers []*nodepb.PeerRule) []byte {
+//
+// After the peer rules, the whole Brimble machine block (reserved, when valid) is dropped. A hub or edge whose rule was
+// just taken away may still be a WireGuard peer, because the peer is removed after the firewall and that step can
+// fail; it then reaches nothing instead of every generic port.
+func firewallRulesWithPeers(ports []*nodepb.PortRange, peers []*nodepb.PeerRule, reserved netip.Prefix) []byte {
 	lines := []string{
 		"*filter",
 		":" + Chain + " - [0:0]",
@@ -134,6 +156,9 @@ func firewallRulesWithPeers(ports []*nodepb.PortRange, peers []*nodepb.PeerRule)
 			lines = append(lines, fmt.Sprintf("-A %s -s %s -p %s --dport %d:%d -j ACCEPT", Chain, source, allowed.GetProtocol(), allowed.GetFirst(), allowed.GetLast()))
 		}
 		lines = append(lines, fmt.Sprintf("-A %s -s %s -j DROP", Chain, source))
+	}
+	if reserved.IsValid() {
+		lines = append(lines, fmt.Sprintf("-A %s -s %s -j DROP", Chain, reserved))
 	}
 	lines = append(lines, "-A "+Chain+" -p icmp -j ACCEPT")
 	for _, allowed := range ports {
