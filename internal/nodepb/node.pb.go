@@ -693,8 +693,11 @@ type LoadBalancerService struct {
 	Generation            int64                      `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
 	ExternalTrafficPolicy string                     `protobuf:"bytes,5,opt,name=external_traffic_policy,json=externalTrafficPolicy,proto3" json:"external_traffic_policy,omitempty"`
 	Ports                 []*LoadBalancerServicePort `protobuf:"bytes,6,rep,name=ports,proto3" json:"ports,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// The Service's Kubernetes creation time, Unix seconds; 0 when unknown (older agents). When a cluster has more
+	// ports than its load balancer budget, the oldest Services keep their routes, so a new one never takes them away.
+	CreatedUnix   int64 `protobuf:"varint,7,opt,name=created_unix,json=createdUnix,proto3" json:"created_unix,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LoadBalancerService) Reset() {
@@ -767,6 +770,13 @@ func (x *LoadBalancerService) GetPorts() []*LoadBalancerServicePort {
 		return x.Ports
 	}
 	return nil
+}
+
+func (x *LoadBalancerService) GetCreatedUnix() int64 {
+	if x != nil {
+		return x.CreatedUnix
+	}
+	return 0
 }
 
 type LoadBalancerServicePort struct {
@@ -3457,7 +3467,7 @@ const file_node_proto_rawDesc = "" +
 	"\x0fexpires_at_unix\x18\x04 \x01(\x03R\rexpiresAtUnix\"\x86\x01\n" +
 	"\x1bLoadBalancerServiceSnapshot\x12)\n" +
 	"\x10resource_version\x18\x01 \x01(\tR\x0fresourceVersion\x12<\n" +
-	"\bservices\x18\x02 \x03(\v2 .clusternode.LoadBalancerServiceR\bservices\"\xed\x01\n" +
+	"\bservices\x18\x02 \x03(\v2 .clusternode.LoadBalancerServiceR\bservices\"\x90\x02\n" +
 	"\x13LoadBalancerService\x12\x1c\n" +
 	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
@@ -3466,7 +3476,8 @@ const file_node_proto_rawDesc = "" +
 	"generation\x18\x04 \x01(\x03R\n" +
 	"generation\x126\n" +
 	"\x17external_traffic_policy\x18\x05 \x01(\tR\x15externalTrafficPolicy\x12:\n" +
-	"\x05ports\x18\x06 \x03(\v2$.clusternode.LoadBalancerServicePortR\x05ports\"z\n" +
+	"\x05ports\x18\x06 \x03(\v2$.clusternode.LoadBalancerServicePortR\x05ports\x12!\n" +
+	"\fcreated_unix\x18\a \x01(\x03R\vcreatedUnix\"z\n" +
 	"\x17LoadBalancerServicePort\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bprotocol\x18\x02 \x01(\tR\bprotocol\x12\x12\n" +

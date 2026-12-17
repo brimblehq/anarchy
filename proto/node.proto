@@ -106,6 +106,9 @@ message LoadBalancerService {
   int64 generation = 4;
   string external_traffic_policy = 5;
   repeated LoadBalancerServicePort ports = 6;
+  // The Service's Kubernetes creation time, Unix seconds; 0 when unknown (older agents). When a cluster has more
+  // ports than its load balancer budget, the oldest Services keep their routes, so a new one never takes them away.
+  int64 created_unix = 7;
 }
 
 message LoadBalancerServicePort {
