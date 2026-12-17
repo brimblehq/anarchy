@@ -248,6 +248,133 @@
           "Deny"
         ]
       }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-pod-security-namespaces"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE"
+              ],
+              "resources": [
+                "namespaces"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "customer-namespace",
+            "expression": "!(object.metadata.name in ['brimble-access','brimble-system','kube-node-lease','kube-public','kube-system'])"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "!has(object.metadata.labels) || ((!('pod-security.kubernetes.io/enforce' in object.metadata.labels) || object.metadata.labels['pod-security.kubernetes.io/enforce'] in ['baseline', 'restricted']) && (!('pod-security.kubernetes.io/enforce-version' in object.metadata.labels) || object.metadata.labels['pod-security.kubernetes.io/enforce-version'] == 'latest'))",
+            "message": "Customer namespaces must enforce baseline or restricted Pod Security at the latest version"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-pod-security-namespaces"
+      },
+      "spec": {
+        "policyName": "brimble-pod-security-namespaces",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-worker-host-access"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE"
+              ],
+              "resources": [
+                "pods",
+                "pods/ephemeralcontainers"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "customer-namespace",
+            "expression": "!(request.namespace in ['brimble-access','brimble-system','kube-node-lease','kube-public','kube-system'])"
+          }
+        ],
+        "variables": [
+          {
+            "name": "containers",
+            "expression": "object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : []) + (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : [])"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "(!has(object.spec.hostNetwork) || !object.spec.hostNetwork) && (!has(object.spec.hostPID) || !object.spec.hostPID) && (!has(object.spec.hostIPC) || !object.spec.hostIPC)",
+            "message": "Customer pods cannot share host namespaces"
+          },
+          {
+            "expression": "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))",
+            "message": "Customer pods cannot mount the host filesystem"
+          },
+          {
+            "expression": "variables.containers.all(c, !has(c.securityContext) || ((!has(c.securityContext.privileged) || !c.securityContext.privileged) && (!has(c.securityContext.procMount) || c.securityContext.procMount == 'Default') && (!has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) || c.securityContext.capabilities.add.all(cap, cap in ['AUDIT_WRITE','CHOWN','DAC_OVERRIDE','FOWNER','FSETID','KILL','MKNOD','NET_BIND_SERVICE','SETFCAP','SETGID','SETPCAP','SETUID','SYS_CHROOT'])) && (!has(c.securityContext.windowsOptions) || !has(c.securityContext.windowsOptions.hostProcess) || !c.securityContext.windowsOptions.hostProcess)))",
+            "message": "Customer containers cannot request host privileges"
+          },
+          {
+            "expression": "!has(object.spec.securityContext) || !has(object.spec.securityContext.windowsOptions) || !has(object.spec.securityContext.windowsOptions.hostProcess) || !object.spec.securityContext.windowsOptions.hostProcess",
+            "message": "Customer pods cannot run Windows host processes"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-worker-host-access"
+      },
+      "spec": {
+        "policyName": "brimble-worker-host-access",
+        "validationActions": [
+          "Deny"
+        ]
+      }
     }
   ],
   "dedicated": [
