@@ -131,8 +131,14 @@ func newNodeInstallCmd() *cobra.Command {
 		}
 		// Upgrades swap k3s in place, on any systemd host this agent installed.
 		capabilities = append(capabilities, nodeinstall.PhaseUpgrade)
+		if role == "server" {
+			capabilities = append(capabilities, nodeinstall.PhaseCiliumUpgrade)
+		}
 		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options, Peers: network, AgentVersion: version, Capabilities: capabilities}
 		jobs[nodeinstall.PhaseUpgrade] = installer.Upgrade
+		if role == "server" {
+			jobs[nodeinstall.PhaseCiliumUpgrade] = installer.UpgradeCilium
+		}
 		manager := nodecomponents.RuntimeComponents{DNS: nodecomponents.Manager{Kubectl: kubectl}, Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry}, Scaling: nodescaling.Manager{Kubectl: kubectl, Config: scaling}, Storage: nodestorage.Manager{Kubectl: kubectl}, Addons: nodeaddons.Manager{Kubectl: kubectl}}
 		// Control planes also take the encrypted etcd snapshots the cluster service schedules (BRI-792).
 		snapshots, stopSnapshots := context.WithCancel(cmd.Context())
