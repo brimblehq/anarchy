@@ -81,6 +81,8 @@ type Manager struct {
 	Dir  string
 	Poll time.Duration
 	Logf func(format string, args ...any)
+	// Now is the clock; nil uses time.Now.
+	Now func() time.Time
 }
 
 // Key returns this machine's WireGuard public key, creating the key pair on first use.
@@ -116,12 +118,17 @@ func (m Manager) privateKey() (*ecdh.PrivateKey, error) {
 	return private, nil
 }
 
-// Sync fetches the network once and applies it when it changed.
+// Sync fetches the network once and applies it when it changed. When the cluster service can't be reached, access
+// hubs and load balancer edges are taken off wg0 once BrimbleMachineGrace has passed since it last confirmed the
+// network, so a revocation the node never heard of still ends.
 func (m Manager) Sync(ctx context.Context, applied *string) error {
 	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	config, err := m.Agent.GetNetwork(callCtx, &nodepb.GetNetworkRequest{Capabilities: Capabilities})
 	cancel()
 	if err != nil {
+		if expireErr := m.expireBrimbleMachines(ctx, applied); expireErr != nil {
+			return errors.Join(err, expireErr)
+		}
 		return err
 	}
 	fingerprint, err := fingerprintOf(config)
@@ -129,6 +136,7 @@ func (m Manager) Sync(ctx context.Context, applied *string) error {
 		return err
 	}
 	if applied != nil && *applied == fingerprint {
+		m.confirm()
 		return nil
 	}
 	if err := m.Apply(ctx, config); err != nil {
@@ -137,6 +145,7 @@ func (m Manager) Sync(ctx context.Context, applied *string) error {
 	if applied != nil {
 		*applied = fingerprint
 	}
+	m.confirm()
 	return nil
 }
 
@@ -159,20 +168,37 @@ func (m Manager) Run(ctx context.Context) error {
 	}
 }
 
-// Up restores the last applied network at boot, before k3s starts, without needing the cluster service.
+// Up restores the last applied network at boot, before k3s starts, without needing the cluster service. Access hubs
+// and load balancer edges are left out when the network was last confirmed longer than BrimbleMachineGrace ago (or
+// never): the next successful sync brings back the ones still allowed.
 func (m Manager) Up(ctx context.Context) error {
+	config, err := m.saved()
+	if err != nil || config == nil {
+		return err
+	}
+	if m.confirmationExpired() {
+		if stripped, changed := withoutBrimbleMachines(config); changed {
+			m.logf("the saved WireGuard network is not confirmed within %s: restoring it without access hubs and load balancer edges", BrimbleMachineGrace)
+			return m.Apply(ctx, stripped)
+		}
+	}
+	return m.Apply(ctx, config)
+}
+
+// saved reads the last applied network; nil when none was ever applied.
+func (m Manager) saved() (*nodepb.NetworkConfig, error) {
 	data, err := os.ReadFile(filepath.Join(m.dir(), stateFile))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("read the saved WireGuard network: %w", err)
+		return nil, fmt.Errorf("read the saved WireGuard network: %w", err)
 	}
 	var config nodepb.NetworkConfig
 	if err := protojson.Unmarshal(data, &config); err != nil {
-		return errors.New("the saved WireGuard network is damaged")
+		return nil, errors.New("the saved WireGuard network is damaged")
 	}
-	return m.Apply(ctx, &config)
+	return &config, nil
 }
 
 // Apply brings the interface to exactly this configuration and saves it for the next boot.
@@ -197,7 +223,7 @@ func (m Manager) Apply(ctx context.Context, config *nodepb.NetworkConfig) error 
 		return fmt.Errorf("address %s: %w", Interface, err)
 	}
 	// Firewall first: a new peer that comes with a peer rule must never be on wg0 before its rule is.
-	if err := m.applyFirewall(ctx, config.GetAllowedPorts(), config.GetPeerRules()); err != nil {
+	if err := m.applyFirewall(ctx, address, config.GetAllowedPorts(), config.GetPeerRules()); err != nil {
 		return err
 	}
 	if _, err := m.Commands.Run(ctx, render(private, config), "wg", "syncconf", Interface, "/dev/stdin"); err != nil {

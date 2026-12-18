@@ -67,7 +67,7 @@ func TestReadSnapshotFiltersAndFollowsContinuation(t *testing.T) {
 			{"metadata":{"name":"deleting","deletionTimestamp":"2026-12-02T00:00:00Z"},"spec":{"type":"LoadBalancer"}}
 		]}`,
 		`{"metadata":{"resourceVersion":"50"},"items":[
-			{"metadata":{"namespace":"default","name":"gateway","uid":"one","generation":2},
+			{"metadata":{"namespace":"default","name":"gateway","uid":"one","generation":2,"creationTimestamp":"2026-12-01T10:00:00Z"},
 			 "spec":{"type":"LoadBalancer","externalTrafficPolicy":"Local","ports":[{"protocol":"TCP","port":443,"nodePort":30443}]}}
 		]}`,
 	}}
@@ -78,6 +78,9 @@ func TestReadSnapshotFiltersAndFollowsContinuation(t *testing.T) {
 	service := snapshot.Services[0]
 	if service.GetUid() != "one" || service.GetGeneration() != 2 || service.GetExternalTrafficPolicy() != "Local" || service.GetPorts()[0].GetNodePort() != 30443 {
 		t.Fatalf("service fields lost: %v", service)
+	}
+	if service.GetCreatedUnix() != 1796119200 {
+		t.Fatalf("created = %d, want the Service's creation time", service.GetCreatedUnix())
 	}
 	if len(pages.calls) != 2 || !strings.Contains(pages.calls[1], "continue=a%2B%2F%3D") {
 		t.Fatalf("continuation not preserved: %v", pages.calls)

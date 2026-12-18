@@ -107,6 +107,7 @@ type service struct {
 		Name              string  `json:"name"`
 		UID               string  `json:"uid"`
 		Generation        int64   `json:"generation"`
+		CreationTimestamp string  `json:"creationTimestamp"`
 		DeletionTimestamp *string `json:"deletionTimestamp"`
 	} `json:"metadata"`
 	Spec struct {
@@ -182,6 +183,10 @@ func (s service) loadBalancer() *nodepb.LoadBalancerService {
 	report := &nodepb.LoadBalancerService{
 		Namespace: s.Metadata.Namespace, Name: s.Metadata.Name, Uid: s.Metadata.UID,
 		Generation: s.Metadata.Generation, ExternalTrafficPolicy: s.Spec.ExternalTrafficPolicy,
+	}
+	// Kubernetes always sets it; an unreadable one is sent as unknown rather than failing the whole report.
+	if created, err := time.Parse(time.RFC3339, s.Metadata.CreationTimestamp); err == nil && created.Unix() > 0 {
+		report.CreatedUnix = created.Unix()
 	}
 	for _, port := range s.Spec.Ports {
 		report.Ports = append(report.Ports, &nodepb.LoadBalancerServicePort{

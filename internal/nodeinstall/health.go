@@ -51,6 +51,20 @@ func (i Installer) peerStatus(ctx context.Context) []*nodepb.WireGuardPeerStatus
 	return peers
 }
 
+// peerRuleDrops returns the counts and whether they are unknown. When the counters can't be read the counts are
+// left out and reported unknown: a missing count is not a zero, and saying so lets the cluster service alert on a
+// node whose probe detection has stopped working instead of reading it as a quiet node.
+func (i Installer) peerRuleDrops(ctx context.Context) ([]*nodepb.PeerRuleDrops, bool) {
+	if i.Peers == nil {
+		return nil, false
+	}
+	drops, err := i.Peers.PeerRuleDrops(ctx)
+	if err != nil {
+		return nil, true
+	}
+	return drops, false
+}
+
 func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -100,6 +114,7 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 		}
 	}
 	health.WireguardPeers = i.peerStatus(ctx)
+	health.PeerRuleDrops, health.PeerRuleDropsUnknown = i.peerRuleDrops(ctx)
 	if record.Role == Worker {
 		return health, nil
 	}
