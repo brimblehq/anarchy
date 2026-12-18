@@ -115,6 +115,7 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	if err == nil {
 		health.CaCertificate = string(ca)
 	}
+	health.DeprecatedApis = deprecatedAPIs(func() ([]byte, error) { return kubectl("get", "--raw", "/metrics") }, time.Now())
 	base := []string{"--endpoints=https://127.0.0.1:2379", "--cacert=" + i.Files.Path("/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt"), "--cert=" + i.Files.Path("/var/lib/rancher/k3s/server/tls/etcd/client.crt"), "--key=" + i.Files.Path("/var/lib/rancher/k3s/server/tls/etcd/client.key")}
 	membersData, err := i.Commands.Run(ctx, nil, i.Files.Path("/usr/local/bin/brimble-etcdctl"), append(base, "member", "list", "-w", "json")...)
 	if err != nil {
