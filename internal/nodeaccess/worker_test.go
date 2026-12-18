@@ -152,3 +152,44 @@ func TestPoliciesProtectSharedCRDsBuiltInRolesAndExternalIPs(t *testing.T) {
 		}
 	}
 }
+
+// Host isolation must apply to controller-created pods as well as direct member
+// requests, and remain present when dedicated control planes are disabled.
+func TestHostIsolationCoversControllerPodsAndDebugContainers(t *testing.T) {
+	for _, dedicated := range []bool{false, true} {
+		policies, err := Policies(dedicated)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, policy := range policies {
+			if policy["kind"] != "ValidatingAdmissionPolicy" || policy["metadata"].(map[string]interface{})["name"] != "brimble-worker-host-access" {
+				continue
+			}
+			found = true
+			spec := policy["spec"].(map[string]interface{})
+			if spec["failurePolicy"] != "Fail" {
+				t.Fatal("host policy must fail closed")
+			}
+			conditions, _ := json.Marshal(spec["matchConditions"])
+			if strings.Contains(string(conditions), "userInfo") || strings.Contains(string(conditions), "startsWith") {
+				t.Fatal("host policy must use exact system namespaces and apply to controller identities")
+			}
+			rules, _ := json.Marshal(spec["matchConstraints"])
+			for _, resource := range []string{"pods", "pods/ephemeralcontainers", "CREATE", "UPDATE"} {
+				if !strings.Contains(string(rules), resource) {
+					t.Fatalf("missing %s admission", resource)
+				}
+			}
+			variables, _ := json.Marshal(spec["variables"])
+			for _, group := range []string{"containers", "initContainers", "ephemeralContainers"} {
+				if !strings.Contains(string(variables), group) {
+					t.Fatalf("unchecked %s", group)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("host policy missing with dedicated=%v", dedicated)
+		}
+	}
+}

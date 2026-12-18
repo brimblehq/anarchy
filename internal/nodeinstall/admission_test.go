@@ -68,7 +68,7 @@ func TestServerConfigLoadsStaticAdmissionPolicies(t *testing.T) {
 	}
 	plan.KubernetesVersion = "1.35.4"
 	for _, arg := range apiserverArgs(t, plan) {
-		if strings.Contains(arg, "admission-control-config-file") || strings.Contains(arg, "ManifestBased") {
+		if strings.Contains(arg, "ManifestBased") {
 			t.Fatalf("older Kubernetes must use only the API fallback: %s", arg)
 		}
 	}
@@ -110,7 +110,7 @@ func TestInstallerWritesStaticPoliciesBeforeStartingServer(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &config) != nil {
 		t.Fatalf("admission config: %v", err)
 	}
-	if len(config.Plugins) != 1 || config.Plugins[0].Name != "ValidatingAdmissionPolicy" || config.Plugins[0].Configuration.Kind != "ValidatingAdmissionPolicyConfiguration" || config.Plugins[0].Configuration.StaticManifestsDir != StaticPolicyDir {
+	if len(config.Plugins) != 2 || config.Plugins[0].Name != "PodSecurity" || config.Plugins[1].Name != "ValidatingAdmissionPolicy" || config.Plugins[1].Configuration.Kind != "ValidatingAdmissionPolicyConfiguration" || config.Plugins[1].Configuration.StaticManifestsDir != StaticPolicyDir {
 		t.Fatalf("unexpected admission config %+v", config)
 	}
 	if filepath.Dir(AdmissionConfigPath) == StaticPolicyDir {
@@ -132,6 +132,66 @@ func TestInstallerWorkerHasNoStaticPolicies(t *testing.T) {
 	for _, path := range []string{StaticPolicyPath, AdmissionConfigPath} {
 		if _, err := os.Stat(i.Files.Path(path)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("worker wrote %s", path)
+		}
+	}
+}
+
+// TestPodSecurityDefaultsCannotExemptCustomerControllers checks the configuration
+// used by every control plane, including versions without file-loaded policies.
+func TestPodSecurityDefaultsCannotExemptCustomerControllers(t *testing.T) {
+	for _, version := range []string{"1.35.4", "1.36.6", "1.37.0"} {
+		var config struct {
+			Plugins []struct {
+				Name          string
+				Configuration struct {
+					APIVersion string
+					Kind       string
+					Defaults   map[string]string
+					Exemptions struct {
+						Usernames      []string
+						RuntimeClasses []string
+						Namespaces     []string
+					}
+				}
+			}
+		}
+		if err := json.Unmarshal(admissionConfig(version), &config); err != nil {
+			t.Fatal(err)
+		}
+		security := config.Plugins[0]
+		if security.Name != "PodSecurity" || security.Configuration.Kind != "PodSecurityConfiguration" || security.Configuration.APIVersion != "pod-security.admission.config.k8s.io/v1" {
+			t.Fatalf("invalid Pod Security configuration: %+v", security)
+		}
+		for _, mode := range []string{"enforce", "audit", "warn"} {
+			if security.Configuration.Defaults[mode] != "baseline" || security.Configuration.Defaults[mode+"-version"] != "latest" {
+				t.Fatalf("unsafe defaults for %s", mode)
+			}
+		}
+		exemptions := security.Configuration.Exemptions
+		if len(exemptions.Usernames) != 0 || len(exemptions.RuntimeClasses) != 0 || !slices.Equal(exemptions.Namespaces, []string{"brimble-access", "brimble-system", "kube-node-lease", "kube-public", "kube-system"}) {
+			t.Fatalf("unsafe exemptions: %+v", exemptions)
+		}
+		plan := &nodepb.InstallPlan{Role: "server-init", NodeIp: "10.0.0.1", KubernetesVersion: version}
+		args := apiserverArgs(t, plan)
+		if !slices.Contains(args, "admission-control-config-file="+AdmissionConfigPath) {
+			t.Fatalf("Pod Security configuration not loaded for %s: %v", version, args)
+		}
+	}
+}
+
+// k3s turns on NodeRestriction through enable-admission-plugins, and a plain value passed through
+// kube-apiserver-arg replaces k3s's value instead of adding to it. Any such flag would silently let a
+// node's credential edit other nodes. PodSecurity and the policy plugins are on by default.
+func TestServerConfigKeepsK3sAdmissionPlugins(t *testing.T) {
+	for _, version := range []string{"1.35.4", "1.36.6", "1.37.0"} {
+		for _, dedicated := range []bool{false, true} {
+			plan := &nodepb.InstallPlan{Role: "server-init", NodeIp: "10.0.0.1", KubernetesVersion: version, DedicatedControlPlane: dedicated}
+			for _, arg := range apiserverArgs(t, plan) {
+				name, _, _ := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
+				if strings.TrimRight(name, "+-") == "enable-admission-plugins" || strings.TrimRight(name, "+-") == "disable-admission-plugins" {
+					t.Fatalf("version %s overrides k3s's admission plugins: %s", version, arg)
+				}
+			}
 		}
 	}
 }

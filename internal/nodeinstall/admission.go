@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/brimblehq/anarchy/internal/nodeaccess"
+	"github.com/brimblehq/anarchy/internal/nodenetguard"
 )
 
 // Manifest-based admission control (KEP-5793) is the default way Brimble's policies are enforced.
@@ -35,18 +36,34 @@ func staticAdmission(version string) (supported, gate bool) {
 	return true, minor == 36
 }
 
-func admissionConfig() []byte {
-	data, _ := json.MarshalIndent(map[string]any{
-		"apiVersion": "apiserver.config.k8s.io/v1",
-		"kind":       "AdmissionConfiguration",
-		"plugins": []any{map[string]any{
+func admissionConfig(version string) []byte {
+	plugins := []any{map[string]any{
+		"name": "PodSecurity",
+		"configuration": map[string]any{
+			"apiVersion": "pod-security.admission.config.k8s.io/v1",
+			"kind":       "PodSecurityConfiguration",
+			"defaults": map[string]string{
+				"enforce": "baseline", "enforce-version": "latest",
+				"audit": "baseline", "audit-version": "latest",
+				"warn": "baseline", "warn-version": "latest",
+			},
+			"exemptions": map[string]any{"usernames": []string{}, "runtimeClasses": []string{}, "namespaces": nodenetguard.ExemptNamespaces},
+		},
+	}}
+	if supported, _ := staticAdmission(version); supported {
+		plugins = append(plugins, map[string]any{
 			"name": "ValidatingAdmissionPolicy",
 			"configuration": map[string]any{
 				"apiVersion":         "apiserver.config.k8s.io/v1",
 				"kind":               "ValidatingAdmissionPolicyConfiguration",
 				"staticManifestsDir": StaticPolicyDir,
 			},
-		}},
+		})
+	}
+	data, _ := json.MarshalIndent(map[string]any{
+		"apiVersion": "apiserver.config.k8s.io/v1",
+		"kind":       "AdmissionConfiguration",
+		"plugins":    plugins,
 	}, "", "  ")
 	return data
 }

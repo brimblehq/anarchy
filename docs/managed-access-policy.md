@@ -87,3 +87,28 @@ The local host still holds its administrator kubeconfig and cluster credentials;
 Before enablement, verify on a real k3s 1.36 control plane that the API server starts with the file-loaded policies (and that k3s does not already pass its own `admission-control-config-file`), that `apiserver_manifest_admission_config_controller_last_config_info` shows the same hash on every control plane, that a member cannot delete or edit `brimble-*` admission objects, and that the `matchConditions` behave the same as the API copies. Also verify these rules on the pinned k3s version with normal workloads, privileged/broad-toleration DaemonSets, direct bindings, ephemeral containers, policy deletion/drift and managed-component reinstall. Verify that a member cannot read protected Secrets, grant itself global admin, modify Node objects or receive an overlong token. Live checks and policy approval have not been performed.
 
 This is an implementation draft of the proposal in POLICY_AS_CODE.md. Release-catalog representation, external alert routing and full Kubernetes API audit integration remain follow-up work; the current repair mechanism ships with the pinned CLI and uses the existing agent connection.
+
+## Customer workload host isolation
+
+Control planes configure the built-in PodSecurity admission plugin with Baseline
+enforcement, warning and audit defaults at the installed API server's latest
+policy version. Only the five existing Brimble/Kubernetes system namespaces are
+exempt. There are no user, controller or RuntimeClass exemptions.
+PodSecurity is enabled by default, so no `enable-admission-plugins` flag is
+passed: k3s would replace its own value, which turns on NodeRestriction, with
+ours.
+
+The file-loaded and API fallback policies also refuse host namespaces, hostPath
+volumes, privileged containers, non-default proc mounts, Windows host processes,
+and capabilities outside the Baseline allowlist in customer pods. They inspect
+regular, init and ephemeral containers, regardless of the requesting identity.
+This guard also covers namespaces that previously carried a privileged label.
+Customers cannot set a namespace enforcement label below Baseline or pin an
+older enforcement version. Namespace labels are not used to decide exemptions.
+
+These checks cover new pods and admission updates; they do not evict existing
+pods. Existing clusters need an updated agent, installation reconciliation and
+a controlled control-plane restart to load the PodSecurity configuration.
+Inventory existing host-access workloads before rollout and remove or replace
+them through a deliberate operator action. API-only fallback policies retain
+the previously documented removal window on older Kubernetes versions.
