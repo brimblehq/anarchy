@@ -26,6 +26,8 @@ service NodeAgent {
   rpc GetSnapshotTask (GetSnapshotTaskRequest) returns (SnapshotTask) {}
   // ReportSnapshot says how a snapshot task ended. Safe to repeat.
   rpc ReportSnapshot (ReportSnapshotRequest) returns (ReportSnapshotResponse) {}
+  rpc GetEtcdMaintenanceTask (GetEtcdMaintenanceTaskRequest) returns (EtcdMaintenanceTask) {}
+  rpc ReportEtcdMaintenance (ReportEtcdMaintenanceRequest) returns (ReportEtcdMaintenanceResponse) {}
   // GetNetwork returns this node's WireGuard configuration. Every cluster runs on its own Brimble-managed WireGuard
   // network. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
   rpc GetNetwork (GetNetworkRequest) returns (NetworkConfig) {}
@@ -195,6 +197,26 @@ message ReportSnapshotRequest {
   string token_fingerprint = 7;
 }
 
+message GetEtcdMaintenanceTaskRequest {}
+
+message EtcdMaintenanceTask {
+  string task_id = 1;
+  bool allow_leader = 2;
+  int64 timeout_seconds = 3;
+}
+
+message ReportEtcdMaintenanceRequest {
+  string task_id = 1;
+  string status = 2;
+  string detail = 3;
+  int64 db_size_before_bytes = 4;
+  int64 db_size_after_bytes = 5;
+}
+
+message ReportEtcdMaintenanceResponse {
+  bool accepted = 1;
+}
+
 message ReportSnapshotResponse {
   // False when the task is no longer current (expired or reassigned): discard the result.
   bool accepted = 1;
@@ -356,6 +378,15 @@ message Health {
   // A failed readiness probe is unknown, not a fresh negative Kubernetes observation. Legacy agents omit this.
   bool readiness_unknown = 7;
   bool agent_token_configured = 8;
+  EtcdStorage etcd_storage = 9;
+}
+
+message EtcdStorage {
+  string member_id = 1;
+  bool leader = 2;
+  int64 db_size_bytes = 3;
+  int64 db_size_in_use_bytes = 4;
+  int64 quota_bytes = 5;
 }
 
 message HostHealth {

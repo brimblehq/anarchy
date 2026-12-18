@@ -16,6 +16,7 @@ import (
 	"github.com/brimblehq/anarchy/internal/nodebaseline"
 	"github.com/brimblehq/anarchy/internal/nodecomponents"
 	"github.com/brimblehq/anarchy/internal/nodeenroll"
+	"github.com/brimblehq/anarchy/internal/nodeetcd"
 	"github.com/brimblehq/anarchy/internal/nodeinstall"
 	"github.com/brimblehq/anarchy/internal/nodeloadbalancer"
 	"github.com/brimblehq/anarchy/internal/nodenetwork"
@@ -33,6 +34,9 @@ func newNodeInstallCmd() *cobra.Command {
 	var byo, dedicated, reportLoadBalancers bool
 	var timeout time.Duration
 	cmd := &cobra.Command{Use: "install", Short: "Register and install an assigned k3s node", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		if _, err := os.Lstat("/var/lib/rancher/brimble/recovery/hold.json"); !os.IsNotExist(err) {
+			return fmt.Errorf("normal node work is held for recovery; use the separate recovery service")
+		}
 		if runtime.GOOS != "linux" || os.Geteuid() != 0 {
 			return fmt.Errorf("node install must run as root on Linux")
 		}
@@ -118,6 +122,8 @@ func newNodeInstallCmd() *cobra.Command {
 				go memberAccess.Run(snapshots)
 				taker := nodesnapshot.Taker{Agent: client, Commands: nodesnapshot.LocalCommands{}, K3s: nodeinstall.BinaryPath, Logf: logf}
 				go func() { _ = taker.Run(snapshots) }()
+				maintainer := nodeetcd.Maintainer{Agent: client, Commands: nodeetcd.LocalCommands{}, Logf: logf}
+				go func() { _ = maintainer.Run(snapshots) }()
 				if reportLoadBalancers {
 					reporter := nodeloadbalancer.Reporter{Kubectl: kubectl, Agent: client, Logf: logf}
 					go reporter.Run(snapshots)
