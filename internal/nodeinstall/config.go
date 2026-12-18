@@ -140,7 +140,9 @@ func BuildConfig(plan *nodepb.InstallPlan) ([]byte, error) {
 		config["etcd-snapshot-schedule-cron"] = "0 */6 * * *"
 		config["etcd-snapshot-retention"] = 8
 		config["etcd-expose-metrics"] = true
-		apiserver := []string{"admission-control-config-file=" + AdmissionConfigPath, "enable-admission-plugins=PodSecurity", "audit-policy-file=/var/lib/rancher/k3s/server/audit-policy.yaml", "audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log", "audit-log-maxage=30", "audit-log-maxbackup=10", "audit-log-maxsize=100"}
+		// PodSecurity is on by default; the config file only sets its defaults. Never pass enable-admission-plugins:
+		// k3s replaces its own value (NodeRestriction) with ours instead of adding to it.
+		apiserver := []string{"admission-control-config-file=" + AdmissionConfigPath, "audit-policy-file=/var/lib/rancher/k3s/server/audit-policy.yaml", "audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log", "audit-log-maxage=30", "audit-log-maxbackup=10", "audit-log-maxsize=100"}
 		if supported, gate := staticAdmission(plan.GetKubernetesVersion()); supported {
 			if gate {
 				apiserver = append(apiserver, "feature-gates="+staticGate+"=true")

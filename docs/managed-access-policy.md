@@ -94,6 +94,9 @@ Control planes configure the built-in PodSecurity admission plugin with Baseline
 enforcement, warning and audit defaults at the installed API server's latest
 policy version. Only the five existing Brimble/Kubernetes system namespaces are
 exempt. There are no user, controller or RuntimeClass exemptions.
+PodSecurity is enabled by default, so no `enable-admission-plugins` flag is
+passed: k3s would replace its own value, which turns on NodeRestriction, with
+ours.
 
 The file-loaded and API fallback policies also refuse host namespaces, hostPath
 volumes, privileged containers, non-default proc mounts, Windows host processes,

@@ -173,8 +173,25 @@ func TestPodSecurityDefaultsCannotExemptCustomerControllers(t *testing.T) {
 		}
 		plan := &nodepb.InstallPlan{Role: "server-init", NodeIp: "10.0.0.1", KubernetesVersion: version}
 		args := apiserverArgs(t, plan)
-		if !slices.Contains(args, "admission-control-config-file="+AdmissionConfigPath) || !slices.Contains(args, "enable-admission-plugins=PodSecurity") {
-			t.Fatalf("Pod Security disabled for %s: %v", version, args)
+		if !slices.Contains(args, "admission-control-config-file="+AdmissionConfigPath) {
+			t.Fatalf("Pod Security configuration not loaded for %s: %v", version, args)
+		}
+	}
+}
+
+// k3s turns on NodeRestriction through enable-admission-plugins, and a plain value passed through
+// kube-apiserver-arg replaces k3s's value instead of adding to it. Any such flag would silently let a
+// node's credential edit other nodes. PodSecurity and the policy plugins are on by default.
+func TestServerConfigKeepsK3sAdmissionPlugins(t *testing.T) {
+	for _, version := range []string{"1.35.4", "1.36.6", "1.37.0"} {
+		for _, dedicated := range []bool{false, true} {
+			plan := &nodepb.InstallPlan{Role: "server-init", NodeIp: "10.0.0.1", KubernetesVersion: version, DedicatedControlPlane: dedicated}
+			for _, arg := range apiserverArgs(t, plan) {
+				name, _, _ := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
+				if strings.TrimRight(name, "+-") == "enable-admission-plugins" || strings.TrimRight(name, "+-") == "disable-admission-plugins" {
+					t.Fatalf("version %s overrides k3s's admission plugins: %s", version, arg)
+				}
+			}
 		}
 	}
 }
