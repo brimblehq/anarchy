@@ -22,6 +22,7 @@ import (
 	"github.com/brimblehq/anarchy/internal/nodenetwork"
 	"github.com/brimblehq/anarchy/internal/nodepatch"
 	"github.com/brimblehq/anarchy/internal/nodepb"
+	"github.com/brimblehq/anarchy/internal/nodereboot"
 	"github.com/brimblehq/anarchy/internal/nodescaling"
 	"github.com/brimblehq/anarchy/internal/nodesnapshot"
 	"github.com/brimblehq/anarchy/internal/nodestorage"
@@ -108,10 +109,16 @@ func newNodeInstallCmd() *cobra.Command {
 		for _, warning := range warnings {
 			fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", warning)
 		}
-		patcher := nodepatch.Patcher{}
+		// Maintenance jobs this machine can run; the cluster service only assigns the phases listed in its health.
+		jobs := map[string]func(context.Context, *nodepb.InstallPlan) error{}
 		var capabilities []string
-		if patcher.Supported(cmd.Context()) {
+		if patcher := (nodepatch.Patcher{}); patcher.Supported(cmd.Context()) {
+			jobs[nodepatch.Phase] = patcher.Apply
 			capabilities = append(capabilities, nodepatch.Phase)
+		}
+		if rebooter := (nodereboot.Rebooter{}); rebooter.Supported() {
+			jobs[nodereboot.Phase] = rebooter.Apply
+			capabilities = append(capabilities, nodereboot.Phase)
 		}
 		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options, Peers: network, AgentVersion: version, Capabilities: capabilities}
 		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
@@ -142,12 +149,8 @@ func newNodeInstallCmd() *cobra.Command {
 			}
 			return nil
 		}
-		var osPatch func(context.Context, *nodepb.InstallPlan) error
-		if len(capabilities) > 0 {
-			osPatch = patcher.Apply
-		}
 		worker := nodecomponents.Worker{
-			OSPatch: osPatch,
+			Jobs: jobs,
 			MaintainWorkers: func(ctx context.Context, plan *nodepb.InstallPlan) error {
 				return nodecomponents.MaintainWorkers(ctx, kubectl, plan)
 			}, OnHeartbeat: func() { heartbeatAccepted.Store(true) }, OnIdle: func() error { return nodeagent.Idle(heartbeatAccepted.Load()) }, Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, Logf: logf, Prepare: prepare, OnStatus: func(results []*nodepb.ComponentStatus) {

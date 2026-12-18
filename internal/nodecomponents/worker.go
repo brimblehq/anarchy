@@ -32,10 +32,10 @@ type NodeInstaller interface {
 
 type Worker struct {
 	MaintainWorkers func(context.Context, *nodepb.InstallPlan) error
-	// OSPatch runs an os-patch assignment; nil on agents that didn't advertise the capability.
-	OSPatch func(context.Context, *nodepb.InstallPlan) error
-	// PatchTimeout bounds an OS patch (default 45 minutes); package installs are slower than component applies.
-	PatchTimeout                    time.Duration
+	// Jobs run node maintenance phases (os-patch, reboot) by phase name; only phases this agent advertised.
+	Jobs map[string]func(context.Context, *nodepb.InstallPlan) error
+	// JobTimeout bounds one maintenance job (default 45 minutes); package installs are slower than component applies.
+	JobTimeout                      time.Duration
 	OnHeartbeat                     func()
 	OnIdle                          func() error
 	Prepare                         func(context.Context) error
@@ -114,7 +114,8 @@ func (w Worker) Run(ctx context.Context) (result error) {
 		}
 		if plan != nil {
 			maintenance := plan.GetPhase() == "pool-drain" || plan.GetPhase() == "pool-configure" || plan.GetPhase() == "pool-rollback"
-			patching := plan.GetPhase() == "os-patch" && w.OSPatch != nil
+			job := w.Jobs[plan.GetPhase()]
+			patching := job != nil
 			if !maintenance && !patching && plan.GetPhase() != "components" && (plan.GetPhase() != "install" || w.NodeInstaller == nil) {
 				return fmt.Errorf("UNIMPLEMENTED: node components cannot execute %q; the node installer must finish first", plan.GetPhase())
 			}
@@ -142,7 +143,7 @@ func (w Worker) Run(ctx context.Context) (result error) {
 						workErr = w.owned(ctx, plan, func(ctx context.Context) error { return w.MaintainWorkers(ctx, plan) })
 					}
 				} else if patching {
-					workErr = w.ownedFor(ctx, plan, w.patchTimeout(), func(ctx context.Context) error { return w.OSPatch(ctx, plan) })
+					workErr = w.ownedFor(ctx, plan, w.jobTimeout(), func(ctx context.Context) error { return job(ctx, plan) })
 				} else if plan.GetPhase() == "install" {
 					health, workErr = w.install(ctx, plan)
 				} else {
@@ -161,7 +162,10 @@ func (w Worker) Run(ctx context.Context) (result error) {
 					state, detail = "failed", "assigned node version and readiness have not been verified"
 				}
 			} else if patching {
-				detail = "OS patch " + plan.GetOsPatch().GetPatchId() + " installed"
+				detail = plan.GetPhase() + " finished"
+				if plan.GetPhase() == "os-patch" {
+					detail = "OS patch " + plan.GetOsPatch().GetPatchId() + " installed"
+				}
 			} else if !maintenance && !allReady(plan, observed) {
 				state, detail = "failed", "a managed component is missing, unpinned or not ready"
 			}
@@ -264,9 +268,9 @@ func (w Worker) install(ctx context.Context, plan *nodepb.InstallPlan) (*nodepb.
 	return health, err
 }
 
-func (w Worker) patchTimeout() time.Duration {
-	if w.PatchTimeout > 0 {
-		return w.PatchTimeout
+func (w Worker) jobTimeout() time.Duration {
+	if w.JobTimeout > 0 {
+		return w.JobTimeout
 	}
 	return 45 * time.Minute
 }
