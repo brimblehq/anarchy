@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/brimblehq/anarchy/internal/nodebaseline"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 )
 
@@ -19,6 +20,8 @@ func (i Installer) HostHealth(ctx context.Context) *nodepb.HostHealth {
 		host = LocalProbe{}
 	}
 	health := &nodepb.HostHealth{K3SServiceState: "unknown"}
+	o := (nodebaseline.Engine{Root: i.Files.Root}).Observe(!i.Options.RequireInstanceData)
+	health.NodeOs = &nodepb.NodeOSHealth{BaselineVersion: o.Version, Status: o.Status, OsRelease: o.OS, Kernel: o.Kernel, Arch: o.Arch, InstanceId: o.InstanceID, RebootRequired: o.RebootRequired, PatchPolicy: o.PatchPolicy}
 	if data, err := host.ReadFile(i.Files.Path("/proc/meminfo")); err == nil {
 		for _, line := range strings.Split(string(data), "\n") {
 			fields := strings.Fields(line)
