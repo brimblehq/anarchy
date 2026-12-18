@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/brimblehq/anarchy/internal/nodeagent"
 	"github.com/brimblehq/anarchy/internal/nodeetcd"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 )
@@ -36,6 +37,9 @@ type nodeView struct {
 	Status struct {
 		Conditions []struct{ Type, Status string }  `json:"conditions"`
 		Addresses  []struct{ Type, Address string } `json:"addresses"`
+		NodeInfo   struct {
+			KubeletVersion string `json:"kubeletVersion"`
+		} `json:"nodeInfo"`
 	} `json:"status"`
 }
 
@@ -55,7 +59,7 @@ func (i Installer) peerStatus(ctx context.Context) []*nodepb.WireGuardPeerStatus
 func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	health := &nodepb.Health{Host: i.HostHealth(ctx), ReadinessUnknown: true}
+	health := &nodepb.Health{Host: i.HostHealth(ctx), ReadinessUnknown: true, AgentVersion: nodeagent.ConfirmedVersion(i.AgentVersion), Capabilities: i.Capabilities}
 	if configData, e := os.ReadFile(i.Files.Path(ConfigPath)); e == nil {
 		var config map[string]any
 		if json.Unmarshal(configData, &config) == nil {
@@ -99,6 +103,10 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 				health.ReadinessUnknown = false
 			}
 		}
+		// The running kubelet's version wins over the binary on disk, which an upgrade replaces before the restart.
+		if running := current.Status.NodeInfo.KubeletVersion; releaseVersion.MatchString(running) {
+			health.K3SVersion = running
+		}
 	}
 	health.WireguardPeers = i.peerStatus(ctx)
 	if record.Role == Worker {
@@ -108,6 +116,7 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	if err == nil {
 		health.CaCertificate = string(ca)
 	}
+	health.DeprecatedApis = deprecatedAPIs(func() ([]byte, error) { return kubectl("get", "--raw", "/metrics") }, time.Now())
 	base := []string{"--endpoints=https://127.0.0.1:2379", "--cacert=" + i.Files.Path("/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt"), "--cert=" + i.Files.Path("/var/lib/rancher/k3s/server/tls/etcd/client.crt"), "--key=" + i.Files.Path("/var/lib/rancher/k3s/server/tls/etcd/client.key")}
 	membersData, err := i.Commands.Run(ctx, nil, i.Files.Path("/usr/local/bin/brimble-etcdctl"), append(base, "member", "list", "-w", "json")...)
 	if err != nil {

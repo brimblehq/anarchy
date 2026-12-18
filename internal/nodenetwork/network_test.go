@@ -37,7 +37,7 @@ type machine struct {
 func jumpKey(name string, args []string) string {
 	var rule []string
 	for _, arg := range args {
-		if arg != "-w" && arg != "-C" && arg != "-I" && arg != "1" {
+		if arg != "-w" && arg != "-C" && arg != "-I" && arg != "1" && arg != "2" {
 			rule = append(rule, arg)
 		}
 	}
@@ -55,6 +55,11 @@ func (m *machine) Run(_ context.Context, input []byte, name string, args ...stri
 		if !m.hasIPTables {
 			return nil, errors.New("iptables-restore: not found")
 		}
+	case (name == "iptables" || name == "ip6tables") && slices.Contains(args, "-S"):
+		if m.jumps[name+" INPUT -j BRIMBLE-HOST"] {
+			return []byte("-P INPUT ACCEPT\n-A INPUT -j BRIMBLE-HOST\n"), nil
+		}
+		return []byte("-P INPUT ACCEPT\n"), nil
 	case (name == "iptables" || name == "ip6tables") && slices.Contains(args, "-C"):
 		if !m.jumps[jumpKey(name, args)] {
 			return nil, errors.New("iptables: Bad rule")
@@ -145,12 +150,15 @@ func TestApplyCreatesTheInterfaceAndKeepsTheKeyOffTheCommandLine(t *testing.T) {
 		"ip link set dev wg0 mtu 1420 up",
 		"iptables-restore -w --noflush",
 		"iptables -w -C INPUT -i wg0 -j BRIMBLE-WG0",
+		"iptables -w -C INPUT -j BRIMBLE-HOST",
 		"iptables -w -I INPUT 1 -i wg0 -j BRIMBLE-WG0",
 		"iptables-restore -w --noflush",
 		"iptables -w -C INPUT -p tcp --dport 10443 -j BRIMBLE-LB",
+		"iptables -w -C INPUT -j BRIMBLE-HOST",
 		"iptables -w -I INPUT 1 -p tcp --dport 10443 -j BRIMBLE-LB",
 		"ip6tables-restore -w --noflush",
 		"ip6tables -w -C INPUT -p tcp --dport 10443 -j BRIMBLE-LB",
+		"ip6tables -w -C INPUT -j BRIMBLE-HOST",
 		"ip6tables -w -I INPUT 1 -p tcp --dport 10443 -j BRIMBLE-LB",
 	}
 	if got := m.commands(); strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -283,5 +291,22 @@ func TestDefaultEndpointUsesThePrimaryAddress(t *testing.T) {
 	}
 	if !strings.HasSuffix(endpoint, ":51820") {
 		t.Fatalf("endpoint %q", endpoint)
+	}
+}
+
+func TestManagedHostGuardRemainsBeforeWireGuardJump(t *testing.T) {
+	host := &machine{jumps: map[string]bool{"iptables INPUT -j BRIMBLE-HOST": true}}
+	manager := Manager{Commands: host}
+	if err := manager.ensureJump(context.Background(), "iptables", "-i", "wg0", "-j", Chain); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range host.calls {
+		if c.String() == "iptables -w -I INPUT 2 -i wg0 -j "+Chain {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("node network jump bypassed the managed host SSH guard")
 	}
 }

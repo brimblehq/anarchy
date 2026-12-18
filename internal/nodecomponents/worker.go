@@ -31,7 +31,11 @@ type NodeInstaller interface {
 }
 
 type Worker struct {
-	MaintainWorkers                 func(context.Context, *nodepb.InstallPlan) error
+	MaintainWorkers func(context.Context, *nodepb.InstallPlan) error
+	// Jobs run node maintenance phases (os-patch, reboot) by phase name; only phases this agent advertised.
+	Jobs map[string]func(context.Context, *nodepb.InstallPlan) error
+	// JobTimeout bounds one maintenance job (default 45 minutes); package installs are slower than component applies.
+	JobTimeout                      time.Duration
 	OnHeartbeat                     func()
 	OnIdle                          func() error
 	Prepare                         func(context.Context) error
@@ -110,7 +114,9 @@ func (w Worker) Run(ctx context.Context) (result error) {
 		}
 		if plan != nil {
 			maintenance := plan.GetPhase() == "pool-drain" || plan.GetPhase() == "pool-configure" || plan.GetPhase() == "pool-rollback"
-			if !maintenance && plan.GetPhase() != "components" && (plan.GetPhase() != "install" || w.NodeInstaller == nil) {
+			job := w.Jobs[plan.GetPhase()]
+			patching := job != nil
+			if !maintenance && !patching && plan.GetPhase() != "components" && (plan.GetPhase() != "install" || w.NodeInstaller == nil) {
 				return fmt.Errorf("UNIMPLEMENTED: node components cannot execute %q; the node installer must finish first", plan.GetPhase())
 			}
 			if plan.GetAssignmentId() == "" {
@@ -136,12 +142,14 @@ func (w Worker) Run(ctx context.Context) (result error) {
 					} else {
 						workErr = w.owned(ctx, plan, func(ctx context.Context) error { return w.MaintainWorkers(ctx, plan) })
 					}
+				} else if patching {
+					workErr = w.ownedFor(ctx, plan, w.jobTimeoutFor(plan), func(ctx context.Context) error { return job(ctx, plan) })
 				} else if plan.GetPhase() == "install" {
 					health, workErr = w.install(ctx, plan)
 				} else {
 					observed, workErr = w.apply(ctx, plan)
 				}
-			} else {
+			} else if !maintenance && !patching {
 				observed, workErr = w.Components.Observe(ctx, plan)
 			}
 			state, detail := "succeeded", "every requested component is ready"
@@ -152,6 +160,11 @@ func (w Worker) Run(ctx context.Context) (result error) {
 				detail = "assigned k3s node is ready"
 				if health == nil || !health.GetReady() || health.GetK3SVersion() != plan.GetK3SVersion() {
 					state, detail = "failed", "assigned node version and readiness have not been verified"
+				}
+			} else if patching {
+				detail = plan.GetPhase() + " finished"
+				if plan.GetPhase() == "os-patch" {
+					detail = "OS patch " + plan.GetOsPatch().GetPatchId() + " installed"
 				}
 			} else if !maintenance && !allReady(plan, observed) {
 				state, detail = "failed", "a managed component is missing, unpinned or not ready"
@@ -255,11 +268,31 @@ func (w Worker) install(ctx context.Context, plan *nodepb.InstallPlan) (*nodepb.
 	return health, err
 }
 
+// A forced drain may need the rest of the maintenance window to finish long-running pod shutdowns.
+func (w Worker) jobTimeoutFor(plan *nodepb.InstallPlan) time.Duration {
+	if plan.GetPhase() == PhaseMaintenanceDrain && len(plan.GetWorkerActions()) == 1 && plan.GetWorkerActions()[0].GetForceEviction() {
+		return time.Until(time.Unix(plan.GetWorkerActions()[0].GetForceEvictionBeforeUnix(), 0))
+	}
+	return w.jobTimeout()
+}
+
+func (w Worker) jobTimeout() time.Duration {
+	if w.JobTimeout > 0 {
+		return w.JobTimeout
+	}
+	return 45 * time.Minute
+}
+
 func (w Worker) owned(ctx context.Context, plan *nodepb.InstallPlan, work func(context.Context) error) error {
 	timeout := w.InstallTimeout
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
 	}
+	return w.ownedFor(ctx, plan, timeout, work)
+}
+
+// ownedFor runs work while the assignment is still current, for at most timeout.
+func (w Worker) ownedFor(ctx context.Context, plan *nodepb.InstallPlan, timeout time.Duration, work func(context.Context) error) error {
 	workCtx, cancel := context.WithTimeout(ctx, timeout)
 	interval := w.Heartbeat
 	if interval <= 0 {

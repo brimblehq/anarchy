@@ -33,6 +33,10 @@ type Installer struct {
 	Poll     time.Duration
 	// Peers reports what this node's WireGuard sees of the other nodes, sent with every health report.
 	Peers PeerReporter
+	// AgentVersion and Capabilities go with every health report: the cluster service only assigns maintenance
+	// phases this agent listed.
+	AgentVersion string
+	Capabilities []string
 }
 
 // PeerReporter is the WireGuard network (nodenetwork.Manager implements it).

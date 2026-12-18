@@ -36,8 +36,9 @@ func (e *ExitError) Error() string { return e.Message }
 func (e *ExitError) ExitCode() int { return e.Code }
 
 type Request struct {
-	Version string
-	SHA256  string
+	Version       string
+	SHA256        string
+	ArchiveSHA256 string `json:",omitempty"`
 }
 
 func directory() error {
@@ -131,6 +132,11 @@ func Stage(ctx context.Context, address, sum, want string, rollback bool) error 
 	defer unlock()
 
 	if pending, err := request(); err == nil {
+		// A lost assignment report must not turn a successfully staged update into a failure.
+		if !rollback && pending.Version == strings.TrimPrefix(want, "v") &&
+			pending.ArchiveSHA256 != "" && pending.ArchiveSHA256 == strings.ToLower(sum) {
+			return nil
+		}
 		executable, e := os.Executable()
 		if e != nil {
 			return e
@@ -237,9 +243,21 @@ func Stage(ctx context.Context, address, sum, want string, rollback bool) error 
 	if !rollback && (want == "" || got != strings.TrimPrefix(want, "v")) {
 		return errors.New("candidate version differs from release pin")
 	}
-	r := Request{Version: got, SHA256: digest(binary)}
+	r := Request{Version: got, SHA256: digest(binary), ArchiveSHA256: strings.ToLower(sum)}
 	b, _ := json.Marshal(r)
 	return atomicFile(filepath.Join(stateDir, "request.json"), b, 0600)
+}
+
+// ConfirmedVersion withholds the candidate version until the supervisor commits the trial.
+func ConfirmedVersion(running string) string {
+	if trial := os.Getenv(Trial); trial != "" {
+		var installed Request
+		b, err := read(filepath.Join(stateDir, "installed.json"))
+		if err != nil || json.Unmarshal(b, &installed) != nil || installed.SHA256 != trial {
+			return ""
+		}
+	}
+	return running
 }
 
 // Idle is called only after network preparation and successful assignment retrieval. A trial must also have an accepted heartbeat.

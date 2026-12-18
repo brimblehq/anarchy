@@ -11,14 +11,18 @@ import (
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/nodeaccess"
+	"github.com/brimblehq/anarchy/internal/nodeaddons"
 	"github.com/brimblehq/anarchy/internal/nodeagent"
+	"github.com/brimblehq/anarchy/internal/nodebaseline"
 	"github.com/brimblehq/anarchy/internal/nodecomponents"
 	"github.com/brimblehq/anarchy/internal/nodeenroll"
 	"github.com/brimblehq/anarchy/internal/nodeetcd"
 	"github.com/brimblehq/anarchy/internal/nodeinstall"
 	"github.com/brimblehq/anarchy/internal/nodeloadbalancer"
 	"github.com/brimblehq/anarchy/internal/nodenetwork"
+	"github.com/brimblehq/anarchy/internal/nodepatch"
 	"github.com/brimblehq/anarchy/internal/nodepb"
+	"github.com/brimblehq/anarchy/internal/nodereboot"
 	"github.com/brimblehq/anarchy/internal/nodescaling"
 	"github.com/brimblehq/anarchy/internal/nodesnapshot"
 	"github.com/brimblehq/anarchy/internal/nodestorage"
@@ -53,6 +57,9 @@ func newNodeInstallCmd() *cobra.Command {
 		}
 		if timeout <= 0 {
 			return fmt.Errorf("--install-timeout must be positive")
+		}
+		if err := (nodebaseline.Engine{}).Startup(cmd.Context(), byo, role); err != nil {
+			return fmt.Errorf("node OS baseline: %w", err)
 		}
 		var telemetry *nodetelemetry.Config
 		if observabilityFile != "" {
@@ -102,9 +109,48 @@ func newNodeInstallCmd() *cobra.Command {
 		for _, warning := range warnings {
 			fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", warning)
 		}
-		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options, Peers: network}
+		// Maintenance jobs this machine can run; the cluster service only assigns the phases listed in its health.
 		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
-		manager := nodecomponents.RuntimeComponents{DNS: nodecomponents.Manager{Kubectl: kubectl}, Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry}, Scaling: nodescaling.Manager{Kubectl: kubectl, Config: scaling}, Storage: nodestorage.Manager{Kubectl: kubectl}}
+		jobs := map[string]func(context.Context, *nodepb.InstallPlan) error{}
+		jobs["agent-update"] = func(ctx context.Context, plan *nodepb.InstallPlan) error {
+			update := plan.GetAgentUpdate()
+			if update == nil || update.GetRollback() && (update.GetArchive() != nil || update.GetVersion() != "") {
+				return fmt.Errorf("invalid agent update assignment")
+			}
+			if !update.GetRollback() && strings.TrimPrefix(update.GetVersion(), "v") == strings.TrimPrefix(version, "v") {
+				return nil
+			}
+			archive := update.GetArchive()
+			return nodeagent.Stage(ctx, archive.GetUrl(), archive.GetSha256(), update.GetVersion(), update.GetRollback())
+		}
+		capabilities := []string{"agent-update"}
+		if patcher := (nodepatch.Patcher{}); patcher.Supported(cmd.Context()) {
+			jobs[nodepatch.Phase] = patcher.Apply
+			capabilities = append(capabilities, nodepatch.Phase)
+		}
+		if rebooter := (nodereboot.Rebooter{}); rebooter.Supported() {
+			jobs[nodereboot.Phase] = rebooter.Apply
+			capabilities = append(capabilities, nodereboot.Phase)
+		}
+		if role == "server" {
+			// Control planes drain and uncordon other nodes for maintenance, with their own kubectl.
+			maintain := func(ctx context.Context, plan *nodepb.InstallPlan) error {
+				return nodecomponents.MaintainNode(ctx, kubectl, plan)
+			}
+			jobs[nodecomponents.PhaseMaintenanceDrain], jobs[nodecomponents.PhaseMaintenanceUncordon] = maintain, maintain
+			capabilities = append(capabilities, nodecomponents.CapabilityDrain, "force-drain")
+		}
+		// Upgrades swap k3s in place, on any systemd host this agent installed.
+		capabilities = append(capabilities, nodeinstall.PhaseUpgrade)
+		if role == "server" {
+			capabilities = append(capabilities, nodeinstall.PhaseCiliumUpgrade)
+		}
+		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options, Peers: network, AgentVersion: version, Capabilities: capabilities}
+		jobs[nodeinstall.PhaseUpgrade] = installer.Upgrade
+		if role == "server" {
+			jobs[nodeinstall.PhaseCiliumUpgrade] = installer.UpgradeCilium
+		}
+		manager := nodecomponents.RuntimeComponents{DNS: nodecomponents.Manager{Kubectl: kubectl}, Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry}, Scaling: nodescaling.Manager{Kubectl: kubectl, Config: scaling}, Storage: nodestorage.Manager{Kubectl: kubectl}, Addons: nodeaddons.Manager{Kubectl: kubectl}}
 		// Control planes also take the encrypted etcd snapshots the cluster service schedules (BRI-792).
 		snapshots, stopSnapshots := context.WithCancel(cmd.Context())
 		defer stopSnapshots()
@@ -132,6 +178,7 @@ func newNodeInstallCmd() *cobra.Command {
 			return nil
 		}
 		worker := nodecomponents.Worker{
+			Jobs: jobs,
 			MaintainWorkers: func(ctx context.Context, plan *nodepb.InstallPlan) error {
 				return nodecomponents.MaintainWorkers(ctx, kubectl, plan)
 			}, OnHeartbeat: func() { heartbeatAccepted.Store(true) }, OnIdle: func() error { return nodeagent.Idle(heartbeatAccepted.Load()) }, Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, Logf: logf, Prepare: prepare, OnStatus: func(results []*nodepb.ComponentStatus) {
