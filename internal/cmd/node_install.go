@@ -110,6 +110,7 @@ func newNodeInstallCmd() *cobra.Command {
 			fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", warning)
 		}
 		// Maintenance jobs this machine can run; the cluster service only assigns the phases listed in its health.
+		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
 		jobs := map[string]func(context.Context, *nodepb.InstallPlan) error{}
 		var capabilities []string
 		if patcher := (nodepatch.Patcher{}); patcher.Supported(cmd.Context()) {
@@ -120,8 +121,15 @@ func newNodeInstallCmd() *cobra.Command {
 			jobs[nodereboot.Phase] = rebooter.Apply
 			capabilities = append(capabilities, nodereboot.Phase)
 		}
+		if role == "server" {
+			// Control planes drain and uncordon other nodes for maintenance, with their own kubectl.
+			maintain := func(ctx context.Context, plan *nodepb.InstallPlan) error {
+				return nodecomponents.MaintainNode(ctx, kubectl, plan)
+			}
+			jobs[nodecomponents.PhaseMaintenanceDrain], jobs[nodecomponents.PhaseMaintenanceUncordon] = maintain, maintain
+			capabilities = append(capabilities, nodecomponents.CapabilityDrain)
+		}
 		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options, Peers: network, AgentVersion: version, Capabilities: capabilities}
-		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
 		manager := nodecomponents.RuntimeComponents{DNS: nodecomponents.Manager{Kubectl: kubectl}, Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry}, Scaling: nodescaling.Manager{Kubectl: kubectl, Config: scaling}, Storage: nodestorage.Manager{Kubectl: kubectl}, Addons: nodeaddons.Manager{Kubectl: kubectl}}
 		// Control planes also take the encrypted etcd snapshots the cluster service schedules (BRI-792).
 		snapshots, stopSnapshots := context.WithCancel(cmd.Context())
