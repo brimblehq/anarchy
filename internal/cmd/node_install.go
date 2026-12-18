@@ -112,7 +112,18 @@ func newNodeInstallCmd() *cobra.Command {
 		// Maintenance jobs this machine can run; the cluster service only assigns the phases listed in its health.
 		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
 		jobs := map[string]func(context.Context, *nodepb.InstallPlan) error{}
-		var capabilities []string
+		jobs["agent-update"] = func(ctx context.Context, plan *nodepb.InstallPlan) error {
+			update := plan.GetAgentUpdate()
+			if update == nil || update.GetRollback() && (update.GetArchive() != nil || update.GetVersion() != "") {
+				return fmt.Errorf("invalid agent update assignment")
+			}
+			if !update.GetRollback() && strings.TrimPrefix(update.GetVersion(), "v") == strings.TrimPrefix(version, "v") {
+				return nil
+			}
+			archive := update.GetArchive()
+			return nodeagent.Stage(ctx, archive.GetUrl(), archive.GetSha256(), update.GetVersion(), update.GetRollback())
+		}
+		capabilities := []string{"agent-update"}
 		if patcher := (nodepatch.Patcher{}); patcher.Supported(cmd.Context()) {
 			jobs[nodepatch.Phase] = patcher.Apply
 			capabilities = append(capabilities, nodepatch.Phase)
@@ -127,7 +138,7 @@ func newNodeInstallCmd() *cobra.Command {
 				return nodecomponents.MaintainNode(ctx, kubectl, plan)
 			}
 			jobs[nodecomponents.PhaseMaintenanceDrain], jobs[nodecomponents.PhaseMaintenanceUncordon] = maintain, maintain
-			capabilities = append(capabilities, nodecomponents.CapabilityDrain)
+			capabilities = append(capabilities, nodecomponents.CapabilityDrain, "force-drain")
 		}
 		// Upgrades swap k3s in place, on any systemd host this agent installed.
 		capabilities = append(capabilities, nodeinstall.PhaseUpgrade)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
 )
@@ -23,7 +24,7 @@ const maintenanceCordonAnnotation = "brimble.app/maintenance-cordon"
 
 // MaintainNode cordons and drains a node before its reboot, or uncordons it afterwards. The node stays in the
 // cluster: unlike a worker removal, local data is not a reason to refuse (it is still there after the reboot), and
-// control planes can be drained too. It never bypasses a PodDisruptionBudget or deletes pods without a controller.
+// control planes can be drained too. Only an explicit, time-bounded maintenance assignment bypasses disruption budgets.
 func MaintainNode(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) error {
 	phase := plan.GetPhase()
 	if plan.GetClusterId() == "" || len(plan.GetWorkerActions()) != 1 || phase != PhaseMaintenanceDrain && phase != PhaseMaintenanceUncordon {
@@ -60,11 +61,29 @@ func MaintainNode(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) erro
 	if err := cordonMaintenance(ctx, k, node); err != nil {
 		return err
 	}
-	args := []string{"drain", name, "--ignore-daemonsets", "--delete-emptydir-data", "--timeout=90s"}
+	args := []string{"drain", name, "--ignore-daemonsets", "--delete-emptydir-data"}
 	if !node.ready() {
 		args = append(args, "--skip-wait-for-delete-timeout=60")
 	}
+	if action.GetForceEviction() {
+		deadline := time.Unix(action.GetForceEvictionBeforeUnix(), 0)
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return fmt.Errorf("forced drain maintenance window closed")
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+		args = append(args, "--disable-eviction", "--timeout="+remaining.String())
+	} else {
+		args = append(args, "--timeout=90s")
+	}
 	if _, err := k.Run(ctx, nil, args...); err != nil {
+		if !action.GetForceEviction() && strings.Contains(strings.ToLower(err.Error()), "disruption budget") {
+			if names := blockingBudgets(ctx, k, name); len(names) > 0 {
+				return fmt.Errorf("drain blocked by PodDisruptionBudget %s: %w", strings.Join(names, ", "), err)
+			}
+		}
 		return fmt.Errorf("drain blocked: %w", err)
 	}
 	return nil

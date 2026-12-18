@@ -287,6 +287,8 @@ message WorkerAction {
   repeated NodeTaint previous_taints = 8;
   // Undo this operation's own cordon when a blocked drain is cancelled.
   bool rollback_cordon = 10;
+  bool force_eviction = 11;
+  int64 force_eviction_before_unix = 12;
 }
 
 message InstallPlan {

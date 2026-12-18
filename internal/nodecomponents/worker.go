@@ -143,7 +143,7 @@ func (w Worker) Run(ctx context.Context) (result error) {
 						workErr = w.owned(ctx, plan, func(ctx context.Context) error { return w.MaintainWorkers(ctx, plan) })
 					}
 				} else if patching {
-					workErr = w.ownedFor(ctx, plan, w.jobTimeout(), func(ctx context.Context) error { return job(ctx, plan) })
+					workErr = w.ownedFor(ctx, plan, w.jobTimeoutFor(plan), func(ctx context.Context) error { return job(ctx, plan) })
 				} else if plan.GetPhase() == "install" {
 					health, workErr = w.install(ctx, plan)
 				} else {
@@ -266,6 +266,14 @@ func (w Worker) install(ctx context.Context, plan *nodepb.InstallPlan) (*nodepb.
 		return err
 	})
 	return health, err
+}
+
+// A forced drain may need the rest of the maintenance window to finish long-running pod shutdowns.
+func (w Worker) jobTimeoutFor(plan *nodepb.InstallPlan) time.Duration {
+	if plan.GetPhase() == PhaseMaintenanceDrain && len(plan.GetWorkerActions()) == 1 && plan.GetWorkerActions()[0].GetForceEviction() {
+		return time.Until(time.Unix(plan.GetWorkerActions()[0].GetForceEvictionBeforeUnix(), 0))
+	}
+	return w.jobTimeout()
 }
 
 func (w Worker) jobTimeout() time.Duration {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/brimblehq/anarchy/internal/nodeagent"
 	"github.com/brimblehq/anarchy/internal/nodeetcd"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 )
@@ -58,7 +59,7 @@ func (i Installer) peerStatus(ctx context.Context) []*nodepb.WireGuardPeerStatus
 func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	health := &nodepb.Health{Host: i.HostHealth(ctx), ReadinessUnknown: true, AgentVersion: i.AgentVersion, Capabilities: i.Capabilities}
+	health := &nodepb.Health{Host: i.HostHealth(ctx), ReadinessUnknown: true, AgentVersion: nodeagent.ConfirmedVersion(i.AgentVersion), Capabilities: i.Capabilities}
 	if configData, e := os.ReadFile(i.Files.Path(ConfigPath)); e == nil {
 		var config map[string]any
 		if json.Unmarshal(configData, &config) == nil {

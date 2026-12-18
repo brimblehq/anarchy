@@ -2326,9 +2326,11 @@ type WorkerAction struct {
 	PreviousLabelKeys []string               `protobuf:"bytes,7,rep,name=previous_label_keys,json=previousLabelKeys,proto3" json:"previous_label_keys,omitempty"`
 	PreviousTaints    []*NodeTaint           `protobuf:"bytes,8,rep,name=previous_taints,json=previousTaints,proto3" json:"previous_taints,omitempty"`
 	// Undo this operation's own cordon when a blocked drain is cancelled.
-	RollbackCordon bool `protobuf:"varint,10,opt,name=rollback_cordon,json=rollbackCordon,proto3" json:"rollback_cordon,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	RollbackCordon          bool  `protobuf:"varint,10,opt,name=rollback_cordon,json=rollbackCordon,proto3" json:"rollback_cordon,omitempty"`
+	ForceEviction           bool  `protobuf:"varint,11,opt,name=force_eviction,json=forceEviction,proto3" json:"force_eviction,omitempty"`
+	ForceEvictionBeforeUnix int64 `protobuf:"varint,12,opt,name=force_eviction_before_unix,json=forceEvictionBeforeUnix,proto3" json:"force_eviction_before_unix,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *WorkerAction) Reset() {
@@ -2429,6 +2431,20 @@ func (x *WorkerAction) GetRollbackCordon() bool {
 		return x.RollbackCordon
 	}
 	return false
+}
+
+func (x *WorkerAction) GetForceEviction() bool {
+	if x != nil {
+		return x.ForceEviction
+	}
+	return false
+}
+
+func (x *WorkerAction) GetForceEvictionBeforeUnix() int64 {
+	if x != nil {
+		return x.ForceEvictionBeforeUnix
+	}
+	return 0
 }
 
 type InstallPlan struct {
@@ -4244,7 +4260,7 @@ const file_node_proto_rawDesc = "" +
 	"\tNodeTaint\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x16\n" +
-	"\x06effect\x18\x03 \x01(\tR\x06effect\"\xe7\x03\n" +
+	"\x06effect\x18\x03 \x01(\tR\x06effect\"\xcb\x04\n" +
 	"\fWorkerAction\x12)\n" +
 	"\x10finalize_removal\x18\t \x01(\bR\x0ffinalizeRemoval\x12\x1b\n" +
 	"\tnode_name\x18\x01 \x01(\tR\bnodeName\x12\x1f\n" +
@@ -4257,7 +4273,9 @@ const file_node_proto_rawDesc = "" +
 	"\x13previous_label_keys\x18\a \x03(\tR\x11previousLabelKeys\x12?\n" +
 	"\x0fprevious_taints\x18\b \x03(\v2\x16.clusternode.NodeTaintR\x0epreviousTaints\x12'\n" +
 	"\x0frollback_cordon\x18\n" +
-	" \x01(\bR\x0erollbackCordon\x1a9\n" +
+	" \x01(\bR\x0erollbackCordon\x12%\n" +
+	"\x0eforce_eviction\x18\v \x01(\bR\rforceEviction\x12;\n" +
+	"\x1aforce_eviction_before_unix\x18\f \x01(\x03R\x17forceEvictionBeforeUnix\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x92\r\n" +
