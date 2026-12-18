@@ -36,6 +36,9 @@ type nodeView struct {
 	Status struct {
 		Conditions []struct{ Type, Status string }  `json:"conditions"`
 		Addresses  []struct{ Type, Address string } `json:"addresses"`
+		NodeInfo   struct {
+			KubeletVersion string `json:"kubeletVersion"`
+		} `json:"nodeInfo"`
 	} `json:"status"`
 }
 
@@ -98,6 +101,10 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 				health.Ready = condition.Status == "True"
 				health.ReadinessUnknown = false
 			}
+		}
+		// The running kubelet's version wins over the binary on disk, which an upgrade replaces before the restart.
+		if running := current.Status.NodeInfo.KubeletVersion; releaseVersion.MatchString(running) {
+			health.K3SVersion = running
 		}
 	}
 	health.WireguardPeers = i.peerStatus(ctx)
