@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/nodebaseline"
+	"github.com/brimblehq/anarchy/internal/nodepatch"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 )
 
@@ -22,6 +23,7 @@ func (i Installer) HostHealth(ctx context.Context) *nodepb.HostHealth {
 	health := &nodepb.HostHealth{K3SServiceState: "unknown"}
 	o := (nodebaseline.Engine{Root: i.Files.Root}).Observe(!i.Options.RequireInstanceData)
 	health.NodeOs = &nodepb.NodeOSHealth{BaselineVersion: o.Version, Status: o.Status, OsRelease: o.OS, Kernel: o.Kernel, Arch: o.Arch, InstanceId: o.InstanceID, RebootRequired: o.RebootRequired, PatchPolicy: o.PatchPolicy}
+	health.NodeOs.AppliedPatchId, health.NodeOs.RuntimeRestartRequired = (nodepatch.Patcher{Root: i.Files.Root}).Observe()
 	if data, err := host.ReadFile(i.Files.Path("/proc/meminfo")); err == nil {
 		for _, line := range strings.Split(string(data), "\n") {
 			fields := strings.Fields(line)
