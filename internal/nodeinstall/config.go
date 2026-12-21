@@ -138,15 +138,12 @@ func BuildConfig(plan *nodepb.InstallPlan) ([]byte, error) {
 		config["write-kubeconfig-mode"] = "0600"
 		// Provider clusters get a provider load balancer later; bring-your-own clusters keep k3s's bundled one (BRI-773).
 		// Managed block storage is the sole default on newly provisioned storage-enabled clusters.
-		config["disable"] = []string{"servicelb", "traefik"}
+		config["disable"] = []string{"servicelb", "traefik", "metrics-server", "local-storage"}
 		if plan.GetBringYourOwn() {
 			config["disable"] = []string{"traefik"}
 		}
-		if plan.GetManagedStorage() {
-			if plan.GetBringYourOwn() {
-				return nil, fmt.Errorf("managed storage is unavailable for bring-your-own nodes")
-			}
-			config["disable"] = []string{"servicelb", "traefik", "local-storage"}
+		if plan.GetManagedStorage() && plan.GetBringYourOwn() {
+			return nil, fmt.Errorf("managed storage is unavailable for bring-your-own nodes")
 		}
 		config["disable-cloud-controller"] = true
 		config["tls-san"] = plan.GetTlsSans()

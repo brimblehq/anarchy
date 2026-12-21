@@ -31,6 +31,12 @@ func (m Manager) Remove(ctx context.Context, plan *nodepb.InstallPlan, names []s
 	}
 	cluster := plan.GetClusterId()
 	for _, addon := range sortedAddons(addons) {
+		if optional(addon) {
+			if err := m.removeOptional(ctx, plan, addon); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		switch addon {
 		case Ingress:
 			if err := m.keepCRDs(ctx, ingressCRDRelease); err != nil {
@@ -129,6 +135,12 @@ func (m Manager) ObserveRemoved(ctx context.Context, plan *nodepb.InstallPlan, n
 	}
 	cluster := plan.GetClusterId()
 	for _, addon := range sortedAddons(addons) {
+		if optional(addon) {
+			if err := m.optionalGone(ctx, cluster, addon); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		queries := [][]string{{"get", "helmcharts.helm.cattle.io", "-n", helmNamespace, "-l", ownerSelector(cluster, addon), "-o", "json"}}
 		switch addon {
 		case Ingress:
@@ -157,7 +169,7 @@ func (m Manager) ObserveRemoved(ctx context.Context, plan *nodepb.InstallPlan, n
 	}
 	results := make([]*nodepb.ComponentStatus, 0, len(names))
 	for _, name := range names {
-		results = append(results, &nodepb.ComponentStatus{Name: name, Removed: true, Detail: "add-on removed; its CRDs and your custom resources were kept"})
+		results = append(results, &nodepb.ComponentStatus{Name: name, Removed: true, Detail: "add-on removed; customer resources were kept"})
 	}
 	return results, nil
 }

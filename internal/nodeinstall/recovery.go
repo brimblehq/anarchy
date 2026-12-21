@@ -82,6 +82,9 @@ func (i Installer) StageRecovery(ctx context.Context, p *nodepb.InstallPlan) err
 		if err = i.installEtcd(cache(p.GetEtcdArchive())); err != nil {
 			return err
 		}
+		if err := i.installStorageWarning(p); err != nil {
+			return err
+		}
 		audit := recoveryAuditPolicy()
 		if _, err = i.Files.Write("/var/lib/rancher/k3s/server/audit-policy.yaml", audit, 0600); err != nil {
 			return err
