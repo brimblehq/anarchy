@@ -43,7 +43,7 @@ func newNodeRecoveryCmd() *cobra.Command {
 		defer conn.Close()
 		agent := pb.NewRecoveryAgentClient(conn)
 		commands := noderecovery.LocalCommands{}
-		installer := nodeinstall.Installer{Files: nodeinstall.Files{}, Commands: commands, Fetcher: nodeinstall.Fetcher{}, Options: nodeinstall.Options{Role: nodeinstall.Role(role), ServiceAddress: address, RequireInstanceData: !byo}}
+		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Files: nodeinstall.Files{}, Commands: commands, Fetcher: nodeinstall.Fetcher{}, Options: nodeinstall.Options{Role: nodeinstall.Role(role), ServiceAddress: address, RequireInstanceData: !byo}}
 		host := noderecovery.LocalHost{Disk: noderecovery.Disk{}, Commands: commands, Installer: installer, Snapshots: noderecovery.AgentSnapshots{Agent: agent, Identity: identity}}
 		executor := noderecovery.Executor{Disk: noderecovery.Disk{}, Host: host, Authorizer: noderecovery.AgentAuthorization{Agent: agent, Now: time.Now}, Identity: identity, MachineID: machine, BootID: strings.TrimSpace(string(boot)), Now: time.Now}
 		return (noderecovery.Worker{Agent: agent, Executor: executor, Once: once}).Run(cmd.Context())

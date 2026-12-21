@@ -86,7 +86,7 @@ func ValidatePlan(plan *nodepb.InstallPlan, role Role, requireProviderID bool) e
 }
 
 // BuildConfig uses JSON, a YAML subset, so tokens and labels cannot inject YAML keys or commands.
-func BuildConfig(plan *nodepb.InstallPlan) ([]byte, error) {
+func BuildConfig(probe Probe, plan *nodepb.InstallPlan) ([]byte, error) {
 	config := map[string]any{"token": plan.GetJoinToken(), "node-name": plan.GetNodeName(), "node-ip": plan.GetNodeIp()}
 	if plan.GetAgentJoinToken() != "" && (plan.GetRole() == "server-init" || plan.GetRole() == "server-join") {
 		config["agent-token"] = plan.GetAgentJoinToken()
@@ -111,9 +111,15 @@ func BuildConfig(plan *nodepb.InstallPlan) ([]byte, error) {
 			config["node-taint"] = taints
 		}
 	}
-	if plan.GetProviderId() != "" {
-		config["kubelet-arg"] = []string{"provider-id=" + plan.GetProviderId()}
+	resources, err := reservations(probe, plan)
+	if err != nil {
+		return nil, err
 	}
+	args := reservationArgs(resources)
+	if plan.GetProviderId() != "" {
+		args = append(args, "provider-id="+plan.GetProviderId())
+	}
+	config["kubelet-arg"] = args
 	if plan.GetRole() == "server-init" {
 		config["cluster-init"] = true
 	} else {

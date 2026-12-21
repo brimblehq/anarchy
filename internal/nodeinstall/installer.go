@@ -63,7 +63,7 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 	if err := ValidatePlan(plan, i.Options.Role, i.Options.RequireInstanceData); err != nil {
 		return nil, err
 	}
-	config, err := BuildConfig(plan)
+	config, err := BuildConfig(i.Probe, plan)
 	if err != nil {
 		return nil, err
 	}

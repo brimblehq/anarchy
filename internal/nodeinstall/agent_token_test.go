@@ -9,7 +9,7 @@ import (
 
 func TestServerConfigSeparatesWorkerCredential(t *testing.T) {
 	p := &nodepb.InstallPlan{Role: "server-init", JoinToken: strings.Repeat("a", 64), AgentJoinToken: strings.Repeat("b", 64)}
-	data, err := BuildConfig(p)
+	data, err := BuildConfig(healthyProbe(), p)
 	if err != nil {
 		t.Fatal(err)
 	}

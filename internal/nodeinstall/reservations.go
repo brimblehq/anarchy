@@ -1,0 +1,150 @@
+package nodeinstall
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"github.com/brimblehq/anarchy/internal/nodepb"
+	"os"
+	"strings"
+)
+
+const PhaseReservations = "reservations"
+
+// Sum all tiers before rounding upward to whole millicores and MiB.
+func floor(cores, mib int64) *nodepb.NodeResources {
+	cpu := 60 + min(max(cores-1, 0), 1)*10 + min(max(cores-2, 0), 2)*5 + (max(cores-4, 0)*5+1)/2
+	mem := (min(mib, 4096)*25 + min(max(mib-4096, 0), 4096)*20 + min(max(mib-8192, 0), 8192)*10 + min(max(mib-16384, 0), 114688)*6 + max(mib-131072, 0)*2 + 99) / 100
+	return &nodepb.NodeResources{FloorCpuMillis: int32(cpu), FloorMemoryMib: int32(mem), CapacityCpuMillis: int32(cores * 1000), CapacityMemoryMib: int32(mib)}
+}
+func reservations(probe Probe, p *nodepb.InstallPlan) (*nodepb.NodeResources, error) {
+	if probe == nil {
+		return nil, fmt.Errorf("machine probe required")
+	}
+	_, _, _, cores := probe.Platform()
+	data, err := probe.ReadFile("/proc/meminfo")
+	var kb int64
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "MemTotal:") {
+			fmt.Sscanf(line, "MemTotal: %d kB", &kb)
+			break
+		}
+	}
+	if err != nil || cores < 1 || cores > 1000000 || kb < 1024 || kb>>10 > 1<<30 {
+		return nil, fmt.Errorf("cannot determine machine capacity")
+	}
+	r := floor(int64(cores), kb>>10)
+	cpu, mem := max(r.FloorCpuMillis, p.GetReservedCpuMillis()), max(r.FloorMemoryMib, p.GetReservedMemoryMib())
+	r.EvictionMemoryMib = min(1024, max(200, r.CapacityMemoryMib/20))
+	if cpu >= r.CapacityCpuMillis || mem >= r.CapacityMemoryMib-r.EvictionMemoryMib {
+		return nil, fmt.Errorf("reservations leave no allocatable capacity")
+	}
+	// Keep a third for host services including the node agent, WireGuard and SSH.
+	r.SystemCpuMillis, r.SystemMemoryMib = cpu/3, mem/3
+	r.KubeCpuMillis, r.KubeMemoryMib = cpu-r.SystemCpuMillis, mem-r.SystemMemoryMib
+	return r, nil
+}
+func reservationArgs(r *nodepb.NodeResources) []string {
+	return []string{fmt.Sprintf("kube-reserved=cpu=%dm,memory=%dMi", r.KubeCpuMillis, r.KubeMemoryMib),
+		fmt.Sprintf("system-reserved=cpu=%dm,memory=%dMi", r.SystemCpuMillis, r.SystemMemoryMib),
+		fmt.Sprintf("eviction-hard=memory.available<%dMi,nodefs.available<10%%,nodefs.inodesFree<5%%,imagefs.available<15%%,imagefs.inodesFree<5%%", r.EvictionMemoryMib),
+		"enforce-node-allocatable=pods"}
+}
+func observedResources(probe Probe, config map[string]any) *nodepb.NodeResources {
+	r, err := reservations(probe, nil)
+	if err != nil {
+		return nil
+	}
+	r.KubeCpuMillis, r.KubeMemoryMib, r.SystemCpuMillis, r.SystemMemoryMib, r.EvictionMemoryMib = 0, 0, 0, 0, 0
+	args, _ := config["kubelet-arg"].([]any)
+	for _, arg := range args {
+		s, _ := arg.(string)
+		switch {
+		case strings.HasPrefix(s, "kube-reserved="):
+			fmt.Sscanf(s, "kube-reserved=cpu=%dm,memory=%dMi", &r.KubeCpuMillis, &r.KubeMemoryMib)
+		case strings.HasPrefix(s, "system-reserved="):
+			fmt.Sscanf(s, "system-reserved=cpu=%dm,memory=%dMi", &r.SystemCpuMillis, &r.SystemMemoryMib)
+		case strings.HasPrefix(s, "eviction-hard="):
+			fmt.Sscanf(s, "eviction-hard=memory.available<%dMi", &r.EvictionMemoryMib)
+		}
+	}
+	return r
+}
+
+func (i Installer) ApplyReservations(ctx context.Context, p *nodepb.InstallPlan) error {
+	if p.GetPhase() != PhaseReservations || p.GetAssignmentId() == "" || i.Commands == nil {
+		return fmt.Errorf("invalid reservation assignment")
+	}
+	raw, err := os.ReadFile(i.Files.Path(IntentPath))
+	if err != nil {
+		return err
+	}
+	var record installation
+	if json.Unmarshal(raw, &record) != nil || record.Owner != "brimble-node-installer-v1" || record.NodeName != p.GetNodeName() || record.ClusterID != p.GetClusterId() || record.Role != i.Options.Role {
+		return fmt.Errorf("reservation assignment does not match installation")
+	}
+	r, err := reservations(i.Probe, p)
+	if err != nil {
+		return err
+	}
+	raw, err = os.ReadFile(i.Files.Path(ConfigPath))
+	if err != nil {
+		return err
+	}
+	var config map[string]any
+	if json.Unmarshal(raw, &config) != nil || config == nil {
+		return fmt.Errorf("invalid installed config")
+	}
+	old := observedResources(i.Probe, config)
+	if old == nil || old.KubeCpuMillis+old.SystemCpuMillis > r.KubeCpuMillis+r.SystemCpuMillis || old.KubeMemoryMib+old.SystemMemoryMib > r.KubeMemoryMib+r.SystemMemoryMib {
+		return fmt.Errorf("cannot reduce existing reservations")
+	}
+	args := reservationArgs(r)
+	if v, ok := config["kubelet-arg"]; ok {
+		list, ok := v.([]any)
+		if !ok {
+			return fmt.Errorf("invalid kubelet arguments")
+		}
+		for _, v := range list {
+			s, ok := v.(string)
+			if !ok {
+				return fmt.Errorf("invalid kubelet argument")
+			}
+			key, _, _ := strings.Cut(s, "=")
+			switch key {
+			case "kube-reserved", "system-reserved", "eviction-hard", "enforce-node-allocatable":
+				continue
+			}
+			args = append(args, s)
+		}
+	}
+	config["kubelet-arg"] = args
+	encoded, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		return err
+	}
+	hash := fmt.Sprintf("%x", sha256.Sum256(encoded))
+	// A matching intent is written only after the restart succeeds. A crash before
+	// that point replays the restart even if the config was already written.
+	if record.ConfigHash == hash && string(raw) == string(encoded) {
+		return nil
+	}
+	if _, err = i.Files.Write(ConfigPath, encoded, 0600); err != nil {
+		return err
+	}
+	unit := "k3s"
+	if record.Role == Worker {
+		unit = "k3s-agent"
+	}
+	if _, err = i.Commands.Run(ctx, nil, "systemctl", "restart", unit); err != nil {
+		return err
+	}
+	record.ConfigHash = hash
+	intent, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = i.Files.Write(IntentPath, intent, 0600)
+	return err
+}

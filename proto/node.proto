@@ -291,7 +291,23 @@ message WorkerAction {
   int64 force_eviction_before_unix = 12;
 }
 
+message NodeResources {
+  int32 kube_cpu_millis = 1;
+  int32 kube_memory_mib = 2;
+  int32 system_cpu_millis = 3;
+  int32 system_memory_mib = 4;
+  int32 eviction_memory_mib = 5;
+  string allocatable_cpu = 6;
+  string allocatable_memory = 7;
+  int32 floor_cpu_millis = 8;
+  int32 floor_memory_mib = 9;
+  int32 capacity_cpu_millis = 10;
+  int32 capacity_memory_mib = 11;
+}
+
 message InstallPlan {
+  int32 reserved_cpu_millis = 42;
+  int32 reserved_memory_mib = 43;
   repeated WorkerAction worker_actions = 35;
   repeated NodeTaint taints = 36;
   // Echo assignment_id in every Report for this plan.
@@ -394,6 +410,7 @@ message EtcdMember {
 }
 
 message Health {
+  NodeResources resources = 23;
   string k3s_version = 1;
   bool ready = 2;
   // Servers: etcd membership as this server sees it, and the cluster CA certificate (public, PEM).

@@ -14,7 +14,7 @@ func TestRenderAssignedNetworkConfig(t *testing.T) {
 	if err := validateNetworkConfig(plan); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := BuildConfig(plan)
+	raw, err := BuildConfig(healthyProbe(), plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestRenderAssignedNetworkConfig(t *testing.T) {
 		t.Fatalf("unexpected Cilium values: %s", chart.Spec.ValuesContent)
 	}
 	plan.Role = "agent"
-	raw, err = BuildConfig(plan)
+	raw, err = BuildConfig(healthyProbe(), plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestRenderAssignedNetworkConfig(t *testing.T) {
 
 func TestNetworkConfigDefaultsAndRejections(t *testing.T) {
 	plan := &nodepb.InstallPlan{Role: "server-init", NodeIp: "10.0.0.1"}
-	raw, err := BuildConfig(plan)
+	raw, err := BuildConfig(healthyProbe(), plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestBringYourOwnKeepsTheBundledLoadBalancer(t *testing.T) {
 		byo     bool
 		disable string
 	}{{false, `["servicelb","traefik"]`}, {true, `["traefik"]`}} {
-		raw, err := BuildConfig(&nodepb.InstallPlan{Role: "server-init", NodeIp: "10.0.0.1", BringYourOwn: tc.byo})
+		raw, err := BuildConfig(healthyProbe(), &nodepb.InstallPlan{Role: "server-init", NodeIp: "10.0.0.1", BringYourOwn: tc.byo})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -105,7 +105,7 @@ func TestBringYourOwnKeepsTheBundledLoadBalancer(t *testing.T) {
 		}
 	}
 	// Agents run neither add-on's controller, so their config doesn't mention them.
-	raw, err := BuildConfig(&nodepb.InstallPlan{Role: "agent", NodeIp: "10.0.0.2", JoinUrl: "https://10.0.0.1:6443", BringYourOwn: true})
+	raw, err := BuildConfig(healthyProbe(), &nodepb.InstallPlan{Role: "agent", NodeIp: "10.0.0.2", JoinUrl: "https://10.0.0.1:6443", BringYourOwn: true})
 	if err != nil || strings.Contains(string(raw), "disable") {
 		t.Fatalf("agent config %s %v", raw, err)
 	}
