@@ -83,7 +83,11 @@ func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) e
 		if err := json.Unmarshal(data, &node); err != nil {
 			return fmt.Errorf("decode worker: %w", err)
 		}
-		if node.Metadata.UID == "" || node.Metadata.Name != action.GetNodeName() || node.Metadata.Labels["brimble.app/cluster"] != plan.GetClusterId() || node.Metadata.Labels["brimble.app/role"] != "worker" || node.Metadata.Labels["brimble.app/pool"] != action.GetPool() || node.Spec.ProviderID != action.GetProviderId() {
+		// Only a configure action can restore a missing pool label. Destructive actions
+		// still require an exact match on every identity field.
+		pool := node.Metadata.Labels["brimble.app/pool"]
+		repair := pool == "" && !action.GetRemove() && plan.GetPhase() == "pool-configure"
+		if node.Metadata.UID == "" || node.Metadata.Name != action.GetNodeName() || node.Metadata.Labels["brimble.app/cluster"] != plan.GetClusterId() || node.Metadata.Labels["brimble.app/role"] != "worker" || (!repair && pool != action.GetPool()) || node.Spec.ProviderID != action.GetProviderId() {
 			return fmt.Errorf("worker Kubernetes identity does not match the assignment")
 		}
 		if !action.GetRemove() {
@@ -277,6 +281,7 @@ func poolDNSGate(ctx context.Context, k Kubectl, removing map[string]bool) error
 
 func patchPoolMetadata(ctx context.Context, k Kubectl, node poolNode, action *nodepb.WorkerAction) error {
 	labels := node.Metadata.Labels
+	labels["brimble.app/pool"] = action.GetPool()
 	for _, key := range action.GetPreviousLabelKeys() {
 		if protectedPoolKey(key) {
 			return fmt.Errorf("reserved custom label")
