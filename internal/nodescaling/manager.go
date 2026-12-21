@@ -15,13 +15,14 @@ type Kubernetes interface {
 	Run(context.Context, []byte, ...string) ([]byte, error)
 }
 type Manager struct {
+	Issuer  *Issuer
 	Kubectl Kubernetes
 	Config  *Config
 	Poll    time.Duration
 }
 
 func (m Manager) Apply(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error) {
-	desired, err := render(plan, m.Config)
+	desired, err := m.render(ctx, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +67,7 @@ func (m Manager) Apply(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb
 }
 
 func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error) {
-	desired, err := render(plan, m.Config)
+	desired, err := m.render(ctx, plan)
 	if err != nil {
 		return nil, err
 	}

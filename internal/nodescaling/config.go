@@ -19,6 +19,7 @@ import (
 
 // Config contains references to per-cluster credentials, not provider-account credentials.
 type Config struct {
+	managed         *credentialSnapshot
 	ClusterID       string `json:"clusterId"`
 	ProviderAddress string `json:"providerAddress"`
 	CAFile          string `json:"caFile"`
@@ -72,10 +73,8 @@ func (c *Config) snapshot(clusterID string) (credentialSnapshot, error) {
 	if c == nil || c.ClusterID == "" || c.ClusterID != clusterID {
 		return credentialSnapshot{}, fmt.Errorf("autoscaler configuration must match the assigned cluster")
 	}
-	host, port, err := net.SplitHostPort(c.ProviderAddress)
-	portNumber, portError := strconv.Atoi(port)
-	if err != nil || host == "" || portError != nil || portNumber < 1 || portNumber > 65535 || strings.ContainsAny(c.ProviderAddress, " \t\r\n\"\\/") {
-		return credentialSnapshot{}, fmt.Errorf("autoscaler provider address must be host:port")
+	if c.managed != nil {
+		return *c.managed, nil
 	}
 	ca, err := privateFile(c.CAFile)
 	if err != nil {
@@ -88,6 +87,15 @@ func (c *Config) snapshot(clusterID string) (credentialSnapshot, error) {
 	key, err := privateFile(c.KeyFile)
 	if err != nil {
 		return credentialSnapshot{}, err
+	}
+	return credentials(c.ProviderAddress, ca, cert, key)
+}
+
+func credentials(address string, ca, cert, key []byte) (credentialSnapshot, error) {
+	host, port, err := net.SplitHostPort(address)
+	portNumber, portError := strconv.Atoi(port)
+	if err != nil || host == "" || portError != nil || portNumber < 1 || portNumber > 65535 || strings.ContainsAny(address, " \t\r\n\"\\/") {
+		return credentialSnapshot{}, fmt.Errorf("autoscaler provider address must be host:port")
 	}
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(ca) {
@@ -104,7 +112,7 @@ func (c *Config) snapshot(clusterID string) (credentialSnapshot, error) {
 	if len(leaf.ExtKeyUsage) > 0 && !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageClientAuth) && !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageAny) {
 		return credentialSnapshot{}, fmt.Errorf("autoscaler certificate must permit client authentication")
 	}
-	cloud, err := json.Marshal(map[string]string{"address": c.ProviderAddress, "key": "/config/client.key", "cert": "/config/client.crt", "cacert": "/config/ca.crt", "grpc_timeout": "30s"})
+	cloud, err := json.Marshal(map[string]string{"address": address, "key": "/config/client.key", "cert": "/config/client.crt", "cacert": "/config/ca.crt", "grpc_timeout": "30s"})
 	if err != nil {
 		return credentialSnapshot{}, err
 	}

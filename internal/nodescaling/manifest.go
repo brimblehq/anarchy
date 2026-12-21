@@ -104,12 +104,14 @@ func render(plan *nodepb.InstallPlan, config *Config) (rendered, error) {
 			if err != nil {
 				return rendered{}, err
 			}
-			data := map[string]string{}
-			for key, value := range credentials.Data {
-				data[key] = base64.StdEncoding.EncodeToString([]byte(value))
+			items = append(items, credentialSecret(credentials))
+			resources := autoscalerResources(component.GetImage(), credentials.Checksum)
+			for _, item := range resources {
+				if item["kind"] == "Deployment" {
+					objectMap(item["metadata"])["annotations"] = map[string]string{"brimble.app/cluster": plan.GetClusterId()}
+				}
 			}
-			items = append(items, object("Secret", "v1", credentialsName, map[string]any{"type": "Opaque", "data": data}))
-			items = append(items, autoscalerResources(component.GetImage(), credentials.Checksum)...)
+			items = append(items, resources...)
 		} else {
 			items = append(items, object("PriorityClass", "scheduling.k8s.io/v1", priorityName, map[string]any{"value": -1, "preemptionPolicy": "Never", "description": "Explicit per-pool spare capacity; real workloads may preempt it."}))
 			for _, pool := range plan.GetNodePools() {
@@ -197,4 +199,12 @@ func autoscalerResources(image, checksum string) []map[string]any {
 	spec := map[string]any{"serviceAccountName": controllerName, "priorityClassName": controllerPriorityName, "nodeSelector": map[string]string{"node-role.kubernetes.io/control-plane": "true"}, "tolerations": []any{map[string]string{"key": "CriticalAddonsOnly", "operator": "Exists"}}, "securityContext": podSecurity(), "containers": []any{map[string]any{"name": "autoscaler", "image": image, "imagePullPolicy": "IfNotPresent", "command": []string{"./cluster-autoscaler"}, "args": args, "volumeMounts": []any{map[string]any{"name": "credentials", "mountPath": "/config", "readOnly": true}}, "resources": map[string]any{"requests": map[string]string{"cpu": "50m", "memory": "128Mi"}, "limits": map[string]string{"memory": "512Mi"}}, "securityContext": containerSecurity(), "readinessProbe": map[string]any{"httpGet": map[string]any{"path": "/health-check", "port": 8085}, "periodSeconds": 10}}}, "volumes": []any{map[string]any{"name": "credentials", "secret": map[string]any{"secretName": credentialsName, "defaultMode": 288}}}}
 	items = append(items, deployment(controllerName, 1, spec, map[string]string{"brimble.app/scaling-config": checksum}))
 	return items
+}
+
+func credentialSecret(credentials credentialSnapshot) map[string]any {
+	data := map[string]string{}
+	for key, value := range credentials.Data {
+		data[key] = base64.StdEncoding.EncodeToString([]byte(value))
+	}
+	return object("Secret", "v1", credentialsName, map[string]any{"type": "Opaque", "data": data})
 }
