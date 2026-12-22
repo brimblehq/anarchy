@@ -133,6 +133,7 @@ func TestPoolRemovalRefusesBlockedDrainAndAttachedStorage(t *testing.T) {
 }
 func TestPoolMetadataReplaysAndPreservesUnmanagedLabels(t *testing.T) {
 	k := newPoolKubectl()
+	delete(k.node["metadata"].(map[string]any)["labels"].(map[string]any), "brimble.app/pool")
 	k.node["spec"].(map[string]any)["taints"] = []any{map[string]any{"key": "node.kubernetes.io/unreachable", "effect": "NoExecute", "timeAdded": "2026-12-06T10:00:00Z"}}
 	plan := &nodepb.InstallPlan{Role: "server-init", Phase: "pool-configure", ClusterId: "c", WorkerActions: []*nodepb.WorkerAction{{NodeName: "worker", ProviderId: "test://worker", Pool: "web", Labels: map[string]string{"workload": "web"}, Taints: []*nodepb.NodeTaint{{Key: "workload", Value: "web", Effect: "NoSchedule"}}}}}
 	for i := 0; i < 2; i++ {
@@ -141,7 +142,7 @@ func TestPoolMetadataReplaysAndPreservesUnmanagedLabels(t *testing.T) {
 		}
 	}
 	labels := k.node["metadata"].(map[string]any)["labels"].(map[string]any)
-	if labels["unmanaged"] != "keep" || labels["brimble.app/role"] != "worker" {
+	if labels["brimble.app/pool"] != "web" || labels["unmanaged"] != "keep" || labels["brimble.app/role"] != "worker" {
 		t.Fatal("metadata changed unmanaged/protected labels")
 	}
 	data, _ := json.Marshal(k.node)
