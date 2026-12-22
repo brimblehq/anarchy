@@ -88,7 +88,7 @@ func TestBringYourOwnKeepsTheBundledLoadBalancer(t *testing.T) {
 	for _, tc := range []struct {
 		byo     bool
 		disable string
-	}{{false, `["servicelb","traefik"]`}, {true, `["traefik"]`}} {
+	}{{false, `["servicelb","traefik","metrics-server","local-storage"]`}, {true, `["traefik"]`}} {
 		raw, err := BuildConfig(&nodepb.InstallPlan{Role: "server-init", NodeIp: "10.0.0.1", BringYourOwn: tc.byo})
 		if err != nil {
 			t.Fatal(err)
@@ -100,7 +100,7 @@ func TestBringYourOwnKeepsTheBundledLoadBalancer(t *testing.T) {
 		if got := strings.Join(strings.Fields(string(config["disable"])), ""); got != tc.disable {
 			t.Fatalf("bring-your-own %v: disable = %s, want %s", tc.byo, got, tc.disable)
 		}
-		if strings.Contains(string(raw), "local-storage") {
+		if tc.byo && strings.Contains(string(raw), "local-storage") {
 			t.Fatal("local-path storage must stay on")
 		}
 	}

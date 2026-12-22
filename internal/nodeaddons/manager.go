@@ -145,6 +145,13 @@ func (m Manager) Apply(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb
 			return nil, err
 		}
 	}
+	for _, addon := range sortedAddons(s.addons) {
+		if optional(addon) {
+			if err := m.installOptional(ctx, plan, s, addon); err != nil {
+				return nil, err
+			}
+		}
+	}
 	var results []*nodepb.ComponentStatus
 	err = m.wait(ctx, func() (bool, error) {
 		var observeErr error
@@ -484,6 +491,18 @@ func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*node
 		results[CertManagerWebhook] = status(s.components[CertManagerWebhook], state.webhook, "the pinned webhook is running", "the cert-manager webhook is missing, stale or not ready")
 		results[CertManagerCAInjector] = status(s.components[CertManagerCAInjector], state.cainjector, "the pinned CA injector is running", "the cert-manager CA injector is missing, stale or not ready")
 		results[CertManagerACMESolver] = status(s.components[CertManagerACMESolver], state.solver, "the controller uses the pinned HTTP-01 solver image", "the controller is not configured with the pinned solver image")
+	}
+	for _, addon := range sortedAddons(s.addons) {
+		if !optional(addon) {
+			continue
+		}
+		ready, err := m.optionalReady(ctx, plan, s, addon)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range Groups[addon] {
+			results[name] = status(s.components[name], ready, addon+" is ready", addon+" is waiting for its pinned workload and API resources")
+		}
 	}
 	ordered := make([]*nodepb.ComponentStatus, 0, len(plan.GetComponents()))
 	for _, c := range plan.GetComponents() {

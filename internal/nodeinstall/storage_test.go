@@ -3,11 +3,13 @@ package nodeinstall
 import (
 	"encoding/json"
 	"github.com/brimblehq/anarchy/internal/nodepb"
+	"os"
+	"strings"
 	"testing"
 )
 
-func TestManagedStorageReplacesOnlyProvisionedLocalPathDefault(t *testing.T) {
-	for _, scenario := range []struct{ managed, byo, disabled bool }{{false, false, false}, {true, false, true}, {false, true, false}} {
+func TestBundledLocalPathOnlyOnBYO(t *testing.T) {
+	for _, scenario := range []struct{ managed, byo, disabled bool }{{false, false, true}, {true, false, true}, {false, true, false}} {
 		plan := &nodepb.InstallPlan{Role: "server-init", ManagedStorage: scenario.managed, BringYourOwn: scenario.byo}
 		data, err := BuildConfig(plan)
 		if err != nil {
@@ -27,5 +29,24 @@ func TestManagedStorageReplacesOnlyProvisionedLocalPathDefault(t *testing.T) {
 	}
 	if _, err := BuildConfig(&nodepb.InstallPlan{Role: "server-init", ManagedStorage: true, BringYourOwn: true}); err == nil {
 		t.Fatal("BYO storage accepted")
+	}
+}
+
+func TestStorageWarning(t *testing.T) {
+	for _, p := range []*nodepb.InstallPlan{{}, {BringYourOwn: true}, {ManagedStorage: true}} {
+		i := Installer{Files: Files{Root: t.TempDir()}}
+		if err := i.installStorageWarning(p); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(i.Files.Path("/var/lib/rancher/k3s/server/manifests/brimble-storage-warning.yaml"))
+		if p.BringYourOwn || p.ManagedStorage {
+			if !os.IsNotExist(err) {
+				t.Fatal("unexpected warning policy")
+			}
+			continue
+		}
+		if err != nil || !strings.Contains(string(b), "[Warn]") || !strings.Contains(string(b), "Pending") {
+			t.Fatal("missing PVC warning", err)
+		}
 	}
 }

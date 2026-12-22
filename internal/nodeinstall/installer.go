@@ -165,6 +165,9 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		if err := i.installEtcd(cache(plan.GetEtcdArchive())); err != nil {
 			return nil, err
 		}
+		if err := i.installStorageWarning(plan); err != nil {
+			return nil, err
+		}
 		audit := recoveryAuditPolicy()
 		auditChanged, err := i.Files.Write("/var/lib/rancher/k3s/server/audit-policy.yaml", audit, 0o600)
 		if err != nil {

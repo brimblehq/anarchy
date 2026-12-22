@@ -1,5 +1,5 @@
 // Package nodeaddons installs, observes and removes the optional add-ons a customer turns on for a cluster:
-// the ingress controller (Traefik, the one k3s ships) and cert-manager.
+// ingress, cert-manager, metrics-server, local-path and Hubble relay.
 package nodeaddons
 
 import (
@@ -11,6 +11,11 @@ import (
 )
 
 const (
+	Metrics     = "metrics-server"
+	Local       = "local-path"
+	Relay       = "hubble-relay"
+	Provisioner = "local-path-provisioner"
+	Helper      = "local-path-helper"
 	Ingress     = "ingress"
 	CertManager = "cert-manager"
 
@@ -27,6 +32,7 @@ const (
 
 // Groups lists every component of each add-on. An add-on is installed or removed as one whole group.
 var Groups = map[string][]string{
+	Metrics: {Metrics}, Local: {Provisioner, Helper}, Relay: {Relay},
 	Ingress:     {IngressCRDChart, IngressChart, IngressImage},
 	CertManager: {CertManagerChart, CertManagerController, CertManagerWebhook, CertManagerCAInjector, CertManagerACMESolver},
 }
@@ -74,6 +80,9 @@ func validate(plan *nodepb.InstallPlan) (selection, error) {
 		s.addons[AddonOf(c.GetName())] = true
 	}
 	for addon := range s.addons {
+		if plan.GetBringYourOwn() && optional(addon) {
+			return selection{}, fmt.Errorf("managed %s is unavailable on bring-your-own clusters", addon)
+		}
 		for _, name := range Groups[addon] {
 			if s.components[name] == nil {
 				return selection{}, fmt.Errorf("add-on %s must be assigned as one complete group", addon)
@@ -103,10 +112,10 @@ func validatePin(c *nodepb.Component) error {
 		if c.GetChart() == nil || !hashPin.MatchString(c.GetChart().GetSha256()) || c.GetImage() != "" {
 			return fmt.Errorf("add-on chart %s requires a SHA-256 pin", c.GetName())
 		}
-	case IngressImage:
+	case IngressImage, Metrics, Provisioner, Helper:
 		// Traefik's image comes inside the checksum-pinned k3s airgap bundle, like k3s's own Traefik.
 		if !c.GetBundled() || !bundledImage.MatchString(c.GetImage()) || !strings.HasSuffix(c.GetImage(), ":"+c.GetVersion()) {
-			return fmt.Errorf("the ingress image must be the bundled k3s image")
+			return fmt.Errorf("expected a versioned image from the pinned k3s bundle")
 		}
 	default:
 		if c.GetBundled() || !digestImage.MatchString(c.GetImage()) || !strings.Contains(c.GetImage(), ":"+c.GetVersion()+"@sha256:") {
@@ -131,6 +140,9 @@ func ValidateRemoval(plan *nodepb.InstallPlan, names []string) (map[string]bool,
 		addons[AddonOf(name)] = true
 	}
 	for addon := range addons {
+		if plan.GetBringYourOwn() && optional(addon) {
+			return nil, fmt.Errorf("cannot remove bundled components on bring-your-own clusters")
+		}
 		for _, name := range Groups[addon] {
 			if !seen[name] {
 				return nil, fmt.Errorf("add-on %s must be removed as one complete group", addon)
