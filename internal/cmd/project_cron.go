@@ -102,7 +102,7 @@ func newProjectCronCmd() *cobra.Command {
 	cmd.Flags().StringVar(&f.timezone, "timezone", "", "IANA timezone for the schedule, e.g. Africa/Lagos")
 	cmd.Flags().StringVar(&f.command, "command", "", "Command to run on each tick (required for web services)")
 	cmd.Flags().StringVar(&f.timeout, "timeout", "", "Stop a run after this long, up to 24h. Use \"default\" to clear it")
-	cmd.Flags().IntVar(&f.retries, "retries", 0, "Times to retry a failed or timed-out run, 0 to 10")
+	cmd.Flags().IntVar(&f.retries, "retries", 0, "Times to retry a failed run, 0 to 10 (a web service also retries a timed-out run)")
 	cmd.Flags().StringVar(&f.retryDelay, "retry-delay", "", "Wait before the first retry, up to 1h")
 	cmd.Flags().StringVar(&f.retryBackoff, "retry-backoff", "", "fixed (same delay each time) or exponential (delay doubles, up to 1h)")
 	cmd.Flags().BoolVar(&f.skipIfRunning, "skip-if-running", true, "Skip a run while the previous one is still running")
