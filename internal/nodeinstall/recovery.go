@@ -54,7 +54,7 @@ func (i Installer) StageRecovery(ctx context.Context, p *nodepb.InstallPlan) err
 	if err := ValidatePlan(p, i.Options.Role, i.Options.RequireInstanceData); err != nil {
 		return err
 	}
-	config, err := BuildConfig(p)
+	config, err := BuildConfig(i.Probe, p)
 	if err != nil {
 		return err
 	}
@@ -124,7 +124,7 @@ func (i Installer) EnableRecoveryAgents(p *nodepb.InstallPlan) error {
 	if json.Unmarshal(data, &record) != nil || record.Owner != "brimble-node-installer-v1" || record.ClusterID != p.GetClusterId() || record.NodeName != p.GetNodeName() || record.K3sVersion != p.GetK3SVersion() || record.BinaryHash != p.GetK3SBinary().GetSha256() || record.ImagesHash != p.GetK3SAirgapImages().GetSha256() {
 		return errors.New("recovery installation intent changed")
 	}
-	config, err := BuildConfig(p)
+	config, err := BuildConfig(i.Probe, p)
 	if err != nil {
 		return err
 	}

@@ -9,7 +9,7 @@ import (
 func TestManagedStorageReplacesOnlyProvisionedLocalPathDefault(t *testing.T) {
 	for _, scenario := range []struct{ managed, byo, disabled bool }{{false, false, false}, {true, false, true}, {false, true, false}} {
 		plan := &nodepb.InstallPlan{Role: "server-init", ManagedStorage: scenario.managed, BringYourOwn: scenario.byo}
-		data, err := BuildConfig(plan)
+		data, err := BuildConfig(healthyProbe(), plan)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -25,7 +25,7 @@ func TestManagedStorageReplacesOnlyProvisionedLocalPathDefault(t *testing.T) {
 			t.Fatalf("wrong local storage setting: %+v", scenario)
 		}
 	}
-	if _, err := BuildConfig(&nodepb.InstallPlan{Role: "server-init", ManagedStorage: true, BringYourOwn: true}); err == nil {
+	if _, err := BuildConfig(healthyProbe(), &nodepb.InstallPlan{Role: "server-init", ManagedStorage: true, BringYourOwn: true}); err == nil {
 		t.Fatal("BYO storage accepted")
 	}
 }

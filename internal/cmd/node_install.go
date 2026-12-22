@@ -141,12 +141,13 @@ func newNodeInstallCmd() *cobra.Command {
 			capabilities = append(capabilities, nodecomponents.CapabilityDrain, "force-drain")
 		}
 		// Upgrades swap k3s in place, on any systemd host this agent installed.
-		capabilities = append(capabilities, nodeinstall.PhaseUpgrade)
+		capabilities = append(capabilities, nodeinstall.PhaseUpgrade, nodeinstall.PhaseReservations)
 		if role == "server" {
 			capabilities = append(capabilities, nodeinstall.PhaseCiliumUpgrade)
 		}
 		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options, Peers: network, AgentVersion: version, Capabilities: capabilities}
 		jobs[nodeinstall.PhaseUpgrade] = installer.Upgrade
+		jobs[nodeinstall.PhaseReservations] = installer.ApplyReservations
 		if role == "server" {
 			jobs[nodeinstall.PhaseCiliumUpgrade] = installer.UpgradeCilium
 		}

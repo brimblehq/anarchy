@@ -3,6 +3,7 @@ package nodeinstall
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -35,9 +36,10 @@ type nodeView struct {
 		Name string `json:"name"`
 	} `json:"metadata"`
 	Status struct {
-		Conditions []struct{ Type, Status string }  `json:"conditions"`
-		Addresses  []struct{ Type, Address string } `json:"addresses"`
-		NodeInfo   struct {
+		Allocatable map[string]string                `json:"allocatable"`
+		Conditions  []struct{ Type, Status string }  `json:"conditions"`
+		Addresses   []struct{ Type, Address string } `json:"addresses"`
+		NodeInfo    struct {
 			KubeletVersion string `json:"kubeletVersion"`
 		} `json:"nodeInfo"`
 	} `json:"status"`
@@ -60,9 +62,12 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	health := &nodepb.Health{Host: i.HostHealth(ctx), ReadinessUnknown: true, AgentVersion: nodeagent.ConfirmedVersion(i.AgentVersion), Capabilities: i.Capabilities}
+	var configHash string
 	if configData, e := os.ReadFile(i.Files.Path(ConfigPath)); e == nil {
 		var config map[string]any
 		if json.Unmarshal(configData, &config) == nil {
+			configHash = fmt.Sprintf("%x", sha256.Sum256(configData))
+			health.Resources = observedResources(i.Probe, config)
 			agent, ok := config["agent-token"].(string)
 			server, _ := config["token"].(string)
 			health.AgentTokenConfigured = ok && len(agent) >= 32 && agent != server
@@ -75,6 +80,11 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	var record installation
 	if err := json.Unmarshal(data, &record); err != nil {
 		return health, err
+	}
+	// A config write can survive a failed restart. Keep capacity visible for
+	// retries, but do not report the unapplied settings as active.
+	if r := health.Resources; r != nil && record.ConfigHash != configHash {
+		r.KubeCpuMillis, r.SystemCpuMillis, r.KubeMemoryMib, r.SystemMemoryMib, r.EvictionMemoryMib = 0, 0, 0, 0, 0
 	}
 	version, err := i.Commands.Run(ctx, nil, i.Files.Path(BinaryPath), "--version")
 	if err != nil {
@@ -97,6 +107,10 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	nodeData, nodeErr := kubectl("get", "node", record.NodeName, "-o", "json")
 	var current nodeView
 	if nodeErr == nil && json.Unmarshal(nodeData, &current) == nil && current.Metadata.Name == record.NodeName {
+		if health.Resources != nil {
+			health.Resources.AllocatableCpu = current.Status.Allocatable["cpu"]
+			health.Resources.AllocatableMemory = current.Status.Allocatable["memory"]
+		}
 		for _, condition := range current.Status.Conditions {
 			if condition.Type == "Ready" && (condition.Status == "True" || condition.Status == "False") {
 				health.Ready = condition.Status == "True"
