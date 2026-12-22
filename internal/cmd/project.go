@@ -37,6 +37,7 @@ func newProjectCmd() *cobra.Command {
 		"Visitors must enter a password to view the project while it is on."))
 	cmd.AddCommand(newProjectToggleCmd("previews", "Turn preview deployments on or off",
 		"Pull requests and non-production branches get their own deployments while it is on."))
+	cmd.AddCommand(newProjectCronCmd())
 	cmd.AddCommand(newProjectTransferCmd())
 	cmd.AddCommand(newProjectDeleteCmd())
 	cmd.AddCommand(newProjectLinkCmd())
