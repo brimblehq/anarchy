@@ -506,3 +506,36 @@ type Metric struct {
 	Value *float64 `json:"value"`
 	Delta *float64 `json:"delta"`
 }
+
+type ProjectCronSettings struct {
+	ServiceType           string `json:"serviceType"`
+	CronEnabled           bool   `json:"cronEnabled"`
+	CronExpression        string `json:"cronExpression"`
+	CronTimezone          string `json:"cronTimezone"`
+	CronCommand           string `json:"cronCommand"`
+	CronTimeoutSeconds    *int   `json:"cronTimeoutSeconds"`
+	CronRetries           int    `json:"cronRetries"`
+	CronRetryDelaySeconds int    `json:"cronRetryDelaySeconds"`
+	CronRetryBackoff      string `json:"cronRetryBackoff"`
+	CronSkipIfRunning     *bool  `json:"cronSkipIfRunning"`
+}
+
+type UpdateProjectCron struct {
+	CronEnabled           *bool   `json:"cronEnabled,omitempty"`
+	CronExpression        *string `json:"cronExpression,omitempty"`
+	CronTimezone          *string `json:"cronTimezone,omitempty"`
+	CronCommand           *string `json:"cronCommand,omitempty"`
+	CronTimeoutSeconds    *int    `json:"cronTimeoutSeconds,omitempty"`
+	ClearCronTimeout      bool    `json:"-"`
+	CronRetries           *int    `json:"cronRetries,omitempty"`
+	CronRetryDelaySeconds *int    `json:"cronRetryDelaySeconds,omitempty"`
+	CronRetryBackoff      *string `json:"cronRetryBackoff,omitempty"`
+	CronSkipIfRunning     *bool   `json:"cronSkipIfRunning,omitempty"`
+	Deploy                bool    `json:"deploy"`
+}
+
+type ProjectCronUpdateResult struct {
+	Settings ProjectCronSettings `json:"settings"`
+	Deployed bool                `json:"deployed"`
+	LogID    string              `json:"logId"`
+}

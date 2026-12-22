@@ -233,6 +233,39 @@ func (c *Core) putProjectSetting(ctx context.Context, setting, projectID string,
 	return err
 }
 
+func (c *Core) ProjectCronSettings(ctx context.Context, projectID, teamID string) (ProjectCronSettings, error) {
+	var data ProjectCronSettings
+	_, err := c.http.DoJSON(ctx, Request{
+		Method: http.MethodGet,
+		Path:   "/v1/projects/" + url.PathEscape(projectID) + "/settings",
+		TeamID: teamID,
+	}, &data)
+	return data, err
+}
+
+func (c *Core) UpdateProjectCron(ctx context.Context, projectID string, update UpdateProjectCron, teamID string) (ProjectCronUpdateResult, error) {
+	raw, err := json.Marshal(update)
+	if err != nil {
+		return ProjectCronUpdateResult{}, err
+	}
+	body := map[string]any{}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return ProjectCronUpdateResult{}, err
+	}
+	if update.ClearCronTimeout {
+		body["cronTimeoutSeconds"] = nil
+	}
+
+	var data ProjectCronUpdateResult
+	_, err = c.http.DoJSON(ctx, Request{
+		Method: http.MethodPatch,
+		Path:   "/v1/projects/" + url.PathEscape(projectID) + "/settings",
+		Body:   body,
+		TeamID: teamID,
+	}, &data)
+	return data, err
+}
+
 func (c *Core) TransferProject(ctx context.Context, projectID, toTeamID, teamID string) error {
 	_, err := c.http.DoJSON(ctx, Request{
 		Method: http.MethodPost,
