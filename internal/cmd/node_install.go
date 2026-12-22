@@ -151,7 +151,11 @@ func newNodeInstallCmd() *cobra.Command {
 		if role == "server" {
 			jobs[nodeinstall.PhaseCiliumUpgrade] = installer.UpgradeCilium
 		}
-		manager := nodecomponents.RuntimeComponents{DNS: nodecomponents.Manager{Kubectl: kubectl}, Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry}, Scaling: nodescaling.Manager{Kubectl: kubectl, Config: scaling}, Storage: nodestorage.Manager{Kubectl: kubectl}, Addons: nodeaddons.Manager{Kubectl: kubectl}}
+		var issuer *nodescaling.Issuer
+		if role == "server" && !byo && scaling == nil {
+			issuer = &nodescaling.Issuer{Agent: client}
+		}
+		manager := nodecomponents.RuntimeComponents{DNS: nodecomponents.Manager{Kubectl: kubectl}, Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry}, Scaling: nodescaling.Manager{Kubectl: kubectl, Config: scaling, Issuer: issuer}, Storage: nodestorage.Manager{Kubectl: kubectl}, Addons: nodeaddons.Manager{Kubectl: kubectl}}
 		// Control planes also take the encrypted etcd snapshots the cluster service schedules (BRI-792).
 		snapshots, stopSnapshots := context.WithCancel(cmd.Context())
 		defer stopSnapshots()
@@ -160,6 +164,9 @@ func newNodeInstallCmd() *cobra.Command {
 				return err
 			}
 			if role == "server" {
+				if issuer != nil {
+					go issuer.Run(snapshots, kubectl, logf)
+				}
 				memberAccess := nodeaccess.Worker{Agent: client, Kubectl: kubectl, Logf: logf}
 				go memberAccess.Run(snapshots)
 				taker := nodesnapshot.Taker{Agent: client, Commands: nodesnapshot.LocalCommands{}, K3s: nodeinstall.BinaryPath, Logf: logf}

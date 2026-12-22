@@ -31,6 +31,7 @@ const (
 	NodeAgent_ReportEtcdMaintenance_FullMethodName            = "/clusternode.NodeAgent/ReportEtcdMaintenance"
 	NodeAgent_GetNetwork_FullMethodName                       = "/clusternode.NodeAgent/GetNetwork"
 	NodeAgent_ReportLoadBalancerServices_FullMethodName       = "/clusternode.NodeAgent/ReportLoadBalancerServices"
+	NodeAgent_IssueAutoscalerCertificate_FullMethodName       = "/clusternode.NodeAgent/IssueAutoscalerCertificate"
 	NodeAgent_IssueNodeLoadBalancerCertificate_FullMethodName = "/clusternode.NodeAgent/IssueNodeLoadBalancerCertificate"
 	NodeAgent_IssueEdgeLoadBalancerCertificate_FullMethodName = "/clusternode.NodeAgent/IssueEdgeLoadBalancerCertificate"
 	NodeAgent_GetLoadBalancerAddresses_FullMethodName         = "/clusternode.NodeAgent/GetLoadBalancerAddresses"
@@ -69,6 +70,8 @@ type NodeAgentClient interface {
 	GetNetwork(ctx context.Context, in *GetNetworkRequest, opts ...grpc.CallOption) (*NetworkConfig, error)
 	// Control planes report a consistent Kubernetes Service list for this cluster.
 	ReportLoadBalancerServices(ctx context.Context, in *LoadBalancerServiceSnapshot, opts ...grpc.CallOption) (*LoadBalancerServiceReceipt, error)
+	// Only the designated managed control plane may enroll. The key never leaves the cluster.
+	IssueAutoscalerCertificate(ctx context.Context, in *AutoscalerCSR, opts ...grpc.CallOption) (*AutoscalerCertificate, error)
 	IssueNodeLoadBalancerCertificate(ctx context.Context, in *NodeLoadBalancerCertificateRequest, opts ...grpc.CallOption) (*LoadBalancerCertificate, error)
 	IssueEdgeLoadBalancerCertificate(ctx context.Context, in *EdgeLoadBalancerCertificateRequest, opts ...grpc.CallOption) (*LoadBalancerCertificate, error)
 	// Control planes read the address reserved for each Service and write it to the Service's status.loadBalancer.
@@ -203,6 +206,16 @@ func (c *nodeAgentClient) ReportLoadBalancerServices(ctx context.Context, in *Lo
 	return out, nil
 }
 
+func (c *nodeAgentClient) IssueAutoscalerCertificate(ctx context.Context, in *AutoscalerCSR, opts ...grpc.CallOption) (*AutoscalerCertificate, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AutoscalerCertificate)
+	err := c.cc.Invoke(ctx, NodeAgent_IssueAutoscalerCertificate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *nodeAgentClient) IssueNodeLoadBalancerCertificate(ctx context.Context, in *NodeLoadBalancerCertificateRequest, opts ...grpc.CallOption) (*LoadBalancerCertificate, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(LoadBalancerCertificate)
@@ -266,6 +279,8 @@ type NodeAgentServer interface {
 	GetNetwork(context.Context, *GetNetworkRequest) (*NetworkConfig, error)
 	// Control planes report a consistent Kubernetes Service list for this cluster.
 	ReportLoadBalancerServices(context.Context, *LoadBalancerServiceSnapshot) (*LoadBalancerServiceReceipt, error)
+	// Only the designated managed control plane may enroll. The key never leaves the cluster.
+	IssueAutoscalerCertificate(context.Context, *AutoscalerCSR) (*AutoscalerCertificate, error)
 	IssueNodeLoadBalancerCertificate(context.Context, *NodeLoadBalancerCertificateRequest) (*LoadBalancerCertificate, error)
 	IssueEdgeLoadBalancerCertificate(context.Context, *EdgeLoadBalancerCertificateRequest) (*LoadBalancerCertificate, error)
 	// Control planes read the address reserved for each Service and write it to the Service's status.loadBalancer.
@@ -315,6 +330,9 @@ func (UnimplementedNodeAgentServer) GetNetwork(context.Context, *GetNetworkReque
 }
 func (UnimplementedNodeAgentServer) ReportLoadBalancerServices(context.Context, *LoadBalancerServiceSnapshot) (*LoadBalancerServiceReceipt, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReportLoadBalancerServices not implemented")
+}
+func (UnimplementedNodeAgentServer) IssueAutoscalerCertificate(context.Context, *AutoscalerCSR) (*AutoscalerCertificate, error) {
+	return nil, status.Error(codes.Unimplemented, "method IssueAutoscalerCertificate not implemented")
 }
 func (UnimplementedNodeAgentServer) IssueNodeLoadBalancerCertificate(context.Context, *NodeLoadBalancerCertificateRequest) (*LoadBalancerCertificate, error) {
 	return nil, status.Error(codes.Unimplemented, "method IssueNodeLoadBalancerCertificate not implemented")
@@ -562,6 +580,24 @@ func _NodeAgent_ReportLoadBalancerServices_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeAgent_IssueAutoscalerCertificate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AutoscalerCSR)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).IssueAutoscalerCertificate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_IssueAutoscalerCertificate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).IssueAutoscalerCertificate(ctx, req.(*AutoscalerCSR))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NodeAgent_IssueNodeLoadBalancerCertificate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(NodeLoadBalancerCertificateRequest)
 	if err := dec(in); err != nil {
@@ -670,6 +706,10 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReportLoadBalancerServices",
 			Handler:    _NodeAgent_ReportLoadBalancerServices_Handler,
+		},
+		{
+			MethodName: "IssueAutoscalerCertificate",
+			Handler:    _NodeAgent_IssueAutoscalerCertificate_Handler,
 		},
 		{
 			MethodName: "IssueNodeLoadBalancerCertificate",
