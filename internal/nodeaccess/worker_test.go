@@ -65,7 +65,7 @@ func (k *fakeKubectl) Run(_ context.Context, input []byte, args ...string) ([]by
 func TestIssuanceIsNamespaceScopedAndNeverBindsAdministratorGlobally(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	account := "member-" + strings.Repeat("a", 32)
-	agent := &fakeAgent{task: &nodepb.ClusterAccessTask{Enabled: true, DedicatedControlPlanes: true, TaskId: strings.Repeat("b", 64), Claim: strings.Repeat("c", 64), PolicyClaim: strings.Repeat("d", 64), ServiceAccount: account, ExpiresAtUnix: now.Add(15 * time.Minute).Unix(), Leases: []*nodepb.ClusterAccessLease{{ServiceAccount: account, ExpiresAtUnix: now.Add(15 * time.Minute).Unix()}}}}
+	agent := &fakeAgent{task: &nodepb.ClusterAccessTask{Enabled: true, DedicatedControlPlanes: true, TaskId: strings.Repeat("b", 64), Claim: strings.Repeat("c", 64), PolicyClaim: strings.Repeat("d", 64), ServiceAccount: account, ExpiresAtUnix: now.Add(15 * time.Minute).Unix(), Leases: []*nodepb.ClusterAccessLease{{ServiceAccount: account, AccessLevel: "admin", ExpiresAtUnix: now.Add(15 * time.Minute).Unix()}}}}
 	k := &fakeKubectl{tokenExpiry: now.Add(14 * time.Minute)}
 	worker := Worker{Agent: agent, Kubectl: k, Now: func() time.Time { return now }}
 	if err := worker.Tick(context.Background()); err != nil {
@@ -93,7 +93,7 @@ func TestUnexpectedExpiryOrPolicyFailureNeverPublishesCredential(t *testing.T) {
 	now := time.Now()
 	account := "member-" + strings.Repeat("a", 32)
 	for _, fail := range []bool{false, true} {
-		agent := &fakeAgent{task: &nodepb.ClusterAccessTask{Enabled: true, TaskId: strings.Repeat("b", 64), Claim: strings.Repeat("c", 64), ServiceAccount: account, ExpiresAtUnix: now.Add(15 * time.Minute).Unix(), Leases: []*nodepb.ClusterAccessLease{{ServiceAccount: account, ExpiresAtUnix: now.Add(15 * time.Minute).Unix()}}}}
+		agent := &fakeAgent{task: &nodepb.ClusterAccessTask{Enabled: true, TaskId: strings.Repeat("b", 64), Claim: strings.Repeat("c", 64), ServiceAccount: account, ExpiresAtUnix: now.Add(15 * time.Minute).Unix(), Leases: []*nodepb.ClusterAccessLease{{ServiceAccount: account, AccessLevel: "admin", ExpiresAtUnix: now.Add(15 * time.Minute).Unix()}}}}
 		k := &fakeKubectl{tokenExpiry: now.Add(time.Hour), fail: fail}
 		if err := (Worker{Agent: agent, Kubectl: k, Now: func() time.Time { return now }}).Tick(context.Background()); err == nil {
 			t.Fatal("unsafe issuance succeeded")

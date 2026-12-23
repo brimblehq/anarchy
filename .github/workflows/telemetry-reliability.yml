@@ -22,10 +22,8 @@ jobs:
           cd "$RUNNER_TEMP/cluster-telemetry"
           base=https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.165.0
           curl --fail --location "$base/otelcol-contrib_0.165.0_linux_amd64.tar.gz" -o otelcol-contrib_0.165.0_linux_amd64.tar.gz
-          curl --fail --location "$base/otelcol-contrib_0.165.0_checksums.txt" -o checksums.txt
-          grep 'otelcol-contrib_0.165.0_linux_amd64.tar.gz$' checksums.txt > selected-checksum.txt
-          test -s selected-checksum.txt
-          sha256sum --check selected-checksum.txt
+          curl --fail --location "$base/otelcol-contrib_0.165.0_linux_amd64.tar.gz.sha256" -o collector.sha256
+          echo "$(cut -c1-64 collector.sha256)  otelcol-contrib_0.165.0_linux_amd64.tar.gz" | sha256sum --check
           tar -xzf otelcol-contrib_0.165.0_linux_amd64.tar.gz otelcol-contrib
           helm pull opentelemetry-collector --repo https://open-telemetry.github.io/opentelemetry-helm-charts --version 0.183.2 --destination .
       - name: Validate real chart configuration and crash replay
