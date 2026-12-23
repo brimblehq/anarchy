@@ -1,0 +1,57 @@
+name: Protobuf consistency
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Compare ${{ matrix.contract }} protobuf
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - contract: node
+            local: proto/node.proto
+            repository: brimblehq/heracle
+            peer: proto/node.proto
+            ref: ${{ vars.PROTO_NODE_PEER_REF || 'feat/node-token-swap' }}
+    steps:
+      - name: Check companion repository access
+        env:
+          PROTO_READ_TOKEN: ${{ secrets.PROTO_READ_TOKEN }}
+        run: |
+          if [ -z "$PROTO_READ_TOKEN" ]; then
+            echo '::error::Set PROTO_READ_TOKEN to a token with contents:read on the companion repositories.'
+            exit 1
+          fi
+
+      - name: Checkout this change
+        uses: actions/checkout@v4
+        with:
+          path: source
+          persist-credentials: false
+
+      - name: Checkout companion contract
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.ref }}
+          token: ${{ secrets.PROTO_READ_TOKEN }}
+          path: peer
+          persist-credentials: false
+          sparse-checkout: ${{ matrix.peer }}
+          sparse-checkout-cone-mode: false
+
+      - name: Compare protobuf hashes
+        env:
+          LOCAL_PROTO: ${{ matrix.local }}
+          PEER_PROTO: ${{ matrix.peer }}
+        run: python3 source/scripts/check-proto-consistency.py "source/$LOCAL_PROTO" "peer/$PEER_PROTO"
