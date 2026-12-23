@@ -26,7 +26,12 @@ func (m *removalMachine) Run(_ context.Context, _ []byte, args ...string) ([]byt
 	return nil, nil
 }
 func removalPlan() *nodepb.InstallPlan {
-	return &nodepb.InstallPlan{ClusterId: "cluster-a", Phase: "components", RemoveComponents: []string{"otel-collector", "otel-collector-chart", "kube-state-metrics-chart", "node-exporter-chart"}, Components: []*nodepb.Component{{Name: "dns-autoscaler"}}}
+	return &nodepb.InstallPlan{
+		ClusterId:        "cluster-a",
+		Phase:            "components",
+		RemoveComponents: []string{"otel-collector", "otel-collector-chart", "kube-state-metrics-chart", "node-exporter-chart"},
+		Components:       []*nodepb.Component{{Name: "dns-autoscaler"}},
+	}
 }
 
 func TestRemovalUsesOwnedSelectorsAndRequiresObservedAbsence(t *testing.T) {
@@ -49,7 +54,8 @@ func TestRemovalUsesOwnedSelectorsAndRequiresObservedAbsence(t *testing.T) {
 		if args[0] == "delete" {
 			deletes++
 			command := strings.Join(args, " ")
-			if !strings.Contains(command, "brimble.app/cluster=cluster-a") || !strings.Contains(command, "brimble.app/component=telemetry") || strings.Contains(command, "delete namespace") {
+			if !strings.Contains(command, "brimble.app/cluster=cluster-a") || !strings.Contains(command, "brimble.app/component=telemetry") ||
+				strings.Contains(command, "delete namespace") {
 				t.Fatal("unsafe deletion")
 			}
 		}
@@ -85,7 +91,16 @@ func TestRemovalRefusesDNSAndPartialOrConflictingRequests(t *testing.T) {
 }
 
 func TestPlanCredentialsRotateWithoutLocalFiles(t *testing.T) {
-	p := &nodepb.InstallPlan{ClusterId: "cluster-a", Telemetry: &nodepb.TelemetryConfig{Tenant: "user-a", MetricsEndpoint: "https://telemetry.example.com/metrics", LogsEndpoint: "https://telemetry.example.com/otlp", MetricsToken: strings.Repeat("a", 43), LogsToken: strings.Repeat("b", 43)}}
+	p := &nodepb.InstallPlan{
+		ClusterId: "cluster-a",
+		Telemetry: &nodepb.TelemetryConfig{
+			Tenant:          "user-a",
+			MetricsEndpoint: "https://telemetry.example.com/metrics",
+			LogsEndpoint:    "https://telemetry.example.com/otlp",
+			MetricsToken:    strings.Repeat("a", 43),
+			LogsToken:       strings.Repeat("b", 43),
+		},
+	}
 	c, err := ConfigFromPlan(p)
 	if err != nil {
 		t.Fatal(err)

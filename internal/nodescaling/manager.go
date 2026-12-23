@@ -82,7 +82,18 @@ func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*node
 }
 
 func (m Manager) deployments(ctx context.Context) ([]map[string]any, error) {
-	data, err := m.Kubectl.Run(ctx, nil, "get", "deployments", "-n", Namespace, "-l", "app.kubernetes.io/part-of=brimble-scaling,app.kubernetes.io/managed-by=brimble", "-o", "json")
+	data, err := m.Kubectl.Run(
+		ctx,
+		nil,
+		"get",
+		"deployments",
+		"-n",
+		Namespace,
+		"-l",
+		"app.kubernetes.io/part-of=brimble-scaling,app.kubernetes.io/managed-by=brimble",
+		"-o",
+		"json",
+	)
 	if err != nil {
 		return nil, fmt.Errorf("cannot read managed scaling deployments")
 	}
@@ -196,7 +207,13 @@ func (m Manager) observe(ctx context.Context, plan *nodepb.InstallPlan, desired 
 	}
 	results := make([]*nodepb.ComponentStatus, 0, len(plan.GetComponents()))
 	for _, component := range plan.GetComponents() {
-		result := &nodepb.ComponentStatus{Name: component.GetName(), Version: text(observedPolicy[component.GetName()+".version"]), Image: text(observedPolicy[component.GetName()+".image"]), Ready: matched, Detail: "scaling resources are missing, changed, stale or not ready"}
+		result := &nodepb.ComponentStatus{
+			Name:    component.GetName(),
+			Version: text(observedPolicy[component.GetName()+".version"]),
+			Image:   text(observedPolicy[component.GetName()+".image"]),
+			Ready:   matched,
+			Detail:  "scaling resources are missing, changed, stale or not ready",
+		}
 		if matched {
 			result.Detail = "assigned scaling configuration and workloads are observed ready; real worker scaling requires separate validation"
 		}
@@ -260,7 +277,10 @@ func DeploymentReady(item map[string]any) bool {
 	}
 	metadata, status, spec := objectMap(item["metadata"]), objectMap(item["status"]), objectMap(item["spec"])
 	generation, desired := number(metadata["generation"]), number(spec["replicas"])
-	return metadata["deletionTimestamp"] == nil && generation >= 1 && number(status["observedGeneration"]) >= generation && desired > 0 && number(status["replicas"]) == desired && number(status["updatedReplicas"]) == desired && number(status["availableReplicas"]) == desired
+	return metadata["deletionTimestamp"] == nil && generation >= 1 && number(status["observedGeneration"]) >= generation && desired > 0 &&
+		number(status["replicas"]) == desired &&
+		number(status["updatedReplicas"]) == desired &&
+		number(status["availableReplicas"]) == desired
 }
 
 func readyCondition(status map[string]any) bool {
@@ -289,7 +309,10 @@ func podsReady(deployment map[string]any, pods, nodes []map[string]any) bool {
 		if objectMap(pm["labels"])["app.kubernetes.io/name"] != name || pm["deletionTimestamp"] != nil {
 			continue
 		}
-		if status["phase"] != "Running" || !readyCondition(status) || !readyNodes[text(ps["nodeName"])] || !contains(ps["containers"], wantedSpec["containers"]) || !contains(ps["nodeSelector"], wantedSpec["nodeSelector"]) || ps["priorityClassName"] != wantedSpec["priorityClassName"] {
+		if status["phase"] != "Running" || !readyCondition(status) || !readyNodes[text(ps["nodeName"])] ||
+			!contains(ps["containers"], wantedSpec["containers"]) ||
+			!contains(ps["nodeSelector"], wantedSpec["nodeSelector"]) ||
+			ps["priorityClassName"] != wantedSpec["priorityClassName"] {
 			return false
 		}
 		annotations := objectMap(objectMap(template["metadata"])["annotations"])

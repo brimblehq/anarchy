@@ -25,7 +25,16 @@ func fixtureConfig(t *testing.T) *Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	template := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "cluster-1"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: "cluster-1"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
 	cert, err := x509.CreateCertificate(rand.Reader, template, template, public, key)
 	if err != nil {
 		t.Fatal(err)
@@ -40,14 +49,27 @@ func fixtureConfig(t *testing.T) *Config {
 			t.Fatal(err)
 		}
 	}
-	return &Config{ClusterID: "cluster-1", ProviderAddress: "scaling.example:443", CAFile: filepath.Join(directory, "ca.crt"), CertificateFile: filepath.Join(directory, "client.crt"), KeyFile: filepath.Join(directory, "client.key")}
+	return &Config{
+		ClusterID:       "cluster-1",
+		ProviderAddress: "scaling.example:443",
+		CAFile:          filepath.Join(directory, "ca.crt"),
+		CertificateFile: filepath.Join(directory, "client.crt"),
+		KeyFile:         filepath.Join(directory, "client.key"),
+	}
 }
 
 func scalingPlan() *nodepb.InstallPlan {
-	return &nodepb.InstallPlan{Phase: "components", AssignmentId: "assignment-1", ClusterId: "cluster-1", KubernetesVersion: "1.36.6", Components: []*nodepb.Component{
-		{Name: Autoscaler, Version: "1.36.2", Image: "registry.k8s.io/autoscaling/cluster-autoscaler:v1.36.2@sha256:" + strings.Repeat("a", 64)},
-		{Name: Headroom, Version: "3.10.2", Image: "docker.io/rancher/mirrored-pause:3.10.2", Bundled: true},
-	}, NodePools: []*nodepb.NodePool{{Name: "workers", Min: 1, Max: 3, HeadroomPods: 1, HeadroomCpuMillis: 1000, HeadroomMemoryMib: 1024}}}
+	return &nodepb.InstallPlan{
+		Phase:             "components",
+		AssignmentId:      "assignment-1",
+		ClusterId:         "cluster-1",
+		KubernetesVersion: "1.36.6",
+		Components: []*nodepb.Component{
+			{Name: Autoscaler, Version: "1.36.2", Image: "registry.k8s.io/autoscaling/cluster-autoscaler:v1.36.2@sha256:" + strings.Repeat("a", 64)},
+			{Name: Headroom, Version: "3.10.2", Image: "docker.io/rancher/mirrored-pause:3.10.2", Bundled: true},
+		},
+		NodePools: []*nodepb.NodePool{{Name: "workers", Min: 1, Max: 3, HeadroomPods: 1, HeadroomCpuMillis: 1000, HeadroomMemoryMib: 1024}},
+	}
 }
 
 type kubeFake struct {

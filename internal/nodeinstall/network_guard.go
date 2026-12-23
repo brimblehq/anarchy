@@ -97,7 +97,13 @@ func VerifyGuardrails(ctx context.Context, k NetworkKubernetes, image string, po
 		return result, err
 	}
 	namespace := guardrailNamespacePrefix + hex.EncodeToString(random)
-	ns, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": namespace, "labels": map[string]string{"app.kubernetes.io/managed-by": "brimble-network-check"}}})
+	ns, _ := json.Marshal(
+		map[string]any{
+			"apiVersion": "v1",
+			"kind":       "Namespace",
+			"metadata":   map[string]any{"name": namespace, "labels": map[string]string{"app.kubernetes.io/managed-by": "brimble-network-check"}},
+		},
+	)
 	if _, err = k.Run(ctx, ns, "create", "-f", "-"); err != nil {
 		return result, err
 	}
@@ -109,12 +115,30 @@ func VerifyGuardrails(ctx context.Context, k NetworkKubernetes, image string, po
 		}
 	}()
 	pod := func(name, node string, hostNetwork bool) map[string]any {
-		spec := map[string]any{"nodeName": node, "restartPolicy": "Never", "automountServiceAccountToken": false, "tolerations": []any{map[string]string{"operator": "Exists"}}, "containers": []any{map[string]any{"name": name, "image": image, "command": []string{"sh", "-c", "sleep 3600"}, "resources": map[string]any{"requests": map[string]string{"cpu": "10m", "memory": "8Mi"}, "limits": map[string]string{"memory": "32Mi"}}}}}
+		spec := map[string]any{
+			"nodeName":                     node,
+			"restartPolicy":                "Never",
+			"automountServiceAccountToken": false,
+			"tolerations":                  []any{map[string]string{"operator": "Exists"}},
+			"containers": []any{
+				map[string]any{
+					"name":      name,
+					"image":     image,
+					"command":   []string{"sh", "-c", "sleep 3600"},
+					"resources": map[string]any{"requests": map[string]string{"cpu": "10m", "memory": "8Mi"}, "limits": map[string]string{"memory": "32Mi"}},
+				},
+			},
+		}
 		if hostNetwork {
 			spec["hostNetwork"] = true
 			spec["dnsPolicy"] = "ClusterFirstWithHostNet"
 		}
-		return map[string]any{"apiVersion": "v1", "kind": "Pod", "metadata": map[string]any{"name": name, "namespace": namespace, "labels": map[string]string{"app": "brimble-check-" + name}}, "spec": spec}
+		return map[string]any{
+			"apiVersion": "v1",
+			"kind":       "Pod",
+			"metadata":   map[string]any{"name": name, "namespace": namespace, "labels": map[string]string{"app": "brimble-check-" + name}},
+			"spec":       spec,
+		}
 	}
 	manifest, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "List", "items": []any{pod("node", cp, true), pod("client", clientNode, false)}})
 	if _, err = k.Run(ctx, manifest, "create", "-f", "-"); err != nil {
@@ -220,7 +244,18 @@ func VerifyGuardrails(ctx context.Context, k NetworkKubernetes, image string, po
 		return result, fmt.Errorf("baseline DNS: %w", err)
 	}
 	result.Proven = append(result.Proven, "Kubernetes API still reachable for customer pods")
-	denyAll, _ := json.Marshal(map[string]any{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": map[string]string{"name": "deny-all-egress", "namespace": namespace}, "spec": map[string]any{"podSelector": map[string]any{"matchLabels": map[string]string{"app": "brimble-check-client"}}, "policyTypes": []string{"Egress"}, "egress": []any{}}})
+	denyAll, _ := json.Marshal(
+		map[string]any{
+			"apiVersion": "networking.k8s.io/v1",
+			"kind":       "NetworkPolicy",
+			"metadata":   map[string]string{"name": "deny-all-egress", "namespace": namespace},
+			"spec": map[string]any{
+				"podSelector": map[string]any{"matchLabels": map[string]string{"app": "brimble-check-client"}},
+				"policyTypes": []string{"Egress"},
+				"egress":      []any{},
+			},
+		},
+	)
 	if _, err = k.Run(ctx, denyAll, "create", "-f", "-"); err != nil {
 		return result, err
 	}

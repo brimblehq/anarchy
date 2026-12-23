@@ -156,7 +156,7 @@ func TestNetworkGuardrailsCannotBeRemovedByCustomers(t *testing.T) {
 	}
 }
 
-// D1: customer webhooks and admission policies must not reach Brimble's namespaces. The rules run on admission
+// Customer webhooks and admission policies must not reach Brimble's namespaces. The rules run on admission
 // objects, which only static policies can, so they must exist only in the static set and match only customers.
 func TestStaticPoliciesLimitWhatCustomerWebhooksCanReach(t *testing.T) {
 	fallback, err := Policies(true)
@@ -194,7 +194,8 @@ func TestStaticPoliciesLimitWhatCustomerWebhooksCanReach(t *testing.T) {
 			if err := json.Unmarshal(raw, &spec); err != nil {
 				t.Fatal(err)
 			}
-			if spec.FailurePolicy != "Fail" || len(spec.MatchConstraints.ResourceRules) != 1 || !reflect.DeepEqual(spec.MatchConstraints.ResourceRules[0].Resources, resources) {
+			if spec.FailurePolicy != "Fail" || len(spec.MatchConstraints.ResourceRules) != 1 ||
+				!reflect.DeepEqual(spec.MatchConstraints.ResourceRules[0].Resources, resources) {
 				t.Fatalf("%s must fail closed on %v", item.Metadata.Name, resources)
 			}
 			if !reflect.DeepEqual(spec.MatchConstraints.ResourceRules[0].Operations, []string{"CREATE", "UPDATE"}) {
@@ -213,7 +214,8 @@ func TestStaticPoliciesLimitWhatCustomerWebhooksCanReach(t *testing.T) {
 					t.Fatalf("%s lets cluster-scoped rules reach API group %q", item.Metadata.Name, group)
 				}
 			}
-			if len(spec.Validations) != 1 || spec.Validations[0].Message != ScopeMessage || !strings.Contains(spec.Validations[0].Expression, "namespaceSelector") {
+			if len(spec.Validations) != 1 || spec.Validations[0].Message != ScopeMessage ||
+				!strings.Contains(spec.Validations[0].Expression, "namespaceSelector") {
 				t.Fatalf("%s must require a namespace selector and say how to fix it", item.Metadata.Name)
 			}
 		}

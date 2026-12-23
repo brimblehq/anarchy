@@ -10,7 +10,24 @@ import (
 )
 
 func fixture() Snapshot {
-	return Snapshot{ClusterID: "cluster-one", Revision: 1, GuardImage: "registry.example/brimble@sha256:" + strings.Repeat("a", 64), ObserverURL: "https://observer.example/source", Assignments: []Assignment{{ID: "payments", Namespace: "acme", MatchLabels: map[string]string{"app": "payments"}, PublicIP: "203.0.113.10", EgressIP: "10.250.1.10", GatewayLabels: map[string]string{"egress.brimble.io/gateway": "primary"}, ExcludedCIDRs: []string{"10.42.0.0/16", "10.43.0.0/16"}, State: "active"}}}
+	return Snapshot{
+		ClusterID:   "cluster-one",
+		Revision:    1,
+		GuardImage:  "registry.example/brimble@sha256:" + strings.Repeat("a", 64),
+		ObserverURL: "https://observer.example/source",
+		Assignments: []Assignment{
+			{
+				ID:            "payments",
+				Namespace:     "acme",
+				MatchLabels:   map[string]string{"app": "payments"},
+				PublicIP:      "203.0.113.10",
+				EgressIP:      "10.250.1.10",
+				GatewayLabels: map[string]string{"egress.brimble.io/gateway": "primary"},
+				ExcludedCIDRs: []string{"10.42.0.0/16", "10.43.0.0/16"},
+				State:         "active",
+			},
+		},
+	}
 }
 func cached(t *testing.T, s Snapshot) *Cache {
 	t.Helper()
@@ -226,7 +243,8 @@ func TestLocalRepairUsesOwnedAssignmentPolicy(t *testing.T) {
 	if err := Reconcile(context.Background(), k, s); err != nil {
 		t.Fatal(err)
 	}
-	if len(k.manifests) != 2 || !strings.Contains(string(k.manifests[0]), `"io.kubernetes.pod.namespace":"acme"`) || !strings.Contains(string(k.manifests[0]), `"egressIP":"10.250.1.10"`) {
+	if len(k.manifests) != 2 || !strings.Contains(string(k.manifests[0]), `"io.kubernetes.pod.namespace":"acme"`) ||
+		!strings.Contains(string(k.manifests[0]), `"egressIP":"10.250.1.10"`) {
 		t.Fatal("incorrect policy", k.manifests)
 	}
 }

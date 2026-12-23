@@ -43,14 +43,24 @@ func SourceObserver(w http.ResponseWriter, r *http.Request) {
 func WaitForIP(ctx context.Context, observer, expected string, logf func(string, ...any)) error {
 	u, e := url.Parse(observer)
 	ip, ie := netip.ParseAddr(expected)
-	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || ie != nil || !ip.Is4() || !ip.IsGlobalUnicast() {
+	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || ie != nil || !ip.Is4() ||
+		!ip.IsGlobalUnicast() {
 		return errors.New("a direct HTTPS observer and expected unicast IPv4 are required")
 	}
 	// Do not honor HTTP(S)_PROXY: a proxy would prove its source instead of the
 	// pod's. Disable connection reuse so every attempt exercises a fresh flow.
-	transport := &http.Transport{Proxy: nil, DisableKeepAlives: true, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, TLSHandshakeTimeout: 5 * time.Second}
+	transport := &http.Transport{
+		Proxy:               nil,
+		DisableKeepAlives:   true,
+		DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		TLSHandshakeTimeout: 5 * time.Second,
+	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("observer redirects are not permitted") }}
+	client := &http.Client{
+		Transport:     transport,
+		Timeout:       10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("observer redirects are not permitted") },
+	}
 	for {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, observer, nil)
 		if err != nil {
@@ -61,7 +71,8 @@ func WaitForIP(ctx context.Context, observer, expected string, logf func(string,
 			var observation Observation
 			data, readErr := io.ReadAll(io.LimitReader(response.Body, 4097))
 			_ = response.Body.Close()
-			if response.StatusCode == 200 && readErr == nil && len(data) <= 4096 && json.Unmarshal(data, &observation) == nil && observation.Port != 0 && observation.IP == expected {
+			if response.StatusCode == 200 && readErr == nil && len(data) <= 4096 && json.Unmarshal(data, &observation) == nil && observation.Port != 0 &&
+				observation.IP == expected {
 				if logf != nil {
 					logf("egress startup check passed: source=%s port=%d", observation.IP, observation.Port)
 				}

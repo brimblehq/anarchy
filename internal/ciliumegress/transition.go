@@ -11,7 +11,9 @@ import (
 	"time"
 )
 
-var ErrStandalonePods = errors.New("application IP transition requires manual replacement of matching standalone pods; remove them and recreate them after the transition")
+var ErrStandalonePods = errors.New(
+	"application IP transition requires manual replacement of matching standalone pods; remove them and recreate them after the transition",
+)
 
 // RestartUnboundPods runs only after scoped admission is published. Existing
 // pods cannot receive an init container, so controller-owned instances are
@@ -63,7 +65,14 @@ func RestartUnboundPods(ctx context.Context, k Kubectl, s Snapshot) error {
 				return errors.New("application restart requires immutable pod identity")
 			}
 			path := "/api/v1/namespaces/" + url.PathEscape(a.Namespace) + "/pods/" + url.PathEscape(pod.Metadata.Name)
-			options, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "DeleteOptions", "gracePeriodSeconds": 30, "preconditions": map[string]string{"uid": pod.Metadata.UID}})
+			options, _ := json.Marshal(
+				map[string]any{
+					"apiVersion":         "v1",
+					"kind":               "DeleteOptions",
+					"gracePeriodSeconds": 30,
+					"preconditions":      map[string]string{"uid": pod.Metadata.UID},
+				},
+			)
 			if _, err = k.Run(ctx, options, "delete", "--raw", path, "-f", "-"); err != nil {
 				return err
 			}

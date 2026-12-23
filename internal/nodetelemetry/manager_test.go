@@ -71,11 +71,22 @@ func telemetryFixture(t *testing.T) (Manager, *nodepb.InstallPlan, *telemetrySim
 	if err := os.WriteFile(token, []byte("a-long-private-cluster-token"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	config := &Config{ClusterID: "cluster-1", Tenant: "tenant-1", MetricsEndpoint: "https://metrics.example.com/api/v1/write", LogsEndpoint: "https://logs.example.com/otlp", MetricsTokenFile: token, LogsTokenFile: token}
+	config := &Config{
+		ClusterID:        "cluster-1",
+		Tenant:           "tenant-1",
+		MetricsEndpoint:  "https://metrics.example.com/api/v1/write",
+		LogsEndpoint:     "https://logs.example.com/otlp",
+		MetricsTokenFile: token,
+		LogsTokenFile:    token,
+	}
 	k := &telemetrySimulator{}
 	m := Manager{Config: config, Kubectl: k, Files: nodeinstall.Files{Root: root}, Poll: time.Millisecond}
 	plan := &nodepb.InstallPlan{Phase: "components", ClusterId: "cluster-1", AssignmentId: "a-1"}
-	image := &nodepb.Component{Name: "otel-collector", Version: "0.165.0", Image: "otel/opentelemetry-collector-contrib:0.165.0@sha256:" + strings.Repeat("a", 64)}
+	image := &nodepb.Component{
+		Name:    "otel-collector",
+		Version: "0.165.0",
+		Image:   "otel/opentelemetry-collector-contrib:0.165.0@sha256:" + strings.Repeat("a", 64),
+	}
 	plan.Components = append(plan.Components, image)
 	checksum, err := configChecksum(config)
 	if err != nil {
@@ -101,11 +112,42 @@ func telemetryFixture(t *testing.T) (Manager, *nodepb.InstallPlan, *telemetrySim
 				annotations["brimble.app/telemetry-config"] = checksum
 				runningImage = image.Image
 			}
-			k.workloads = append(k.workloads, map[string]any{"kind": release.kind, "metadata": map[string]any{"name": release.release, "generation": 1, "labels": map[string]string{"helm.sh/chart": release.name + "-1.2.3"}}, "spec": map[string]any{"replicas": 1, "template": map[string]any{"metadata": map[string]any{"annotations": annotations}, "spec": map[string]any{"containers": []any{map[string]string{"image": runningImage}}}}}, "status": map[string]any{"observedGeneration": 1, "desiredNumberScheduled": 1, "updatedNumberScheduled": 1, "numberReady": 1, "updatedReplicas": 1, "availableReplicas": 1, "replicas": 1}})
-			k.pods = append(k.pods, map[string]any{"metadata": map[string]any{"labels": map[string]string{"app.kubernetes.io/instance": release.release}, "annotations": annotations}, "spec": map[string]any{"nodeName": "node-1", "containers": []any{map[string]string{"image": runningImage}}}, "status": map[string]any{"phase": "Running", "conditions": []any{map[string]string{"type": "Ready", "status": "True"}}}})
+			k.workloads = append(
+				k.workloads,
+				map[string]any{
+					"kind":     release.kind,
+					"metadata": map[string]any{"name": release.release, "generation": 1, "labels": map[string]string{"helm.sh/chart": release.name + "-1.2.3"}},
+					"spec": map[string]any{
+						"replicas": 1,
+						"template": map[string]any{
+							"metadata": map[string]any{"annotations": annotations},
+							"spec":     map[string]any{"containers": []any{map[string]string{"image": runningImage}}},
+						},
+					},
+					"status": map[string]any{
+						"observedGeneration":     1,
+						"desiredNumberScheduled": 1,
+						"updatedNumberScheduled": 1,
+						"numberReady":            1,
+						"updatedReplicas":        1,
+						"availableReplicas":      1,
+						"replicas":               1,
+					},
+				},
+			)
+			k.pods = append(
+				k.pods,
+				map[string]any{
+					"metadata": map[string]any{"labels": map[string]string{"app.kubernetes.io/instance": release.release}, "annotations": annotations},
+					"spec":     map[string]any{"nodeName": "node-1", "containers": []any{map[string]string{"image": runningImage}}},
+					"status":   map[string]any{"phase": "Running", "conditions": []any{map[string]string{"type": "Ready", "status": "True"}}},
+				},
+			)
 		}
 	}
-	k.nodes = []map[string]any{{"metadata": map[string]string{"name": "node-1"}, "status": map[string]any{"conditions": []any{map[string]string{"type": "Ready", "status": "True"}}}}}
+	k.nodes = []map[string]any{
+		{"metadata": map[string]string{"name": "node-1"}, "status": map[string]any{"conditions": []any{map[string]string{"type": "Ready", "status": "True"}}}},
+	}
 	return m, plan, k
 }
 func allTelemetryReady(results []*nodepb.ComponentStatus) bool {

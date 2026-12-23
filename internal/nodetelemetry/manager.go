@@ -311,7 +311,8 @@ func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*node
 			return false
 		}
 		telemetry := spec.name == "opentelemetry-collector"
-		if telemetry && (w.Spec.Template.Metadata.Annotations["brimble.app/telemetry-config"] != checksum || len(w.Spec.Template.Spec.Containers) != 1 || w.Spec.Template.Spec.Containers[0].Image != image.GetImage()) {
+		if telemetry &&
+			(w.Spec.Template.Metadata.Annotations["brimble.app/telemetry-config"] != checksum || len(w.Spec.Template.Spec.Containers) != 1 || w.Spec.Template.Spec.Containers[0].Image != image.GetImage()) {
 			return false
 		}
 		count := 0
@@ -331,7 +332,8 @@ func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*node
 			if !ready {
 				return false
 			}
-			if telemetry && (p.Metadata.Annotations["brimble.app/telemetry-config"] != checksum || len(p.Spec.Containers) != 1 || p.Spec.Containers[0].Image != image.GetImage()) {
+			if telemetry &&
+				(p.Metadata.Annotations["brimble.app/telemetry-config"] != checksum || len(p.Spec.Containers) != 1 || p.Spec.Containers[0].Image != image.GetImage()) {
 				return false
 			}
 			count++

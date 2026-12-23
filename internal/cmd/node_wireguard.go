@@ -50,10 +50,16 @@ func retryable(code codes.Code) bool {
 
 // newNodeWireGuardUpCmd restores the saved WireGuard network at boot (run by brimble-wireguard.service).
 func newNodeWireGuardUpCmd() *cobra.Command {
-	return &cobra.Command{Use: "wireguard-up", Short: "Restore this machine's saved WireGuard network", Hidden: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-			return fmt.Errorf("wireguard-up must run as root on Linux")
-		}
-		return nodenetwork.Manager{Commands: nodenetwork.LocalCommands{}}.Up(cmd.Context())
-	}}
+	return &cobra.Command{
+		Use:    "wireguard-up",
+		Short:  "Restore this machine's saved WireGuard network",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+				return fmt.Errorf("wireguard-up must run as root on Linux")
+			}
+			return nodenetwork.Manager{Commands: nodenetwork.LocalCommands{}}.Up(cmd.Context())
+		},
+	}
 }

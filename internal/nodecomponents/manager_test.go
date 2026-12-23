@@ -15,14 +15,22 @@ import (
 )
 
 func dnsComponent() *nodepb.Component {
-	return &nodepb.Component{Name: DNS, Version: "1.10.3", Image: "registry.k8s.io/cpa/cluster-proportional-autoscaler:v1.10.3@sha256:" + strings.Repeat("a", 64)}
+	return &nodepb.Component{
+		Name:    DNS,
+		Version: "1.10.3",
+		Image:   "registry.k8s.io/cpa/cluster-proportional-autoscaler:v1.10.3@sha256:" + strings.Repeat("a", 64),
+	}
 }
 func dnsPlan() *nodepb.InstallPlan {
 	return &nodepb.InstallPlan{AssignmentId: "op/components/1", Phase: "components", Components: []*nodepb.Component{dnsComponent()}}
 }
 
 func node(name, cpu string) map[string]any {
-	return map[string]any{"kind": "Node", "metadata": map[string]any{"name": name}, "status": map[string]any{"capacity": map[string]any{"cpu": cpu}, "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}}}
+	return map[string]any{
+		"kind":     "Node",
+		"metadata": map[string]any{"name": name},
+		"status":   map[string]any{"capacity": map[string]any{"cpu": cpu}, "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}},
+	}
 }
 
 type kubernetesSimulator struct {
@@ -34,7 +42,12 @@ type kubernetesSimulator struct {
 }
 
 func pod(name, node, labelKey, labelValue, image string) map[string]any {
-	return map[string]any{"kind": "Pod", "metadata": map[string]any{"name": name, "labels": map[string]any{labelKey: labelValue}}, "spec": map[string]any{"nodeName": node, "containers": []any{map[string]any{"name": "container", "image": image}}}, "status": map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "True"}}}}
+	return map[string]any{
+		"kind":     "Pod",
+		"metadata": map[string]any{"name": name, "labels": map[string]any{labelKey: labelValue}},
+		"spec":     map[string]any{"nodeName": node, "containers": []any{map[string]any{"name": "container", "image": image}}},
+		"status":   map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "True"}}},
+	}
 }
 
 func newKubernetesSimulator(t *testing.T) *kubernetesSimulator {
@@ -57,7 +70,11 @@ func newKubernetesSimulator(t *testing.T) *kubernetesSimulator {
 	}
 	return &kubernetesSimulator{resources: list.Items,
 		nodes: []map[string]any{node("cp1", "4"), node("worker1", "4000m")},
-		pods:  []map[string]any{pod("dns1", "cp1", "k8s-app", "kube-dns", "coredns"), pod("dns2", "worker1", "k8s-app", "kube-dns", "coredns"), pod("autoscaler", "cp1", "app.kubernetes.io/name", controller, dnsComponent().Image)}}
+		pods: []map[string]any{
+			pod("dns1", "cp1", "k8s-app", "kube-dns", "coredns"),
+			pod("dns2", "worker1", "k8s-app", "kube-dns", "coredns"),
+			pod("autoscaler", "cp1", "app.kubernetes.io/name", controller, dnsComponent().Image),
+		}}
 }
 
 func (k *kubernetesSimulator) Run(_ context.Context, input []byte, args ...string) ([]byte, error) {

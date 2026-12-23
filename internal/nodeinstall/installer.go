@@ -74,7 +74,23 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		return nil, err
 	}
 	configHash := sha256.Sum256(config)
-	intent := installation{InstallRecord: InstallRecord{Owner: "brimble-node-installer-v1", Role: i.Options.Role, ClusterID: plan.GetClusterId(), NodeName: plan.GetNodeName(), K3sVersion: plan.GetK3SVersion()}, ConfigHash: hex.EncodeToString(configHash[:]), BinaryHash: plan.GetK3SBinary().GetSha256(), ImagesHash: plan.GetK3SAirgapImages().GetSha256(), EtcdHash: plan.GetEtcdArchive().GetSha256(), CiliumHash: plan.GetCiliumChart().GetSha256(), PodCIDR: plan.GetPodCidr(), ServiceCIDR: plan.GetServiceCidr(), CiliumMTU: plan.GetCiliumMtu()}
+	intent := installation{
+		InstallRecord: InstallRecord{
+			Owner:      "brimble-node-installer-v1",
+			Role:       i.Options.Role,
+			ClusterID:  plan.GetClusterId(),
+			NodeName:   plan.GetNodeName(),
+			K3sVersion: plan.GetK3SVersion(),
+		},
+		ConfigHash:  hex.EncodeToString(configHash[:]),
+		BinaryHash:  plan.GetK3SBinary().GetSha256(),
+		ImagesHash:  plan.GetK3SAirgapImages().GetSha256(),
+		EtcdHash:    plan.GetEtcdArchive().GetSha256(),
+		CiliumHash:  plan.GetCiliumChart().GetSha256(),
+		PodCIDR:     plan.GetPodCidr(),
+		ServiceCIDR: plan.GetServiceCidr(),
+		CiliumMTU:   plan.GetCiliumMtu(),
+	}
 	intent.AppEgress = i.AppEgress
 	if old, err := os.ReadFile(i.Files.Path(IntentPath)); err == nil {
 		var existing installation
@@ -169,7 +185,12 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 	if err != nil {
 		return nil, err
 	}
-	imagesChanged, err := i.Files.Copy(cache(plan.GetK3SAirgapImages()), "/var/lib/rancher/k3s/agent/images/brimble-images.tar.zst", plan.GetK3SAirgapImages().GetSha256(), 0o600)
+	imagesChanged, err := i.Files.Copy(
+		cache(plan.GetK3SAirgapImages()),
+		"/var/lib/rancher/k3s/agent/images/brimble-images.tar.zst",
+		plan.GetK3SAirgapImages().GetSha256(),
+		0o600,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +276,8 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 	}
 	for {
 		health, err := i.Health(ctx)
-		if err == nil && health.GetReady() && health.GetK3SVersion() == plan.GetK3SVersion() && (plan.GetRole() != "server-init" || i.ciliumReady(ctx, plan.GetCiliumVersion())) {
+		if err == nil && health.GetReady() && health.GetK3SVersion() == plan.GetK3SVersion() &&
+			(plan.GetRole() != "server-init" || i.ciliumReady(ctx, plan.GetCiliumVersion())) {
 			if i.Options.Role == Worker {
 				return health, nil
 			}

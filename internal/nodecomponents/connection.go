@@ -79,5 +79,15 @@ func connect(address string, token credentials.PerRPCCredentials, caFile string)
 		}
 		config.RootCAs = pool
 	}
-	return grpc.NewClient(address, grpc.WithTransportCredentials(credentials.NewTLS(config)), grpc.WithPerRPCCredentials(token), grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: time.Second, Multiplier: 1.6, Jitter: 0.2, MaxDelay: 30 * time.Second}, MinConnectTimeout: 5 * time.Second}))
+	return grpc.NewClient(
+		address,
+		grpc.WithTransportCredentials(credentials.NewTLS(config)),
+		grpc.WithPerRPCCredentials(token),
+		grpc.WithConnectParams(
+			grpc.ConnectParams{
+				Backoff:           backoff.Config{BaseDelay: time.Second, Multiplier: 1.6, Jitter: 0.2, MaxDelay: 30 * time.Second},
+				MinConnectTimeout: 5 * time.Second,
+			},
+		),
+	)
 }

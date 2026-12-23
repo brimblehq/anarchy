@@ -126,7 +126,10 @@ func (w Worker) Run(ctx context.Context) (result error) {
 			var health *nodepb.Health
 			var workErr error
 			if assignment.GetAction() == nodepb.Assignment_RUN {
-				accepted, err := w.report(ctx, &nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: "running", TelemetryRevision: plan.GetTelemetryRevision()})
+				accepted, err := w.report(
+					ctx,
+					&nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: "running", TelemetryRevision: plan.GetTelemetryRevision()},
+				)
 				if err != nil {
 					if err := sleep(ctx, poll); err != nil {
 						return err
@@ -177,7 +180,17 @@ func (w Worker) Run(ctx context.Context) (result error) {
 			if w.Once {
 				reportedHealth = health
 			}
-			accepted, err := w.report(ctx, &nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: state, Detail: detail, Components: observed, Health: reportedHealth, TelemetryRevision: plan.GetTelemetryRevision()})
+			accepted, err := w.report(
+				ctx,
+				&nodepb.ReportRequest{
+					AssignmentId:      plan.GetAssignmentId(),
+					Status:            state,
+					Detail:            detail,
+					Components:        observed,
+					Health:            reportedHealth,
+					TelemetryRevision: plan.GetTelemetryRevision(),
+				},
+			)
 			if w.OnStatus != nil {
 				w.OnStatus(observed)
 			}
@@ -220,7 +233,8 @@ func allReady(plan *nodepb.InstallPlan, observed []*nodepb.ComponentStatus) bool
 		}
 		seen[desired.GetName()] = true
 		for _, actual := range observed {
-			if actual.GetName() == desired.GetName() && actual.GetVersion() == desired.GetVersion() && actual.GetImage() == desired.GetImage() && actual.GetReady() {
+			if actual.GetName() == desired.GetName() && actual.GetVersion() == desired.GetVersion() && actual.GetImage() == desired.GetImage() &&
+				actual.GetReady() {
 				found = true
 				break
 			}
@@ -309,7 +323,10 @@ func (w Worker) ownedFor(ctx context.Context, plan *nodepb.InstallPlan, timeout 
 			case <-workCtx.Done():
 				return
 			case <-ticker.C:
-				accepted, err := w.report(workCtx, &nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: "running", TelemetryRevision: plan.GetTelemetryRevision()})
+				accepted, err := w.report(
+					workCtx,
+					&nodepb.ReportRequest{AssignmentId: plan.GetAssignmentId(), Status: "running", TelemetryRevision: plan.GetTelemetryRevision()},
+				)
 				if err == nil && !accepted {
 					cancel()
 					return

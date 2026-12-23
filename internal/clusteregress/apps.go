@@ -62,18 +62,47 @@ func (a *appRuntime) credentials(ctx context.Context) error {
 	name := "brimble-egress-controller"
 	resources := objectList(
 		map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]string{"name": ciliumegress.Namespace}},
-		map[string]any{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": map[string]string{"name": "egress-controller", "namespace": ciliumegress.Namespace}, "automountServiceAccountToken": false},
+		map[string]any{
+			"apiVersion":                   "v1",
+			"kind":                         "ServiceAccount",
+			"metadata":                     map[string]string{"name": "egress-controller", "namespace": ciliumegress.Namespace},
+			"automountServiceAccountToken": false,
+		},
 		map[string]any{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole", "metadata": map[string]string{"name": name}, "rules": []any{
-			map[string]any{"apiGroups": []string{""}, "resources": []string{"secrets"}, "resourceNames": []string{"brimble-egress-state"}, "verbs": []string{"get", "update"}},
-			map[string]any{"apiGroups": []string{"cilium.io"}, "resources": []string{"ciliumegressgatewaypolicies", "ciliumnetworkpolicies"}, "verbs": []string{"get", "list", "watch", "create", "patch", "update", "delete"}},
+			map[string]any{
+				"apiGroups":     []string{""},
+				"resources":     []string{"secrets"},
+				"resourceNames": []string{"brimble-egress-state"},
+				"verbs":         []string{"get", "update"},
+			},
+			map[string]any{
+				"apiGroups": []string{"cilium.io"},
+				"resources": []string{"ciliumegressgatewaypolicies", "ciliumnetworkpolicies"},
+				"verbs":     []string{"get", "list", "watch", "create", "patch", "update", "delete"},
+			},
 			map[string]any{"apiGroups": []string{""}, "resources": []string{"nodes"}, "verbs": []string{"get", "list", "watch"}},
 			map[string]any{"apiGroups": []string{""}, "resources": []string{"pods"}, "verbs": []string{"get", "list", "delete"}},
-			map[string]any{"apiGroups": []string{"admissionregistration.k8s.io"}, "resources": []string{"mutatingwebhookconfigurations", "validatingwebhookconfigurations"}, "resourceNames": []string{"brimble-egress"}, "verbs": []string{"get", "patch", "update", "delete"}},
+			map[string]any{
+				"apiGroups":     []string{"admissionregistration.k8s.io"},
+				"resources":     []string{"mutatingwebhookconfigurations", "validatingwebhookconfigurations"},
+				"resourceNames": []string{"brimble-egress"},
+				"verbs":         []string{"get", "patch", "update", "delete"},
+			},
 			// Kubernetes RBAC cannot constrain CREATE by resourceNames; admission
 			// configuration ownership is additionally enforced by the local service.
-			map[string]any{"apiGroups": []string{"admissionregistration.k8s.io"}, "resources": []string{"mutatingwebhookconfigurations", "validatingwebhookconfigurations"}, "verbs": []string{"create"}},
+			map[string]any{
+				"apiGroups": []string{"admissionregistration.k8s.io"},
+				"resources": []string{"mutatingwebhookconfigurations", "validatingwebhookconfigurations"},
+				"verbs":     []string{"create"},
+			},
 		}},
-		map[string]any{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding", "metadata": map[string]string{"name": name}, "roleRef": map[string]string{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": name}, "subjects": []any{map[string]string{"kind": "ServiceAccount", "name": "egress-controller", "namespace": ciliumegress.Namespace}}},
+		map[string]any{
+			"apiVersion": "rbac.authorization.k8s.io/v1",
+			"kind":       "ClusterRoleBinding",
+			"metadata":   map[string]string{"name": name},
+			"roleRef":    map[string]string{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": name},
+			"subjects":   []any{map[string]string{"kind": "ServiceAccount", "name": "egress-controller", "namespace": ciliumegress.Namespace}},
+		},
 	)
 	if _, err := a.admin.Run(ctx, resources, "apply", "--server-side", "--field-manager=brimble-egress-bootstrap", "-f", "-"); err != nil {
 		return err
@@ -166,7 +195,12 @@ func (a *appRuntime) ensureCilium(ctx context.Context, snapshot ciliumegress.Sna
 	}
 	settings := []setting{{"bpf", "hostLegacyRouting", true}}
 	if apps {
-		settings = append(settings, setting{"egressGateway", "enabled", true}, setting{"bpf", "masquerade", true}, setting{"ciliumEndpointSlice", "enabled", false})
+		settings = append(
+			settings,
+			setting{"egressGateway", "enabled", true},
+			setting{"bpf", "masquerade", true},
+			setting{"ciliumEndpointSlice", "enabled", false},
+		)
 		values["kubeProxyReplacement"] = true
 		values["identityAllocationMode"] = "crd"
 	}
@@ -204,7 +238,17 @@ func (a *appRuntime) ensureCilium(ctx context.Context, snapshot ciliumegress.Sna
 	// worker's real WAN and the existing wg0 overlay. Interface names come from
 	// authenticated node inventory, not provider-specific assumptions.
 	for node, device := range snapshot.NodeDevices {
-		manifest, _ := json.Marshal(map[string]any{"apiVersion": "cilium.io/v2", "kind": "CiliumNodeConfig", "metadata": map[string]any{"name": "brimble-egress-" + fingerprint([]byte(node))[:24], "namespace": "kube-system"}, "spec": map[string]any{"nodeSelector": map[string]any{"matchLabels": map[string]string{"kubernetes.io/hostname": node}}, "defaults": map[string]string{"devices": device + ",wg0," + Interface}}})
+		manifest, _ := json.Marshal(
+			map[string]any{
+				"apiVersion": "cilium.io/v2",
+				"kind":       "CiliumNodeConfig",
+				"metadata":   map[string]any{"name": "brimble-egress-" + fingerprint([]byte(node))[:24], "namespace": "kube-system"},
+				"spec": map[string]any{
+					"nodeSelector": map[string]any{"matchLabels": map[string]string{"kubernetes.io/hostname": node}},
+					"defaults":     map[string]string{"devices": device + ",wg0," + Interface},
+				},
+			},
+		)
 		if _, err = a.admin.Run(ctx, manifest, "apply", "--server-side", "--field-manager=brimble-egress-bootstrap", "-f", "-"); err != nil {
 			return err
 		}
@@ -212,7 +256,13 @@ func (a *appRuntime) ensureCilium(ctx context.Context, snapshot ciliumegress.Sna
 	{
 		configuration, _ := json.Marshal(map[string]any{"devices": snapshot.NodeDevices, "values": values, "configRevision": configRevision})
 		annotation := fingerprint(configuration)
-		patch, _ := json.Marshal(map[string]any{"spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"annotations": map[string]string{"egress.brimble.io/configuration": annotation}}}}})
+		patch, _ := json.Marshal(
+			map[string]any{
+				"spec": map[string]any{
+					"template": map[string]any{"metadata": map[string]any{"annotations": map[string]string{"egress.brimble.io/configuration": annotation}}},
+				},
+			},
+		)
 		// Identical annotations are idempotent across CP replicas/restarts.
 		for _, resource := range []string{"daemonset/cilium", "deployment/cilium-operator"} {
 			if _, err = a.admin.Run(ctx, nil, "-n", "kube-system", "patch", resource, "--type=merge", "-p", string(patch)); err != nil {
@@ -244,18 +294,30 @@ func (a *appRuntime) listen() error {
 	if err != nil {
 		return err
 	}
-	admission := ciliumegress.Admission{Cache: a.cache, ControllerUsername: "system:serviceaccount:" + ciliumegress.Namespace + ":egress-controller", AuthoritativeSnapshot: a.authoritativeSnapshot}
+	admission := ciliumegress.Admission{
+		Cache:                 a.cache,
+		ControllerUsername:    "system:serviceaccount:" + ciliumegress.Namespace + ":egress-controller",
+		AuthoritativeSnapshot: a.authoritativeSnapshot,
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mutate", admission.Handler(true))
 	mux.HandleFunc("/validate", admission.Handler(false))
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-		a.mu.RLock()
-		defer a.mu.RUnlock()
-		if a.certificate == nil {
-			return nil, errors.New("webhook certificate unavailable")
-		}
-		return a.certificate, nil
-	}}}
+	server := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 3 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			a.mu.RLock()
+			defer a.mu.RUnlock()
+			if a.certificate == nil {
+				return nil, errors.New("webhook certificate unavailable")
+			}
+			return a.certificate, nil
+		}},
+	}
 	a.mu.Lock()
 	a.server = server
 	a.ready = true

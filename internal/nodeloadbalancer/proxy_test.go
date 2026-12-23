@@ -68,7 +68,11 @@ type authority struct {
 	csr      string
 }
 
-func (a *authority) IssueNodeLoadBalancerCertificate(_ context.Context, request *nodepb.NodeLoadBalancerCertificateRequest, _ ...grpc.CallOption) (*nodepb.LoadBalancerCertificate, error) {
+func (a *authority) IssueNodeLoadBalancerCertificate(
+	_ context.Context,
+	request *nodepb.NodeLoadBalancerCertificateRequest,
+	_ ...grpc.CallOption,
+) (*nodepb.LoadBalancerCertificate, error) {
 	if a.err != nil {
 		return nil, a.err
 	}
@@ -84,20 +88,38 @@ func (a *authority) IssueNodeLoadBalancerCertificate(_ context.Context, request 
 		a.t.Fatal(err)
 	}
 	now := a.now()
-	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test"}, IsCA: true, BasicConstraintsValid: true, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(24 * time.Hour)}
+	ca := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "test"},
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		NotBefore:             now.Add(-time.Minute),
+		NotAfter:              now.Add(24 * time.Hour),
+	}
 	root, err := x509.CreateCertificate(rand.Reader, ca, ca, &key.PublicKey, key)
 	if err != nil {
 		a.t.Fatal(err)
 	}
 	uri, _ := url.Parse(a.identity)
-	leaf, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(2), URIs: []*url.URL{uri}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(6 * time.Hour)}, ca, csr.PublicKey, key)
+	leaf, err := x509.CreateCertificate(
+		rand.Reader,
+		&x509.Certificate{SerialNumber: big.NewInt(2), URIs: []*url.URL{uri}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(6 * time.Hour)},
+		ca,
+		csr.PublicKey,
+		key,
+	)
 	if err != nil {
 		a.t.Fatal(err)
 	}
 	encode := func(der []byte) string {
 		return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 	}
-	return &nodepb.LoadBalancerCertificate{CertificatePem: encode(leaf), AuthorityPem: encode(root), RenewAtUnix: now.Add(4 * time.Hour).Unix(), ExpiresAtUnix: now.Add(6 * time.Hour).Unix()}, nil
+	return &nodepb.LoadBalancerCertificate{
+		CertificatePem: encode(leaf),
+		AuthorityPem:   encode(root),
+		RenewAtUnix:    now.Add(4 * time.Hour).Unix(),
+		ExpiresAtUnix:  now.Add(6 * time.Hour).Unix(),
+	}, nil
 }
 
 type proxyTest struct {
@@ -262,7 +284,11 @@ func TestRoutesArePassedOnWithTheNodesToken(t *testing.T) {
 	}
 	go func() { _ = service.Serve(listener) }()
 	t.Cleanup(service.Stop)
-	upstream, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithPerRPCCredentials(nodeToken("machine-token")))
+	upstream, err := grpc.NewClient(
+		listener.Addr().String(),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithPerRPCCredentials(nodeToken("machine-token")),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +297,10 @@ func TestRoutesArePassedOnWithTheNodesToken(t *testing.T) {
 	if err := p.step(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	envoy, err := grpc.NewClient("unix:"+strings.ReplaceAll(p.path(runtimeDir+"/"+routesFile), `\`, "/"), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	envoy, err := grpc.NewClient(
+		"unix:"+strings.ReplaceAll(p.path(runtimeDir+"/"+routesFile), `\`, "/"),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}

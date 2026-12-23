@@ -14,14 +14,41 @@ import (
 
 func TestOnlyActiveCurrentEnvoyResourcesCanProveRecovery(t *testing.T) {
 	now := time.Now()
-	c := Challenge{ID: "id", Cluster: "cluster", Operation: "operation", Generation: 2, Plan: "plan", Edge: "edge", Nonce: "nonce", Expires: now.Add(time.Minute), LDS: "current-lds", CDS: "current-cds", Listeners: []Listener{{Name: "web", Address: "8.8.4.4", Port: 443}}, Clusters: []string{"upstream"}}
+	c := Challenge{
+		ID:         "id",
+		Cluster:    "cluster",
+		Operation:  "operation",
+		Generation: 2,
+		Plan:       "plan",
+		Edge:       "edge",
+		Nonce:      "nonce",
+		Expires:    now.Add(time.Minute),
+		LDS:        "current-lds",
+		CDS:        "current-cds",
+		Listeners:  []Listener{{Name: "web", Address: "8.8.4.4", Port: 443}},
+		Clusters:   []string{"upstream"},
+	}
 	for _, kind := range []string{"valid", "warming", "draining", "rejected", "old-version", "missing-listener", "old-upstream", "missing-upstream", "duplicate-manager", "wrong-port"} {
 		t.Run(kind, func(t *testing.T) {
-			active := map[string]any{"version_info": "current-lds", "listener": map[string]any{"name": "web", "address": map[string]any{"socket_address": map[string]any{"address": "8.8.4.4", "port_value": 443}}}}
+			active := map[string]any{
+				"version_info": "current-lds",
+				"listener": map[string]any{
+					"name":    "web",
+					"address": map[string]any{"socket_address": map[string]any{"address": "8.8.4.4", "port_value": 443}},
+				},
+			}
 			l := map[string]any{"name": "web", "active_state": active}
 			upstream := map[string]any{"version_info": "current-cds", "cluster": map[string]any{"name": "upstream"}}
-			listeners := map[string]any{"@type": "type.googleapis.com/envoy.admin.v3.ListenersConfigDump", "version_info": "current-lds", "dynamic_listeners": []any{l}}
-			clusters := map[string]any{"@type": "type.googleapis.com/envoy.admin.v3.ClustersConfigDump", "version_info": "current-cds", "dynamic_active_clusters": []any{upstream}}
+			listeners := map[string]any{
+				"@type":             "type.googleapis.com/envoy.admin.v3.ListenersConfigDump",
+				"version_info":      "current-lds",
+				"dynamic_listeners": []any{l},
+			}
+			clusters := map[string]any{
+				"@type":                   "type.googleapis.com/envoy.admin.v3.ClustersConfigDump",
+				"version_info":            "current-cds",
+				"dynamic_active_clusters": []any{upstream},
+			}
 			configs := []any{listeners, clusters}
 			switch kind {
 			case "warming":
@@ -54,7 +81,20 @@ func TestOnlyActiveCurrentEnvoyResourcesCanProveRecovery(t *testing.T) {
 
 func TestEdgeProofCannotCrossOperationOrFreshnessBoundary(t *testing.T) {
 	now := time.Now()
-	c := Challenge{ID: "id", Cluster: "cluster", Operation: "operation", Generation: 2, Plan: "plan", Edge: "edge", Nonce: "nonce", Expires: now.Add(time.Minute), LDS: "lds", CDS: "cds", Listeners: []Listener{{Name: "web", Address: "8.8.4.4", Port: 443}}, Clusters: []string{"upstream"}}
+	c := Challenge{
+		ID:         "id",
+		Cluster:    "cluster",
+		Operation:  "operation",
+		Generation: 2,
+		Plan:       "plan",
+		Edge:       "edge",
+		Nonce:      "nonce",
+		Expires:    now.Add(time.Minute),
+		LDS:        "lds",
+		CDS:        "cds",
+		Listeners:  []Listener{{Name: "web", Address: "8.8.4.4", Port: 443}},
+		Clusters:   []string{"upstream"},
+	}
 	for _, kind := range []string{"valid", "nonce", "operation", "plan", "generation", "edge", "stale", "future", "expired", "missing-cluster"} {
 		t.Run(kind, func(t *testing.T) {
 			o := Observation{Challenge: c, ObservedAt: now, LDS: c.LDS, CDS: c.CDS, Listeners: c.Listeners, Clusters: c.Clusters}
@@ -119,7 +159,20 @@ func TestProofIsReadFromTheClustersOwnEnvoyAndTranslatedBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := Challenge{ID: "id", Cluster: "cluster", Operation: "operation", Generation: 2, Plan: "plan", Edge: "edge", Nonce: "nonce", Expires: time.Now().Add(time.Minute), LDS: "lds", CDS: "cds", Listeners: []Listener{{Name: "web", Address: "8.8.4.4", Port: 443}}, Clusters: []string{"upstream"}}
+	c := Challenge{
+		ID:         "id",
+		Cluster:    "cluster",
+		Operation:  "operation",
+		Generation: 2,
+		Plan:       "plan",
+		Edge:       "edge",
+		Nonce:      "nonce",
+		Expires:    time.Now().Add(time.Minute),
+		LDS:        "lds",
+		CDS:        "cds",
+		Listeners:  []Listener{{Name: "web", Address: "8.8.4.4", Port: 443}},
+		Clusters:   []string{"upstream"},
+	}
 	if socket[0] != '/' {
 		t.Skip("socket paths are absolute only on Linux")
 	}

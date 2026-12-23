@@ -66,7 +66,12 @@ func (i *Issuer) config(ctx context.Context, id string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	snap, err := credentials(reply.GetAddress(), reply.GetCaPem(), reply.GetCertificatePem(), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: raw}))
+	snap, err := credentials(
+		reply.GetAddress(),
+		reply.GetCaPem(),
+		reply.GetCertificatePem(),
+		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: raw}),
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +192,8 @@ func removeController(ctx context.Context, k Kubernetes, clusterID string) error
 		}
 		meta := objectMap(dep["metadata"])
 		labels := objectMap(meta["labels"])
-		if labels["app.kubernetes.io/managed-by"] != "brimble" || labels["app.kubernetes.io/part-of"] != "brimble-scaling" || objectMap(meta["annotations"])["brimble.app/cluster"] != clusterID {
+		if labels["app.kubernetes.io/managed-by"] != "brimble" || labels["app.kubernetes.io/part-of"] != "brimble-scaling" ||
+			objectMap(meta["annotations"])["brimble.app/cluster"] != clusterID {
 			return fmt.Errorf("autoscaler deployment ownership mismatch")
 		}
 		if _, err = k.Run(ctx, nil, "delete", "deployment", controllerName, "-n", Namespace, "--ignore-not-found"); err != nil {
@@ -195,6 +201,16 @@ func removeController(ctx context.Context, k Kubernetes, clusterID string) error
 		}
 	}
 	// Keep the namespace and shared RBAC. Remove the owned client credentials.
-	_, err = k.Run(ctx, nil, "delete", "secret", "-n", Namespace, "-l", "app.kubernetes.io/name="+credentialsName+",app.kubernetes.io/managed-by=brimble,app.kubernetes.io/part-of=brimble-scaling", "--ignore-not-found")
+	_, err = k.Run(
+		ctx,
+		nil,
+		"delete",
+		"secret",
+		"-n",
+		Namespace,
+		"-l",
+		"app.kubernetes.io/name="+credentialsName+",app.kubernetes.io/managed-by=brimble,app.kubernetes.io/part-of=brimble-scaling",
+		"--ignore-not-found",
+	)
 	return err
 }

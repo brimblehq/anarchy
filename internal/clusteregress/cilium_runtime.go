@@ -28,7 +28,11 @@ func inspectCiliumRuntime(ctx context.Context, apps, requireTunnel bool) error {
 		return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", ciliumSocket)
 	}}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("local Cilium API redirect refused") }}
+	client := &http.Client{
+		Transport:     transport,
+		Timeout:       3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("local Cilium API redirect refused") },
+	}
 	return checkCiliumRuntime(ctx, client, apps, requireTunnel)
 }
 

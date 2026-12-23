@@ -1,4 +1,4 @@
-// Package nodesnapshot takes encrypted etcd snapshots on a control plane when the cluster service asks (BRI-792).
+// Package nodesnapshot takes encrypted etcd snapshots on a control plane when the cluster service asks.
 //
 // The node never holds storage credentials or the decryption key: each task brings a pre-signed URL for one object
 // and the cluster's age recipient, so the node can encrypt and upload but cannot read any snapshot back.

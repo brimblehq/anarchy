@@ -1,5 +1,5 @@
-// Package nodeenroll lets a bring-your-own machine join its cluster with the join token from the install command
-// (BRI-760). The machine trades the join token for its own machine token once, keeps it in the token file, and from
+// Package nodeenroll lets a bring-your-own machine join its cluster with the join token from the install command.
+// The machine trades the join token for its own machine token once, keeps it in the token file, and from
 // then on authenticates like any other node.
 package nodeenroll
 

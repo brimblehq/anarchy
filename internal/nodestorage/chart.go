@@ -18,7 +18,10 @@ func chartArchive() ([]byte, error) {
 	gz := gzip.NewWriter(&buffer)
 	tw := tar.NewWriter(gz)
 	files := []struct{ name, data string }{
-		{"Chart.yaml", "apiVersion: v2\nname: brimble-block-storage\nversion: " + ChartVersion + "\ndescription: Brimble managed CSI installation\ntype: application\n"},
+		{
+			"Chart.yaml",
+			"apiVersion: v2\nname: brimble-block-storage\nversion: " + ChartVersion + "\ndescription: Brimble managed CSI installation\ntype: application\n",
+		},
 		{"templates/resources.yaml", "{{ .Values.resources | toJson }}\n"},
 	}
 	for _, file := range files {
@@ -54,5 +57,11 @@ func chartResource(plan *nodepb.InstallPlan) ([]byte, error) {
 	meta := metadata(Release, plan.GetClusterId(), true)
 	meta["namespace"] = "kube-system"
 	return json.Marshal(object{"apiVersion": "helm.cattle.io/v1", "kind": "HelmChart", "metadata": meta,
-		"spec": object{"chart": Release, "version": ChartVersion, "targetNamespace": Namespace, "chartContent": base64.StdEncoding.EncodeToString(archive), "valuesContent": string(values)}})
+		"spec": object{
+			"chart":           Release,
+			"version":         ChartVersion,
+			"targetNamespace": Namespace,
+			"chartContent":    base64.StdEncoding.EncodeToString(archive),
+			"valuesContent":   string(values),
+		}})
 }

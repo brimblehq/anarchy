@@ -19,7 +19,11 @@ type addressList struct {
 	err  error
 }
 
-func (a addressList) GetLoadBalancerAddresses(context.Context, *nodepb.LoadBalancerAddressRequest, ...grpc.CallOption) (*nodepb.LoadBalancerAddressList, error) {
+func (a addressList) GetLoadBalancerAddresses(
+	context.Context,
+	*nodepb.LoadBalancerAddressRequest,
+	...grpc.CallOption,
+) (*nodepb.LoadBalancerAddressList, error) {
 	return a.list, a.err
 }
 
@@ -188,10 +192,16 @@ func TestPublisherBacksOffWhileTheServiceIsOff(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var delays []time.Duration
-	Publisher{Kubectl: &cluster{list: services}, Agent: addressList{err: status.Error(codes.Unimplemented, "off")}}.run(ctx, func(_ context.Context, delay time.Duration) bool {
-		delays = append(delays, delay)
-		return len(delays) < 2
-	})
+	Publisher{
+		Kubectl: &cluster{list: services},
+		Agent:   addressList{err: status.Error(codes.Unimplemented, "off")},
+	}.run(
+		ctx,
+		func(_ context.Context, delay time.Duration) bool {
+			delays = append(delays, delay)
+			return len(delays) < 2
+		},
+	)
 	if !slices.Equal(delays, []time.Duration{unimplementedInterval, unimplementedInterval}) {
 		t.Fatalf("delays = %v", delays)
 	}

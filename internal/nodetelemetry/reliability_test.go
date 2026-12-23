@@ -16,7 +16,10 @@ import (
 )
 
 func TestReliabilityKeepsDurableAcknowledgementBeforeSynchronousMetricsEgress(t *testing.T) {
-	c := collectorConfig(&Config{ClusterID: "cluster-a", Tenant: "tenant-a", MetricsEndpoint: "https://telemetry.test/metrics", LogsEndpoint: "https://telemetry.test/otlp"}, false)
+	c := collectorConfig(
+		&Config{ClusterID: "cluster-a", Tenant: "tenant-a", MetricsEndpoint: "https://telemetry.test/metrics", LogsEndpoint: "https://telemetry.test/otlp"},
+		false,
+	)
 	service := c["service"].(map[string]any)
 	pipelines := service["pipelines"].(map[string]any)
 	for _, name := range []string{"metrics", "metrics/egress", "logs"} {
@@ -32,7 +35,8 @@ func TestReliabilityKeepsDurableAcknowledgementBeforeSynchronousMetricsEgress(t 
 		}
 	}
 	remote := exporters["prometheusremotewrite"].(map[string]any)
-	if remote["remote_write_queue"].(map[string]bool)["enabled"] || remote["retry_on_failure"].(map[string]bool)["enabled"] || remote["wal"] != nil || remote["max_batch_request_parallelism"] != 1 {
+	if remote["remote_write_queue"].(map[string]bool)["enabled"] || remote["retry_on_failure"].(map[string]bool)["enabled"] || remote["wal"] != nil ||
+		remote["max_batch_request_parallelism"] != 1 {
 		t.Fatal("remote write acknowledges asynchronously or retries out of order")
 	}
 	storage := c["extensions"].(map[string]any)["file_storage/queue"].(map[string]any)
@@ -51,10 +55,21 @@ func TestReliabilityKeepsDurableAcknowledgementBeforeSynchronousMetricsEgress(t 
 }
 
 func TestBufferStorageSeparatesOwnersAndReleasesButSurvivesTokenRotation(t *testing.T) {
-	config := Config{ClusterID: "cluster-a", Tenant: "user-a", MetricsEndpoint: "https://telemetry.test/metrics", LogsEndpoint: "https://telemetry.test/otlp", credentialSnapshot: map[string]string{"metrics-token": "metrics-one", "logs-token": "logs-one"}}
+	config := Config{
+		ClusterID:          "cluster-a",
+		Tenant:             "user-a",
+		MetricsEndpoint:    "https://telemetry.test/metrics",
+		LogsEndpoint:       "https://telemetry.test/otlp",
+		credentialSnapshot: map[string]string{"metrics-token": "metrics-one", "logs-token": "logs-one"},
+	}
 	renderPath := func(config Config, release string) string {
 		t.Helper()
-		data, err := RenderChart(Chart{Component: &nodepb.Component{Version: "0.183.2"}, ChartName: "opentelemetry-collector", Release: release}, &config, &nodepb.Component{Image: "otel/opentelemetry-collector-contrib:0.165.0@sha256:" + strings.Repeat("a", 64)}, release == "brimble-otel-agent")
+		data, err := RenderChart(
+			Chart{Component: &nodepb.Component{Version: "0.183.2"}, ChartName: "opentelemetry-collector", Release: release},
+			&config,
+			&nodepb.Component{Image: "otel/opentelemetry-collector-contrib:0.165.0@sha256:" + strings.Repeat("a", 64)},
+			release == "brimble-otel-agent",
+		)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -90,7 +105,8 @@ func TestBufferStorageSeparatesOwnersAndReleasesButSurvivesTokenRotation(t *test
 	otherCluster.ClusterID = "cluster-b"
 	otherTenant := config
 	otherTenant.Tenant = "user-b"
-	if path == renderPath(otherCluster, "brimble-otel-cluster") || path == renderPath(otherTenant, "brimble-otel-cluster") || path == renderPath(config, "brimble-otel-agent") {
+	if path == renderPath(otherCluster, "brimble-otel-cluster") || path == renderPath(otherTenant, "brimble-otel-cluster") ||
+		path == renderPath(config, "brimble-otel-agent") {
 		t.Fatal("retained buffers cross an ownership or release boundary")
 	}
 	config.credentialSnapshot = map[string]string{"metrics-token": "metrics-two", "logs-token": "logs-two"}
@@ -117,8 +133,19 @@ func TestPinnedCollectorChartValidation(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
-			config := &Config{ClusterID: "cluster-a", Tenant: "user-a", MetricsEndpoint: "https://telemetry.test/metrics", LogsEndpoint: "https://telemetry.test/otlp", credentialSnapshot: map[string]string{"metrics-token": "metrics-test", "logs-token": "logs-test"}}
-			manifest, err := RenderChart(Chart{Component: &nodepb.Component{Version: "0.183.2"}, ChartName: "opentelemetry-collector", Release: name, Data: data}, config, &nodepb.Component{Image: "otel/opentelemetry-collector-contrib:0.165.0@sha256:" + strings.Repeat("a", 64)}, agent)
+			config := &Config{
+				ClusterID:          "cluster-a",
+				Tenant:             "user-a",
+				MetricsEndpoint:    "https://telemetry.test/metrics",
+				LogsEndpoint:       "https://telemetry.test/otlp",
+				credentialSnapshot: map[string]string{"metrics-token": "metrics-test", "logs-token": "logs-test"},
+			}
+			manifest, err := RenderChart(
+				Chart{Component: &nodepb.Component{Version: "0.183.2"}, ChartName: "opentelemetry-collector", Release: name, Data: data},
+				config,
+				&nodepb.Component{Image: "otel/opentelemetry-collector-contrib:0.165.0@sha256:" + strings.Repeat("a", 64)},
+				agent,
+			)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -176,7 +203,13 @@ func TestPinnedCollectorChartValidation(t *testing.T) {
 				t.Fatal(err)
 			}
 			command = exec.Command(collector, "validate", "--config", configPath)
-			command.Env = append(os.Environ(), "MY_POD_IP=127.0.0.1", "K8S_NODE_NAME=test-node", "BRIMBLE_METRICS_TOKEN=metrics-test", "BRIMBLE_LOGS_TOKEN=logs-test")
+			command.Env = append(
+				os.Environ(),
+				"MY_POD_IP=127.0.0.1",
+				"K8S_NODE_NAME=test-node",
+				"BRIMBLE_METRICS_TOKEN=metrics-test",
+				"BRIMBLE_LOGS_TOKEN=logs-test",
+			)
 			output, err = command.CombinedOutput()
 			if err != nil {
 				t.Fatalf("collector validation: %v\n%s", err, output)

@@ -141,7 +141,8 @@ func (m Manager) observeDNS(ctx context.Context, component *nodepb.Component) (*
 		result.Detail = "observed autoscaler image differs from the release pin"
 		return result, nil
 	}
-	if deployment.Status.ObservedGeneration < deployment.Metadata.Generation || deployment.Status.UpdatedReplicas != 1 || deployment.Status.AvailableReplicas < 1 {
+	if deployment.Status.ObservedGeneration < deployment.Metadata.Generation || deployment.Status.UpdatedReplicas != 1 ||
+		deployment.Status.AvailableReplicas < 1 {
 		result.Detail = "autoscaler rollout is not ready"
 		return result, nil
 	}

@@ -36,7 +36,13 @@ func ConfigFromPlan(plan *nodepb.InstallPlan) (*Config, error) {
 	if !token.MatchString(t.GetMetricsToken()) || !token.MatchString(t.GetLogsToken()) || t.GetMetricsToken() == t.GetLogsToken() {
 		return nil, fmt.Errorf("invalid assigned telemetry credentials")
 	}
-	c := &Config{ClusterID: plan.GetClusterId(), Tenant: t.GetTenant(), MetricsEndpoint: t.GetMetricsEndpoint(), LogsEndpoint: t.GetLogsEndpoint(), credentialSnapshot: map[string]string{"metrics-token": t.GetMetricsToken(), "logs-token": t.GetLogsToken()}}
+	c := &Config{
+		ClusterID:          plan.GetClusterId(),
+		Tenant:             t.GetTenant(),
+		MetricsEndpoint:    t.GetMetricsEndpoint(),
+		LogsEndpoint:       t.GetLogsEndpoint(),
+		credentialSnapshot: map[string]string{"metrics-token": t.GetMetricsToken(), "logs-token": t.GetLogsToken()},
+	}
 	return c, c.Validate(plan.GetClusterId())
 }
 

@@ -101,8 +101,22 @@ func (p Profile) Rules(existing map[string]bool, now time.Time) (string, error) 
 			if suffix == "p" {
 				// One bucket for both directions; passing one alias does not get a
 				// fresh budget. This runs before conntrack for outgoing traffic.
-				fmt.Fprintf(&out, "add rule %s %s limit rate over %d/second burst %d packets drop\n", tableRef, chain, quota.PacketsPerSecond, quota.PacketsPerSecond)
-				fmt.Fprintf(&out, "add rule %s %s limit rate over %d bytes/second burst %d bytes drop\n", tableRef, chain, quota.BytesPerSecond, quota.BytesPerSecond)
+				fmt.Fprintf(
+					&out,
+					"add rule %s %s limit rate over %d/second burst %d packets drop\n",
+					tableRef,
+					chain,
+					quota.PacketsPerSecond,
+					quota.PacketsPerSecond,
+				)
+				fmt.Fprintf(
+					&out,
+					"add rule %s %s limit rate over %d bytes/second burst %d bytes drop\n",
+					tableRef,
+					chain,
+					quota.BytesPerSecond,
+					quota.BytesPerSecond,
+				)
 			} else {
 				fmt.Fprintf(&out, "add rule %s %s ct count over %d drop\n", tableRef, chain, quota.Connections)
 				fmt.Fprintf(&out, "add rule %s %s limit rate over %d/second burst %d packets drop\n", tableRef, chain, quota.NewConnectionsPerSecond, quota.NewConnectionsPerSecond)
@@ -114,7 +128,12 @@ func (p Profile) Rules(existing map[string]bool, now time.Time) (string, error) 
 	}
 	// Reject metadata/private/multicast destinations and gateway-local addresses
 	// before conntrack. Gateway INPUT additionally rejects ALL decrypted traffic.
-	fmt.Fprintf(&out, "add rule %s pre iifname \"%s\" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } drop\n", tableRef, Interface)
+	fmt.Fprintf(
+		&out,
+		"add rule %s pre iifname \"%s\" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } drop\n",
+		tableRef,
+		Interface,
+	)
 	fmt.Fprintf(&out, "add rule %s pre iifname \"%s\" ip saddr @authorised meta l4proto { tcp, udp } jump outgoing\n", tableRef, Interface)
 	// outgoing accepts only into the next hooks; unknown/expired/IPv6 sources
 	// reach this unconditional drop. No unrelated host forwarding is accepted.
@@ -132,14 +151,42 @@ func (p Profile) Rules(existing map[string]bool, now time.Time) (string, error) 
 			fmt.Fprintf(&out, "add rule %s new_flow ip saddr %s jump %s\n", tableRef, source.Alias, q.chain("n"))
 		}
 		for _, protocol := range []string{"tcp", "udp"} {
-			fmt.Fprintf(&out, "add rule %s nat oifname \"%s\" ip saddr %s meta l4proto %s snat ip to %s:%d-%d\n", tableRef, p.WAN, source.Alias, protocol, source.GuestIP, source.FirstPort, source.LastPort)
+			fmt.Fprintf(
+				&out,
+				"add rule %s nat oifname \"%s\" ip saddr %s meta l4proto %s snat ip to %s:%d-%d\n",
+				tableRef,
+				p.WAN,
+				source.Alias,
+				protocol,
+				source.GuestIP,
+				source.FirstPort,
+				source.LastPort,
+			)
 		}
 	}
 	fmt.Fprintf(&out, "add rule %s outgoing accept\nadd rule %s incoming accept\n", tableRef, tableRef)
 	fmt.Fprintf(&out, "add rule %s forward ct state invalid drop\n", tableRef)
-	fmt.Fprintf(&out, "add rule %s forward iifname \"%s\" oifname \"%s\" ip saddr @authorised ct direction original ct state new jump new_flow\n", tableRef, Interface, p.WAN)
-	fmt.Fprintf(&out, "add rule %s forward iifname \"%s\" oifname \"%s\" ip saddr @authorised ct direction original ct state { new, established } accept\n", tableRef, Interface, p.WAN)
-	fmt.Fprintf(&out, "add rule %s forward iifname \"%s\" oifname \"%s\" ip daddr @authorised ct direction reply ct state { established, related } jump incoming\n", tableRef, p.WAN, Interface)
+	fmt.Fprintf(
+		&out,
+		"add rule %s forward iifname \"%s\" oifname \"%s\" ip saddr @authorised ct direction original ct state new jump new_flow\n",
+		tableRef,
+		Interface,
+		p.WAN,
+	)
+	fmt.Fprintf(
+		&out,
+		"add rule %s forward iifname \"%s\" oifname \"%s\" ip saddr @authorised ct direction original ct state { new, established } accept\n",
+		tableRef,
+		Interface,
+		p.WAN,
+	)
+	fmt.Fprintf(
+		&out,
+		"add rule %s forward iifname \"%s\" oifname \"%s\" ip daddr @authorised ct direction reply ct state { established, related } jump incoming\n",
+		tableRef,
+		p.WAN,
+		Interface,
+	)
 	fmt.Fprintf(&out, "add rule %s forward iifname \"%s\" drop\nadd rule %s forward oifname \"%s\" drop\n", tableRef, Interface, tableRef, Interface)
 	renew, err := p.Renew(now)
 	if err != nil {

@@ -40,7 +40,14 @@ func optionalManifest(p *nodepb.InstallPlan, s selection, addon string, enabled 
 		if err != nil {
 			return nil, err
 		}
-		items = []object{{"apiVersion": "helm.cattle.io/v1", "kind": "HelmChartConfig", "metadata": object{"name": "brimble-cilium", "namespace": helmNamespace}, "spec": object{"valuesContent": string(values)}}}
+		items = []object{
+			{
+				"apiVersion": "helm.cattle.io/v1",
+				"kind":       "HelmChartConfig",
+				"metadata":   object{"name": "brimble-cilium", "namespace": helmNamespace},
+				"spec":       object{"valuesContent": string(values)},
+			},
+		}
 	case Local, Metrics:
 		template, image := metricsTemplate, s.components[Metrics].GetImage()
 		if addon == Local {

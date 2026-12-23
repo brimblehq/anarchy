@@ -62,7 +62,23 @@ func probePods(ctx context.Context, commands egressnet.Commands, c Config, logf 
 		checked++
 		// The node's own kubelet credential is restricted to its pods. Do not
 		// copy an administrator kubeconfig onto workers or customer containers.
-		data, err = commands.Run(ctx, nil, nodeinstall.BinaryPath, "kubectl", "--kubeconfig", "/var/lib/rancher/k3s/agent/kubelet.kubeconfig", "--request-timeout=3s", "-n", sandbox.Metadata.Namespace, "get", "pod", sandbox.Metadata.Name, "--ignore-not-found=true", "-o", "json")
+		data, err = commands.Run(
+			ctx,
+			nil,
+			nodeinstall.BinaryPath,
+			"kubectl",
+			"--kubeconfig",
+			"/var/lib/rancher/k3s/agent/kubelet.kubeconfig",
+			"--request-timeout=3s",
+			"-n",
+			sandbox.Metadata.Namespace,
+			"get",
+			"pod",
+			sandbox.Metadata.Name,
+			"--ignore-not-found=true",
+			"-o",
+			"json",
+		)
 		if err != nil {
 			return consumed, err
 		}
@@ -90,7 +106,10 @@ func probePods(ctx context.Context, commands egressnet.Commands, c Config, logf 
 				} `json:"initContainerStatuses"`
 			} `json:"status"`
 		}
-		if json.Unmarshal(data, &pod) != nil || pod.Metadata.UID != sandbox.Metadata.UID || pod.Metadata.Namespace != sandbox.Metadata.Namespace || pod.Spec.NodeName != c.Node || pod.Spec.HostNetwork || pod.Metadata.DeletionTimestamp != nil {
+		if json.Unmarshal(data, &pod) != nil || pod.Metadata.UID != sandbox.Metadata.UID || pod.Metadata.Namespace != sandbox.Metadata.Namespace ||
+			pod.Spec.NodeName != c.Node ||
+			pod.Spec.HostNetwork ||
+			pod.Metadata.DeletionTimestamp != nil {
 			continue
 		}
 		started := false
@@ -125,7 +144,9 @@ func probePods(ctx context.Context, commands egressnet.Commands, c Config, logf 
 				PID int `json:"pid"`
 			}
 		}
-		if json.Unmarshal(data, &status) != nil || status.Status.ID != sandbox.ID || status.Status.State != "SANDBOX_READY" || status.Status.Metadata.UID != pod.Metadata.UID || status.Info.PID <= 1 {
+		if json.Unmarshal(data, &status) != nil || status.Status.ID != sandbox.ID || status.Status.State != "SANDBOX_READY" ||
+			status.Status.Metadata.UID != pod.Metadata.UID ||
+			status.Info.PID <= 1 {
 			continue
 		}
 		ns, err := os.Open(fmt.Sprintf("/proc/%d/ns/net", status.Info.PID))
@@ -150,7 +171,8 @@ func probePods(ctx context.Context, commands egressnet.Commands, c Config, logf 
 			value, ok := currentInfo.Sys().(*syscall.Stat_t)
 			return value, ok
 		}()
-		if groupErr != nil || statErr != nil || !statOK || currentStat.Ino != st.Ino || currentStat.Dev != st.Dev || (!strings.Contains(identity, pod.Metadata.UID) && !strings.Contains(identity, strings.ReplaceAll(pod.Metadata.UID, "-", "_"))) {
+		if groupErr != nil || statErr != nil || !statOK || currentStat.Ino != st.Ino || currentStat.Dev != st.Dev ||
+			(!strings.Contains(identity, pod.Metadata.UID) && !strings.Contains(identity, strings.ReplaceAll(pod.Metadata.UID, "-", "_"))) {
 			_ = ns.Close()
 			continue
 		}

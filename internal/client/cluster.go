@@ -37,20 +37,36 @@ func clusterPath(clusterID, rest string) string {
 // OpenAPISession approves publicKey for the cluster's private API. Needs cluster.kubeconfig.
 func (c *Core) OpenAPISession(ctx context.Context, clusterID, publicKey, teamID string) (APISession, error) {
 	var data APISession
-	_, err := c.http.DoJSON(ctx, Request{Method: http.MethodPost, Path: clusterPath(clusterID, "/api-sessions"), Body: map[string]string{"publicKey": publicKey}, TeamID: teamID}, &data)
+	_, err := c.http.DoJSON(
+		ctx,
+		Request{Method: http.MethodPost, Path: clusterPath(clusterID, "/api-sessions"), Body: map[string]string{"publicKey": publicKey}, TeamID: teamID},
+		&data,
+	)
 	return data, err
 }
 
 // RequestKubeconfig starts a member kubeconfig request.
 func (c *Core) RequestKubeconfig(ctx context.Context, clusterID, idempotencyKey, teamID string) (KubeconfigRequest, error) {
 	var data KubeconfigRequest
-	_, err := c.http.DoJSON(ctx, Request{Method: http.MethodPost, Path: clusterPath(clusterID, "/kubeconfig"), Headers: map[string]string{"Idempotency-Key": idempotencyKey}, TeamID: teamID}, &data)
+	_, err := c.http.DoJSON(
+		ctx,
+		Request{
+			Method:  http.MethodPost,
+			Path:    clusterPath(clusterID, "/kubeconfig"),
+			Headers: map[string]string{"Idempotency-Key": idempotencyKey},
+			TeamID:  teamID,
+		},
+		&data,
+	)
 	return data, err
 }
 
 // DownloadKubeconfig returns the kubeconfig once ready; ready is false while the cluster is still preparing it.
 func (c *Core) DownloadKubeconfig(ctx context.Context, clusterID, requestID, teamID string) ([]byte, bool, error) {
-	body, status, err := c.http.DoBytes(ctx, Request{Method: http.MethodGet, Path: clusterPath(clusterID, "/kubeconfig"), Query: url.Values{"requestId": {requestID}}, TeamID: teamID})
+	body, status, err := c.http.DoBytes(
+		ctx,
+		Request{Method: http.MethodGet, Path: clusterPath(clusterID, "/kubeconfig"), Query: url.Values{"requestId": {requestID}}, TeamID: teamID},
+	)
 	if err != nil {
 		return nil, false, err
 	}

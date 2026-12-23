@@ -112,7 +112,9 @@ func credentials(address string, ca, cert, key []byte) (credentialSnapshot, erro
 	if len(leaf.ExtKeyUsage) > 0 && !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageClientAuth) && !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageAny) {
 		return credentialSnapshot{}, fmt.Errorf("autoscaler certificate must permit client authentication")
 	}
-	cloud, err := json.Marshal(map[string]string{"address": address, "key": "/config/client.key", "cert": "/config/client.crt", "cacert": "/config/ca.crt", "grpc_timeout": "30s"})
+	cloud, err := json.Marshal(
+		map[string]string{"address": address, "key": "/config/client.key", "cert": "/config/client.crt", "cacert": "/config/ca.crt", "grpc_timeout": "30s"},
+	)
 	if err != nil {
 		return credentialSnapshot{}, err
 	}

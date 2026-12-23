@@ -41,7 +41,23 @@ func (s *commandStub) Run(_ context.Context, input []byte, command string, args 
 }
 
 func workerConfig() Config {
-	return Config{Version: 2, ClusterID: "cluster-a", NodeID: "node-a", Node: "worker-a", Epoch: 1, Revision: 1, Sequence: 1, GatewayKey: base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", 32))), GatewayEndpoint: "203.0.113.2:51821", MTU: 1380, NodeAlias: "10.250.0.1", Default: &Default{AssignmentID: "assignment-a", PublicIP: "203.0.113.20"}, PodCIDR: "10.42.0.0/16", InternalCIDRs: []string{"10.42.0.0/16", "10.43.0.0/16", "100.96.0.0/16"}, Aliases: []Alias{{AssignmentID: "payments", IP: "10.250.0.2"}}}
+	return Config{
+		Version:         2,
+		ClusterID:       "cluster-a",
+		NodeID:          "node-a",
+		Node:            "worker-a",
+		Epoch:           1,
+		Revision:        1,
+		Sequence:        1,
+		GatewayKey:      base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", 32))),
+		GatewayEndpoint: "203.0.113.2:51821",
+		MTU:             1380,
+		NodeAlias:       "10.250.0.1",
+		Default:         &Default{AssignmentID: "assignment-a", PublicIP: "203.0.113.20"},
+		PodCIDR:         "10.42.0.0/16",
+		InternalCIDRs:   []string{"10.42.0.0/16", "10.43.0.0/16", "100.96.0.0/16"},
+		Aliases:         []Alias{{AssignmentID: "payments", IP: "10.250.0.2"}},
+	}
 }
 
 func privateStateDir(t *testing.T) string {
@@ -65,7 +81,9 @@ func TestWithdrawalRemovesOnlyOwnedSourceRulesAndFencesReplay(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux private-state filesystem semantics")
 	}
-	s := &commandStub{ruleJSON: `[{"priority":18181,"src":"10.250.0.1","table":18180},{"priority":18182,"src":"10.250.0.2/32","table":18180},{"priority":18310,"src":"10.42.0.0/16","table":18180},{"priority":20000,"src":"all","table":99}]`}
+	s := &commandStub{
+		ruleJSON: `[{"priority":18181,"src":"10.250.0.1","table":18180},{"priority":18182,"src":"10.250.0.2/32","table":18180},{"priority":18310,"src":"10.42.0.0/16","table":18180},{"priority":20000,"src":"all","table":99}]`,
+	}
 	c := workerConfig()
 	m := Manager{Commands: s, Dir: privateStateDir(t)}
 	if err := m.save(state{Config: c, Digest: c.Digest()}); err != nil {

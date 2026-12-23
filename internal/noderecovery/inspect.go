@@ -11,8 +11,19 @@ import (
 )
 
 func (h LocalHost) etcd(ctx context.Context, in *pb.RecoveryInput, args ...string) ([]byte, error) {
-	common := []string{"--endpoints=https://127.0.0.1:2379", "--cacert=/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt", "--cert=/var/lib/rancher/k3s/server/tls/etcd/client.crt", "--key=/var/lib/rancher/k3s/server/tls/etcd/client.key", "--dial-timeout=5s", "--command-timeout=5s", "--write-out=json"}
-	return h.run(ctx, h.Disk.Path("/var/lib/rancher/brimble/cache/tools/"+in.GetInstall().GetEtcdArchive().GetSha256()+"/brimble-etcdctl"), append(common, args...)...)
+	common := []string{
+		"--endpoints=https://127.0.0.1:2379",
+		"--cacert=/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt",
+		"--cert=/var/lib/rancher/k3s/server/tls/etcd/client.crt",
+		"--key=/var/lib/rancher/k3s/server/tls/etcd/client.key",
+		"--dial-timeout=5s",
+		"--command-timeout=5s",
+		"--write-out=json",
+	}
+	return h.run(
+		ctx,
+		h.Disk.Path("/var/lib/rancher/brimble/cache/tools/"+in.GetInstall().GetEtcdArchive().GetSha256()+"/brimble-etcdctl"),
+		append(common, args...)...)
 }
 func (h LocalHost) Inspect(ctx context.Context, in *pb.RecoveryInput, live bool) (Facts, error) {
 	var facts Facts
@@ -153,7 +164,17 @@ func (h LocalHost) RemoveMember(ctx context.Context, in *pb.RecoveryInput) (Fact
 // CollectResources emits only reconciliation identities, never Secrets or raw
 // manifests. Bound/truncated/unsupported input fails rather than omitting objects.
 func (h LocalHost) CollectResources(ctx context.Context) ([]Resource, error) {
-	data, err := h.run(ctx, "/usr/local/bin/k3s", "kubectl", "--kubeconfig=/etc/rancher/k3s/k3s.yaml", "get", "nodes,persistentvolumes,persistentvolumeclaims,volumeattachments.storage.k8s.io,services", "--all-namespaces", "-o", "json")
+	data, err := h.run(
+		ctx,
+		"/usr/local/bin/k3s",
+		"kubectl",
+		"--kubeconfig=/etc/rancher/k3s/k3s.yaml",
+		"get",
+		"nodes,persistentvolumes,persistentvolumeclaims,volumeattachments.storage.k8s.io,services",
+		"--all-namespaces",
+		"-o",
+		"json",
+	)
 	if err != nil {
 		return nil, err
 	}

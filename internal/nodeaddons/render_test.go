@@ -15,7 +15,11 @@ func certManagerSelection() selection {
 		CertManagerChart: {Name: CertManagerChart, Version: version},
 	}}
 	for _, name := range Groups[CertManager][1:] {
-		s.components[name] = &nodepb.Component{Name: name, Version: version, Image: "quay.io/jetstack/" + name + ":" + version + "@sha256:" + strings.Repeat("a", 64)}
+		s.components[name] = &nodepb.Component{
+			Name:    name,
+			Version: version,
+			Image:   "quay.io/jetstack/" + name + ":" + version + "@sha256:" + strings.Repeat("a", 64),
+		}
 	}
 	return s
 }
@@ -42,6 +46,10 @@ func TestCertManagerRunsWhereCustomersHaveNoAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	if chart.Spec.TargetNamespace != namespace.Metadata.Name || !nodeaccess.Protected(chart.Spec.TargetNamespace) {
-		t.Fatalf("cert-manager is installed in %q, created namespace %q; both must be one protected namespace", chart.Spec.TargetNamespace, namespace.Metadata.Name)
+		t.Fatalf(
+			"cert-manager is installed in %q, created namespace %q; both must be one protected namespace",
+			chart.Spec.TargetNamespace,
+			namespace.Metadata.Name,
+		)
 	}
 }

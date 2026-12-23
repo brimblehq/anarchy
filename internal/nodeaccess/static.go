@@ -49,7 +49,12 @@ func admissionObjectPolicy() []manifest {
 				"apiGroups":   []string{"admissionregistration.k8s.io"},
 				"apiVersions": []string{"v1"},
 				"operations":  []string{"CREATE", "UPDATE", "DELETE"},
-				"resources":   []string{"validatingadmissionpolicies", "validatingadmissionpolicybindings", "validatingwebhookconfigurations", "mutatingwebhookconfigurations"},
+				"resources": []string{
+					"validatingadmissionpolicies",
+					"validatingadmissionpolicybindings",
+					"validatingwebhookconfigurations",
+					"mutatingwebhookconfigurations",
+				},
 			}}},
 			"matchConditions": []manifest{{"name": "customer-identity", "expression": customerIdentity}},
 			"validations": []manifest{{
@@ -72,13 +77,30 @@ const customerIdentity = "request.userInfo.username.startsWith('system:serviceac
 
 // SensitiveGroups are the API groups whose cluster-scoped objects Brimble creates or depends on (nodes, cluster
 // roles and bindings, CRDs, storage, certificates, Cilium and k3s objects). "*" and "" (core) are included.
-var SensitiveGroups = []string{"*", "", "rbac.authorization.k8s.io", "apiextensions.k8s.io", "admissionregistration.k8s.io", "certificates.k8s.io", "authentication.k8s.io", "authorization.k8s.io", "storage.k8s.io", "snapshot.storage.k8s.io", "cilium.io", "helm.cattle.io", "k3s.cattle.io"}
+var SensitiveGroups = []string{
+	"*",
+	"",
+	"rbac.authorization.k8s.io",
+	"apiextensions.k8s.io",
+	"admissionregistration.k8s.io",
+	"certificates.k8s.io",
+	"authentication.k8s.io",
+	"authorization.k8s.io",
+	"storage.k8s.io",
+	"snapshot.storage.k8s.io",
+	"cilium.io",
+	"helm.cattle.io",
+	"k3s.cattle.io",
+}
 
 // ScopeMessage tells a customer what their webhook or policy needs.
-var ScopeMessage = "Brimble managed-cluster access policy denied this request: admission webhooks and policies must not reach Brimble's namespaces. Add a namespaceSelector matchExpression {key: kubernetes.io/metadata.name, operator: NotIn, values: [" + strings.Join(nodenetguard.ExemptNamespaces, ", ") + "]}, and set scope: Namespaced on rules for the core, RBAC, CRD, admission, certificate, authentication, authorization, storage, Cilium or k3s API groups (or \"*\")."
+var ScopeMessage = "Brimble managed-cluster access policy denied this request: admission webhooks and policies must not reach Brimble's namespaces. Add a namespaceSelector matchExpression {key: kubernetes.io/metadata.name, operator: NotIn, values: [" + strings.Join(
+	nodenetguard.ExemptNamespaces,
+	", ",
+) + "]}, and set scope: Namespaced on rules for the core, RBAC, CRD, admission, certificate, authentication, authorization, storage, Cilium or k3s API groups (or \"*\")."
 
 // admissionScopePolicies stop customer webhooks and admission policies from seeing or changing anything in Brimble's
-// namespaces, or Brimble's cluster-scoped objects (D1). A customer mutating webhook on pods in kube-system could
+// namespaces, or Brimble's cluster-scoped objects. A customer mutating webhook on pods in kube-system could
 // otherwise add a privileged container to Cilium's pods and run as root on every control plane. Customers keep
 // webhooks for their own namespaces. Like admissionObjectPolicy these exist only as static policies: API-created
 // policies are not run on admission objects.
@@ -120,8 +142,16 @@ func admissionScopePolicies() []manifest {
 			"spec":       manifest{"policyName": name, "validationActions": []string{"Deny"}},
 		}}
 	}
-	webhooks := "!has(object.webhooks) || object.webhooks.all(w, has(w.namespaceSelector) && (" + excludes("w.namespaceSelector") + ") && " + rulesSafe("w.rules") + ")"
-	policies := "has(object.spec.matchConstraints) && has(object.spec.matchConstraints.namespaceSelector) && (" + excludes("object.spec.matchConstraints.namespaceSelector") + ") && " + rulesSafe("object.spec.matchConstraints.resourceRules")
+	webhooks := "!has(object.webhooks) || object.webhooks.all(w, has(w.namespaceSelector) && (" + excludes(
+		"w.namespaceSelector",
+	) + ") && " + rulesSafe(
+		"w.rules",
+	) + ")"
+	policies := "has(object.spec.matchConstraints) && has(object.spec.matchConstraints.namespaceSelector) && (" + excludes(
+		"object.spec.matchConstraints.namespaceSelector",
+	) + ") && " + rulesSafe(
+		"object.spec.matchConstraints.resourceRules",
+	)
 	// Webhook configurations and policies have different shapes, so each gets its own policy: one expression is
 	// type-checked against every kind its policy matches.
 	return append(policy("brimble-webhook-scope", []string{"validatingwebhookconfigurations", "mutatingwebhookconfigurations"}, webhooks),

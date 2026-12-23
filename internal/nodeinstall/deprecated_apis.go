@@ -62,7 +62,13 @@ func parseDeprecatedAPIs(data []byte) []*nodepb.DeprecatedAPIUse {
 			continue
 		}
 		labels := parseLabels(labelText)
-		use := &nodepb.DeprecatedAPIUse{Group: labels["group"], Version: labels["version"], Resource: labels["resource"], Subresource: labels["subresource"], RemovedRelease: labels["removed_release"]}
+		use := &nodepb.DeprecatedAPIUse{
+			Group:          labels["group"],
+			Version:        labels["version"],
+			Resource:       labels["resource"],
+			Subresource:    labels["subresource"],
+			RemovedRelease: labels["removed_release"],
+		}
 		key := use.Group + "/" + use.Version + "/" + use.Resource + "/" + use.Subresource
 		if use.Version == "" || use.Resource == "" || seen[key] {
 			continue

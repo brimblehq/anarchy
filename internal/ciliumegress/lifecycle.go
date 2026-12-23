@@ -13,7 +13,22 @@ import (
 func (a Assignment) denyPolicy(suffix string, cidrs []any) []byte {
 	// A deny-only policy must not turn unrelated IPv4 traffic into default deny.
 	// Explicit denies still win: https://docs.cilium.io/en/stable/security/policy/intro/
-	data, _ := json.Marshal(map[string]any{"apiVersion": "cilium.io/v2", "kind": "CiliumNetworkPolicy", "metadata": map[string]any{"name": "brimble-app-" + a.ID + suffix, "namespace": a.Namespace, "labels": map[string]string{"app.kubernetes.io/managed-by": "brimble-egress"}}, "spec": map[string]any{"enableDefaultDeny": map[string]bool{"egress": false, "ingress": false}, "endpointSelector": map[string]any{"matchLabels": map[string]string{AssignmentLabel: a.ID}}, "egressDeny": []any{map[string]any{"toCIDRSet": cidrs}}}})
+	data, _ := json.Marshal(
+		map[string]any{
+			"apiVersion": "cilium.io/v2",
+			"kind":       "CiliumNetworkPolicy",
+			"metadata": map[string]any{
+				"name":      "brimble-app-" + a.ID + suffix,
+				"namespace": a.Namespace,
+				"labels":    map[string]string{"app.kubernetes.io/managed-by": "brimble-egress"},
+			},
+			"spec": map[string]any{
+				"enableDefaultDeny": map[string]bool{"egress": false, "ingress": false},
+				"endpointSelector":  map[string]any{"matchLabels": map[string]string{AssignmentLabel: a.ID}},
+				"egressDeny":        []any{map[string]any{"toCIDRSet": cidrs}},
+			},
+		},
+	)
 	return data
 }
 func (a Assignment) BlockPolicy() []byte {
@@ -124,7 +139,14 @@ func WithdrawPolicies(ctx context.Context, k Kubectl, previous, current Snapshot
 				return errors.New("pod retirement requires immutable UID")
 			}
 			path := "/api/v1/namespaces/" + url.PathEscape(a.Namespace) + "/pods/" + url.PathEscape(pod.Metadata.Name)
-			options, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "DeleteOptions", "gracePeriodSeconds": 30, "preconditions": map[string]string{"uid": pod.Metadata.UID}})
+			options, _ := json.Marshal(
+				map[string]any{
+					"apiVersion":         "v1",
+					"kind":               "DeleteOptions",
+					"gracePeriodSeconds": 30,
+					"preconditions":      map[string]string{"uid": pod.Metadata.UID},
+				},
+			)
 			if _, err := k.Run(ctx, options, "delete", "--raw", path, "-f", "-"); err != nil {
 				return err
 			}

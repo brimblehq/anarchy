@@ -11,7 +11,10 @@ func TestAutoscalerRolloutAndActivity(t *testing.T) {
 		total int
 		want  string
 	}{{2, "pending"}, {1, "ready"}} {
-		raw := fmt.Sprintf(`{"metadata":{"generation":2,"labels":{"app.kubernetes.io/managed-by":"brimble","app.kubernetes.io/part-of":"brimble-scaling"}},"spec":{"replicas":1},"status":{"observedGeneration":2,"updatedReplicas":1,"availableReplicas":1,"replicas":%d}}`, tc.total)
+		raw := fmt.Sprintf(
+			`{"metadata":{"generation":2,"labels":{"app.kubernetes.io/managed-by":"brimble","app.kubernetes.io/part-of":"brimble-scaling"}},"spec":{"replicas":1},"status":{"observedGeneration":2,"updatedReplicas":1,"availableReplicas":1,"replicas":%d}}`,
+			tc.total,
+		)
 		if got := autoscalerStatus([]byte(raw)); got != tc.want {
 			t.Fatal(got)
 		}

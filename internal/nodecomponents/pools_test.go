@@ -20,7 +20,17 @@ type poolKubectl struct {
 }
 
 func newPoolKubectl() *poolKubectl {
-	return &poolKubectl{node: map[string]any{"metadata": map[string]any{"name": "worker", "uid": "original-uid", "resourceVersion": "10", "labels": map[string]any{"brimble.app/cluster": "c", "brimble.app/role": "worker", "brimble.app/pool": "web", "unmanaged": "keep"}}, "spec": map[string]any{"providerID": "test://worker", "taints": []any{}}}}
+	return &poolKubectl{
+		node: map[string]any{
+			"metadata": map[string]any{
+				"name":            "worker",
+				"uid":             "original-uid",
+				"resourceVersion": "10",
+				"labels":          map[string]any{"brimble.app/cluster": "c", "brimble.app/role": "worker", "brimble.app/pool": "web", "unmanaged": "keep"},
+			},
+			"spec": map[string]any{"providerID": "test://worker", "taints": []any{}},
+		},
+	}
 }
 func (k *poolKubectl) Run(_ context.Context, input []byte, args ...string) ([]byte, error) {
 	k.calls = append(k.calls, append([]string(nil), args...))
@@ -82,7 +92,12 @@ func removalPlan(final bool) *nodepb.InstallPlan {
 	if final {
 		phase = "pool-configure"
 	}
-	return &nodepb.InstallPlan{Role: "server-init", ClusterId: "c", Phase: phase, WorkerActions: []*nodepb.WorkerAction{{NodeName: "worker", ProviderId: "test://worker", Pool: "web", Remove: true, FinalizeRemoval: final}}}
+	return &nodepb.InstallPlan{
+		Role:          "server-init",
+		ClusterId:     "c",
+		Phase:         phase,
+		WorkerActions: []*nodepb.WorkerAction{{NodeName: "worker", ProviderId: "test://worker", Pool: "web", Remove: true, FinalizeRemoval: final}},
+	}
 }
 func TestPoolDrainKeepsNodeUntilMachineRemoval(t *testing.T) {
 	k := newPoolKubectl()
@@ -134,8 +149,23 @@ func TestPoolRemovalRefusesBlockedDrainAndAttachedStorage(t *testing.T) {
 func TestPoolMetadataReplaysAndPreservesUnmanagedLabels(t *testing.T) {
 	k := newPoolKubectl()
 	delete(k.node["metadata"].(map[string]any)["labels"].(map[string]any), "brimble.app/pool")
-	k.node["spec"].(map[string]any)["taints"] = []any{map[string]any{"key": "node.kubernetes.io/unreachable", "effect": "NoExecute", "timeAdded": "2026-12-06T10:00:00Z"}}
-	plan := &nodepb.InstallPlan{Role: "server-init", Phase: "pool-configure", ClusterId: "c", WorkerActions: []*nodepb.WorkerAction{{NodeName: "worker", ProviderId: "test://worker", Pool: "web", Labels: map[string]string{"workload": "web"}, Taints: []*nodepb.NodeTaint{{Key: "workload", Value: "web", Effect: "NoSchedule"}}}}}
+	k.node["spec"].(map[string]any)["taints"] = []any{
+		map[string]any{"key": "node.kubernetes.io/unreachable", "effect": "NoExecute", "timeAdded": "2026-12-06T10:00:00Z"},
+	}
+	plan := &nodepb.InstallPlan{
+		Role:      "server-init",
+		Phase:     "pool-configure",
+		ClusterId: "c",
+		WorkerActions: []*nodepb.WorkerAction{
+			{
+				NodeName:   "worker",
+				ProviderId: "test://worker",
+				Pool:       "web",
+				Labels:     map[string]string{"workload": "web"},
+				Taints:     []*nodepb.NodeTaint{{Key: "workload", Value: "web", Effect: "NoSchedule"}},
+			},
+		},
+	}
 	for i := 0; i < 2; i++ {
 		if err := MaintainWorkers(context.Background(), k, plan); err != nil {
 			t.Fatalf("metadata replay %d: %v", i, err)
@@ -255,7 +285,8 @@ func TestPoolRollbackClearsTheAutoscalerRemovalTaint(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := json.Marshal(k.node["spec"])
-	if strings.Contains(string(data), autoscalerRemovalTaint) || !strings.Contains(string(data), `"customer"`) || !strings.Contains(string(data), `"unschedulable":true`) {
+	if strings.Contains(string(data), autoscalerRemovalTaint) || !strings.Contains(string(data), `"customer"`) ||
+		!strings.Contains(string(data), `"unschedulable":true`) {
 		t.Fatalf("a kept worker must accept pods again and keep the customer's settings: %s", data)
 	}
 }

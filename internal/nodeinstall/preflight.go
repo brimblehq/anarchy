@@ -108,7 +108,11 @@ func Preflight(ctx context.Context, host Probe, options Options) (Result, error)
 	add("platform", osName == "linux" && (arch == "amd64" || arch == "arm64"), "Linux amd64 or arm64 is required")
 	data, err := host.ReadFile("/etc/os-release")
 	release := parseProperties(string(data))
-	add("operating-system", err == nil && release["ID"] == "ubuntu" && (release["VERSION_ID"] == "22.04" || release["VERSION_ID"] == "24.04"), "use Ubuntu 22.04 or 24.04")
+	add(
+		"operating-system",
+		err == nil && release["ID"] == "ubuntu" && (release["VERSION_ID"] == "22.04" || release["VERSION_ID"] == "24.04"),
+		"use Ubuntu 22.04 or 24.04",
+	)
 	kernel, err := host.Run(ctx, "uname", "-r")
 	parts := strings.Split(strings.TrimSpace(kernel), ".")
 	major, minor := 0, 0
@@ -121,7 +125,12 @@ func Preflight(ctx context.Context, host Probe, options Options) (Result, error)
 	add("systemd", err == nil, "systemd must be installed")
 	name, err := host.Run(ctx, "hostname")
 	name = strings.ToLower(strings.TrimSpace(name))
-	add("hostname", err == nil && len(name) <= 253 && validHostname.MatchString(name) && name != "localhost" && !strings.HasPrefix(name, "localhost.") && !strings.Contains(name, ".."), "set a unique DNS-compatible hostname before joining")
+	add(
+		"hostname",
+		err == nil && len(name) <= 253 && validHostname.MatchString(name) && name != "localhost" && !strings.HasPrefix(name, "localhost.") &&
+			!strings.Contains(name, ".."),
+		"set a unique DNS-compatible hostname before joining",
+	)
 	minimumCPU, minimumMemory := 1, uint64(900*1024*1024)
 	if options.Role == Server {
 		minimumCPU, minimumMemory = 2, 1900*1024*1024
@@ -162,7 +171,8 @@ func Preflight(ctx context.Context, host Probe, options Options) (Result, error)
 		unit = "k3s-agent"
 	}
 	unitData, unitErr := host.ReadFile("/etc/systemd/system/" + unit + ".service")
-	ours := unitErr == nil && strings.Contains(string(unitData), "installed by Brimble") && strings.Contains(string(unitData), "ExecStart=/usr/local/bin/k3s "+map[Role]string{Server: "server", Worker: "agent"}[options.Role])
+	ours := unitErr == nil && strings.Contains(string(unitData), "installed by Brimble") &&
+		strings.Contains(string(unitData), "ExecStart=/usr/local/bin/k3s "+map[Role]string{Server: "server", Worker: "agent"}[options.Role])
 	var intent InstallRecord
 	intentData, intentErr := host.ReadFile(IntentPath)
 	intentOK := intentErr == nil && json.Unmarshal(intentData, &intent) == nil && intent.Owner == "brimble-node-installer-v1" && intent.Role == options.Role
@@ -226,7 +236,14 @@ func Preflight(ctx context.Context, host Probe, options Options) (Result, error)
 		}
 		add("virtualization", capable, "enable hardware virtualization; on ARM dedicated hosts expose /dev/kvm")
 	}
-	addresses := []string{options.ServiceAddress, "github.com:443", "objects.githubusercontent.com:443", "helm.cilium.io:443", "quay.io:443", "registry.k8s.io:443"}
+	addresses := []string{
+		options.ServiceAddress,
+		"github.com:443",
+		"objects.githubusercontent.com:443",
+		"helm.cilium.io:443",
+		"quay.io:443",
+		"registry.k8s.io:443",
+	}
 	if joinAddress != "" {
 		addresses = append(addresses, joinAddress)
 	}

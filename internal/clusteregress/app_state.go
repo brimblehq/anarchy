@@ -31,7 +31,8 @@ func (a *appRuntime) authoritativeSnapshot() (ciliumegress.Snapshot, error) {
 		Data map[string][]byte `json:"data"`
 	}
 	var state appState
-	if len(data) > 2<<20 || json.Unmarshal(data, &secret) != nil || json.Unmarshal(secret.Data["state.json"], &state) != nil || state.Snapshot.Validate() != nil {
+	if len(data) > 2<<20 || json.Unmarshal(data, &secret) != nil || json.Unmarshal(secret.Data["state.json"], &state) != nil ||
+		state.Snapshot.Validate() != nil {
 		return ciliumegress.Snapshot{}, errors.New("invalid authoritative cluster assignment state")
 	}
 	cached, err := a.cache.Get()

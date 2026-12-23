@@ -60,7 +60,9 @@ func withPeerRules(t *testing.T, sources ...string) Manager {
 }
 
 func TestPeerRuleDropsRunsIptablesSave(t *testing.T) {
-	m := &reporting{outputs: map[string]string{"filter": "[2:120] -A BRIMBLE-WG0 -s 100.96.255.241/32 -j DROP\n[9:0] -A BRIMBLE-WG0 -s 100.96.255.250/32 -j DROP\n"}}
+	m := &reporting{
+		outputs: map[string]string{"filter": "[2:120] -A BRIMBLE-WG0 -s 100.96.255.241/32 -j DROP\n[9:0] -A BRIMBLE-WG0 -s 100.96.255.250/32 -j DROP\n"},
+	}
 	manager := withPeerRules(t, "100.96.255.241")
 	manager.Commands = m
 	drops, err := manager.PeerRuleDrops(context.Background())

@@ -23,7 +23,11 @@ func readinessFixture(t *testing.T) ([]recoveryObject, *pb.RecoveryInput, time.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	return items, &pb.RecoveryInput{ExpectedNodes: map[string]string{"node-a": "nobus://az/project/server"}, RecoveryStartedUnix: now.Add(-time.Minute).Unix(), RestartedNodes: map[string]bool{"node-a": true}}, now
+	return items, &pb.RecoveryInput{
+		ExpectedNodes:       map[string]string{"node-a": "nobus://az/project/server"},
+		RecoveryStartedUnix: now.Add(-time.Minute).Unix(),
+		RestartedNodes:      map[string]bool{"node-a": true},
+	}, now
 }
 
 func TestReadinessRequiresFreshNodeAndContainerEvidence(t *testing.T) {

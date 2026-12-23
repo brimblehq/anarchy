@@ -39,7 +39,13 @@ func TestManifestPersistencePreservesPinnedChartAndRejectsUnownedFiles(t *testin
 }
 
 func TestAppStateRejectsUnpinnedGuardAndForeignInterfaces(t *testing.T) {
-	s := ciliumegress.Snapshot{ClusterID: "a", Revision: 1, GuardImage: "registry/guard@sha256:" + strings.Repeat("a", 64), ObserverURL: "https://observer.example/egress/source", Assignments: []ciliumegress.Assignment{}}
+	s := ciliumegress.Snapshot{
+		ClusterID:   "a",
+		Revision:    1,
+		GuardImage:  "registry/guard@sha256:" + strings.Repeat("a", 64),
+		ObserverURL: "https://observer.example/egress/source",
+		Assignments: []ciliumegress.Assignment{},
+	}
 	if err := s.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +68,18 @@ func TestInClusterStateNeverMovesBackwardsAndPublicationIsMonotonic(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := appState{Snapshot: ciliumegress.Snapshot{ClusterID: "alice", Revision: 2, GuardImage: "registry/guard@sha256:" + strings.Repeat("a", 64), ObserverURL: "https://observer.example/egress/source", Assignments: []ciliumegress.Assignment{}}, Cert: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]})), Key: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})), Publish: true}
+	s := appState{
+		Snapshot: ciliumegress.Snapshot{
+			ClusterID:   "alice",
+			Revision:    2,
+			GuardImage:  "registry/guard@sha256:" + strings.Repeat("a", 64),
+			ObserverURL: "https://observer.example/egress/source",
+			Assignments: []ciliumegress.Assignment{},
+		},
+		Cert:    string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]})),
+		Key:     string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})),
+		Publish: true,
+	}
 	older := s
 	older.Snapshot.Revision = 1
 	selected, err := selectAppState(s, older)

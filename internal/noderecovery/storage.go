@@ -17,7 +17,9 @@ func (h LocalHost) RefreshStorage(ctx context.Context, in *pb.RecoveryInput) (Fa
 		return facts, err
 	}
 	plan := in.GetStoragePlan()
-	if in.GetInstall().GetRole() == "agent" || plan == nil || plan.GetPhase() != "components" || plan.GetClusterId() != in.GetInstall().GetClusterId() || plan.GetStorage() == nil || !plan.GetManagedStorage() {
+	if in.GetInstall().GetRole() == "agent" || plan == nil || plan.GetPhase() != "components" || plan.GetClusterId() != in.GetInstall().GetClusterId() ||
+		plan.GetStorage() == nil ||
+		!plan.GetManagedStorage() {
 		return facts, ErrUnsafe
 	}
 	if err = (nodestorage.Manager{Kubectl: recoveryKubectl{host: h}}).Stage(ctx, plan); err != nil {

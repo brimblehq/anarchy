@@ -38,7 +38,8 @@ func ValidatePlan(plan *nodepb.InstallPlan, role Role, requireProviderID bool) e
 		return err
 	}
 	server := plan.GetRole() == "server-init" || plan.GetRole() == "server-join"
-	if !server && plan.GetRole() != "agent" || server != (role == Server) || plan.GetLabels()["brimble.app/role"] != string(role) || plan.GetLabels()["brimble.app/cluster"] != plan.GetClusterId() {
+	if !server && plan.GetRole() != "agent" || server != (role == Server) || plan.GetLabels()["brimble.app/role"] != string(role) ||
+		plan.GetLabels()["brimble.app/cluster"] != plan.GetClusterId() {
 		return fmt.Errorf("assignment role or cluster labels do not match this machine")
 	}
 	version := releaseVersion.FindStringSubmatch(plan.GetK3SVersion())
@@ -71,7 +72,8 @@ func ValidatePlan(plan *nodepb.InstallPlan, role Role, requireProviderID bool) e
 	if server && !validArtifact(plan.GetEtcdArchive()) {
 		return fmt.Errorf("servers require pinned etcd tools")
 	}
-	if plan.GetRole() == "server-init" && (!validArtifact(plan.GetCiliumChart()) || plan.GetCiliumVersion() == "" || plan.GetControlPlanes() != 1 && plan.GetControlPlanes() != 3 && plan.GetControlPlanes() != 5) {
+	if plan.GetRole() == "server-init" &&
+		(!validArtifact(plan.GetCiliumChart()) || plan.GetCiliumVersion() == "" || plan.GetControlPlanes() != 1 && plan.GetControlPlanes() != 3 && plan.GetControlPlanes() != 5) {
 		return fmt.Errorf("initial control plane requires pinned Cilium and a 1, 3 or 5 control-plane count")
 	}
 	if requireProviderID && plan.GetProviderId() == "" {
@@ -142,7 +144,7 @@ func BuildConfig(probe Probe, plan *nodepb.InstallPlan) ([]byte, error) {
 		config["disable-kube-proxy"] = true
 		config["secrets-encryption"] = true
 		config["write-kubeconfig-mode"] = "0600"
-		// Provider clusters get a provider load balancer later; bring-your-own clusters keep k3s's bundled one (BRI-773).
+		// Provider clusters get a provider load balancer later; bring-your-own clusters keep k3s's bundled one.
 		// Managed block storage is the sole default on newly provisioned storage-enabled clusters.
 		config["disable"] = []string{"servicelb", "traefik", "metrics-server", "local-storage"}
 		if plan.GetBringYourOwn() {
@@ -158,7 +160,14 @@ func BuildConfig(probe Probe, plan *nodepb.InstallPlan) ([]byte, error) {
 		config["etcd-expose-metrics"] = true
 		// PodSecurity is on by default; the config file only sets its defaults. Never pass enable-admission-plugins:
 		// k3s replaces its own value (NodeRestriction) with ours instead of adding to it.
-		apiserver := []string{"admission-control-config-file=" + AdmissionConfigPath, "audit-policy-file=/var/lib/rancher/k3s/server/audit-policy.yaml", "audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log", "audit-log-maxage=30", "audit-log-maxbackup=10", "audit-log-maxsize=100"}
+		apiserver := []string{
+			"admission-control-config-file=" + AdmissionConfigPath,
+			"audit-policy-file=/var/lib/rancher/k3s/server/audit-policy.yaml",
+			"audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log",
+			"audit-log-maxage=30",
+			"audit-log-maxbackup=10",
+			"audit-log-maxsize=100",
+		}
 		if supported, gate := staticAdmission(plan.GetKubernetesVersion()); supported {
 			if gate {
 				apiserver = append(apiserver, "feature-gates="+staticGate+"=true")
@@ -177,5 +186,11 @@ func Unit(role Role) []byte {
 	if role == Worker {
 		command, kind = "agent", "exec"
 	}
-	return []byte(fmt.Sprintf("[Unit]\nDescription=k3s, installed by Brimble\nWants=network-online.target\nAfter=network-online.target\n[Install]\nWantedBy=multi-user.target\n[Service]\nType=%s\nKillMode=process\nDelegate=yes\nLimitNOFILE=1048576\nLimitNPROC=infinity\nTasksMax=infinity\nTimeoutStartSec=0\nRestart=always\nRestartSec=5s\nExecStartPre=-/sbin/modprobe br_netfilter\nExecStartPre=-/sbin/modprobe overlay\nExecStart=/usr/local/bin/k3s %s\n", kind, command))
+	return []byte(
+		fmt.Sprintf(
+			"[Unit]\nDescription=k3s, installed by Brimble\nWants=network-online.target\nAfter=network-online.target\n[Install]\nWantedBy=multi-user.target\n[Service]\nType=%s\nKillMode=process\nDelegate=yes\nLimitNOFILE=1048576\nLimitNPROC=infinity\nTasksMax=infinity\nTimeoutStartSec=0\nRestart=always\nRestartSec=5s\nExecStartPre=-/sbin/modprobe br_netfilter\nExecStartPre=-/sbin/modprobe overlay\nExecStart=/usr/local/bin/k3s %s\n",
+			kind,
+			command,
+		),
+	)
 }

@@ -35,12 +35,25 @@ func (s *testSigner) IssueAutoscalerCertificate(_ context.Context, q *nodepb.Aut
 		return nil, err
 	}
 	now := time.Now()
-	ca := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: now.Add(-time.Minute), NotAfter: now.Add(48 * time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	ca := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		NotBefore:             now.Add(-time.Minute),
+		NotAfter:              now.Add(48 * time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
 	raw, err := x509.CreateCertificate(rand.Reader, ca, ca, &key.PublicKey, key)
 	if err != nil {
 		return nil, err
 	}
-	leaf := &x509.Certificate{SerialNumber: big.NewInt(int64(s.issued)), NotBefore: ca.NotBefore, NotAfter: now.Add(24 * time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, URIs: []*url.URL{{Scheme: "spiffe", Host: "autoscaler.brimble.app", Path: "/cluster-1/one"}}}
+	leaf := &x509.Certificate{
+		SerialNumber: big.NewInt(int64(s.issued)),
+		NotBefore:    ca.NotBefore,
+		NotAfter:     now.Add(24 * time.Hour),
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		URIs:         []*url.URL{{Scheme: "spiffe", Host: "autoscaler.brimble.app", Path: "/cluster-1/one"}},
+	}
 	signed, err := x509.CreateCertificate(rand.Reader, leaf, ca, csr.PublicKey, key)
 	if err != nil {
 		return nil, err
@@ -129,11 +142,15 @@ func TestPolicyDisablesOnlyOwnedController(t *testing.T) {
 		t.Fatal("failed read must preserve installed resources")
 	}
 	signer.err = nil
-	k.deployment = []byte(`{"metadata":{"labels":{"app.kubernetes.io/managed-by":"other","app.kubernetes.io/part-of":"brimble-scaling"},"annotations":{"brimble.app/cluster":"cluster-1"}}}`)
+	k.deployment = []byte(
+		`{"metadata":{"labels":{"app.kubernetes.io/managed-by":"other","app.kubernetes.io/part-of":"brimble-scaling"},"annotations":{"brimble.app/cluster":"cluster-1"}}}`,
+	)
 	if err := issuer.reconcile(ctx, k); err == nil || len(k.writes) != 0 {
 		t.Fatal("foreign deployment was affected")
 	}
-	k.deployment = []byte(`{"metadata":{"labels":{"app.kubernetes.io/managed-by":"brimble","app.kubernetes.io/part-of":"brimble-scaling"},"annotations":{"brimble.app/cluster":"cluster-1"}}}`)
+	k.deployment = []byte(
+		`{"metadata":{"labels":{"app.kubernetes.io/managed-by":"brimble","app.kubernetes.io/part-of":"brimble-scaling"},"annotations":{"brimble.app/cluster":"cluster-1"}}}`,
+	)
 	if err := issuer.reconcile(ctx, k); err != nil || strings.Join(k.writes, ",") != "delete,delete" {
 		t.Fatal(err, k.writes)
 	}

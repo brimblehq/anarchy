@@ -165,7 +165,11 @@ func RunControl(ctx context.Context, client NodeControl, nodeName string, k node
 				report.WebhookListening, applyErr = apps.Apply(applyCtx, config)
 			}
 			if applyErr == nil && (config.HostRouting || config.Default != nil || len(config.Aliases) > 0) {
-				applyErr = inspectCiliumRuntime(applyCtx, len(config.Aliases) > 0 || config.Apps != nil && len(config.Apps.Assignments) > 0, len(config.Aliases) > 0)
+				applyErr = inspectCiliumRuntime(
+					applyCtx,
+					len(config.Aliases) > 0 || config.Apps != nil && len(config.Apps.Assignments) > 0,
+					len(config.Aliases) > 0,
+				)
 			}
 			stop()
 			if applyErr != nil {

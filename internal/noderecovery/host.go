@@ -460,7 +460,8 @@ func (h LocalHost) verifyPreparedSnapshot(in *pb.RecoveryInput, directory string
 		return ErrUnsafe
 	}
 	var expected preparedSnapshot
-	if json.Unmarshal(data, &expected) != nil || expected.Plan != in.GetPlanHash() || expected.Snapshot != in.GetSnapshotId() || expected.Token != in.GetTokenFingerprint() {
+	if json.Unmarshal(data, &expected) != nil || expected.Plan != in.GetPlanHash() || expected.Snapshot != in.GetSnapshotId() ||
+		expected.Token != in.GetTokenFingerprint() {
 		return ErrUnsafe
 	}
 	actual, err := fileHash(h.Disk.Path(directory+"/snapshot.db"), in.GetMaxSnapshotBytes())

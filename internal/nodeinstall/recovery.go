@@ -19,7 +19,9 @@ func (i Installer) CacheRecovery(ctx context.Context, p *nodepb.InstallPlan) err
 	}
 	if old, err := os.ReadFile(i.Files.Path(IntentPath)); err == nil {
 		var record InstallRecord
-		if json.Unmarshal(old, &record) != nil || record.Owner != "brimble-node-installer-v1" || record.ClusterID != p.GetClusterId() || record.NodeName != p.GetNodeName() || record.K3sVersion != p.GetK3SVersion() {
+		if json.Unmarshal(old, &record) != nil || record.Owner != "brimble-node-installer-v1" || record.ClusterID != p.GetClusterId() ||
+			record.NodeName != p.GetNodeName() ||
+			record.K3sVersion != p.GetK3SVersion() {
 			return errors.New("installed identity/version differs from recovery intent")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -106,7 +108,23 @@ func (i Installer) StageRecovery(ctx context.Context, p *nodepb.InstallPlan) err
 	// Record the lifecycle-authorized identity without reusing normal install's
 	// immutable intent guard to overwrite data or start a founder on a peer.
 	hash := sha256.Sum256(config)
-	record := installation{InstallRecord: InstallRecord{Owner: "brimble-node-installer-v1", Role: i.Options.Role, ClusterID: p.GetClusterId(), NodeName: p.GetNodeName(), K3sVersion: p.GetK3SVersion()}, ConfigHash: hex.EncodeToString(hash[:]), BinaryHash: p.GetK3SBinary().GetSha256(), ImagesHash: p.GetK3SAirgapImages().GetSha256(), EtcdHash: p.GetEtcdArchive().GetSha256(), CiliumHash: p.GetCiliumChart().GetSha256(), PodCIDR: p.GetPodCidr(), ServiceCIDR: p.GetServiceCidr(), CiliumMTU: p.GetCiliumMtu()}
+	record := installation{
+		InstallRecord: InstallRecord{
+			Owner:      "brimble-node-installer-v1",
+			Role:       i.Options.Role,
+			ClusterID:  p.GetClusterId(),
+			NodeName:   p.GetNodeName(),
+			K3sVersion: p.GetK3SVersion(),
+		},
+		ConfigHash:  hex.EncodeToString(hash[:]),
+		BinaryHash:  p.GetK3SBinary().GetSha256(),
+		ImagesHash:  p.GetK3SAirgapImages().GetSha256(),
+		EtcdHash:    p.GetEtcdArchive().GetSha256(),
+		CiliumHash:  p.GetCiliumChart().GetSha256(),
+		PodCIDR:     p.GetPodCidr(),
+		ServiceCIDR: p.GetServiceCidr(),
+		CiliumMTU:   p.GetCiliumMtu(),
+	}
 	data, _ := json.Marshal(record)
 	_, err = i.Files.Write(IntentPath, data, 0600)
 	return err
@@ -124,7 +142,11 @@ func (i Installer) EnableRecoveryAgents(p *nodepb.InstallPlan) error {
 		return err
 	}
 	var record installation
-	if json.Unmarshal(data, &record) != nil || record.Owner != "brimble-node-installer-v1" || record.ClusterID != p.GetClusterId() || record.NodeName != p.GetNodeName() || record.K3sVersion != p.GetK3SVersion() || record.BinaryHash != p.GetK3SBinary().GetSha256() || record.ImagesHash != p.GetK3SAirgapImages().GetSha256() {
+	if json.Unmarshal(data, &record) != nil || record.Owner != "brimble-node-installer-v1" || record.ClusterID != p.GetClusterId() ||
+		record.NodeName != p.GetNodeName() ||
+		record.K3sVersion != p.GetK3SVersion() ||
+		record.BinaryHash != p.GetK3SBinary().GetSha256() ||
+		record.ImagesHash != p.GetK3SAirgapImages().GetSha256() {
 		return errors.New("recovery installation intent changed")
 	}
 	config, err := BuildConfig(i.Probe, p)
@@ -177,6 +199,22 @@ func (i Installer) InspectRecoverySnapshot(ctx context.Context, p *nodepb.Instal
 }
 
 func recoveryAuditPolicy() []byte {
-	audit, _ := json.Marshal(map[string]any{"apiVersion": "audit.k8s.io/v1", "kind": "Policy", "rules": []any{map[string]any{"level": "Metadata", "resources": []any{map[string]any{"group": "", "resources": []string{"secrets", "serviceaccounts/token"}}, map[string]any{"group": "authentication.k8s.io", "resources": []string{"tokenreviews"}}}}, map[string]any{"level": "Metadata", "verbs": []string{"create", "update", "patch", "delete", "deletecollection"}}, map[string]any{"level": "Metadata"}}})
+	audit, _ := json.Marshal(
+		map[string]any{
+			"apiVersion": "audit.k8s.io/v1",
+			"kind":       "Policy",
+			"rules": []any{
+				map[string]any{
+					"level": "Metadata",
+					"resources": []any{
+						map[string]any{"group": "", "resources": []string{"secrets", "serviceaccounts/token"}},
+						map[string]any{"group": "authentication.k8s.io", "resources": []string{"tokenreviews"}},
+					},
+				},
+				map[string]any{"level": "Metadata", "verbs": []string{"create", "update", "patch", "delete", "deletecollection"}},
+				map[string]any{"level": "Metadata"},
+			},
+		},
+	)
 	return audit
 }

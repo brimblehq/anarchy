@@ -170,7 +170,13 @@ func (p Patcher) Apply(ctx context.Context, plan *nodepb.InstallPlan) error {
 			return err
 		}
 	}
-	record := Record{PatchID: patch.GetPatchId(), UbuntuSnapshot: patch.GetUbuntuSnapshot(), AppliedAt: p.now(), BootID: p.bootID(), RuntimeRestartRequired: p.runtimeRestartRequired(ctx)}
+	record := Record{
+		PatchID:                patch.GetPatchId(),
+		UbuntuSnapshot:         patch.GetUbuntuSnapshot(),
+		AppliedAt:              p.now(),
+		BootID:                 p.bootID(),
+		RuntimeRestartRequired: p.runtimeRestartRequired(ctx),
+	}
 	if previous.PatchID == record.PatchID && !previous.AppliedAt.IsZero() {
 		record.AppliedAt = previous.AppliedAt
 	}
@@ -192,8 +198,22 @@ func (p Patcher) install(ctx context.Context, patch *nodepb.OSPatch) error {
 		{"dpkg", "--force-confdef", "--force-confold", "--configure", "-a"},
 		{"apt-get", "-o", lock, "--snapshot", snapshot, "update"},
 		// Phased updates differ per machine; always taking them makes every node install the same packages.
-		{"apt-get", "-o", lock, "-o", "APT::Get::Always-Include-Phased-Updates=true", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold",
-			"--snapshot", snapshot, "--with-new-pkgs", "-y", "upgrade"},
+		{
+			"apt-get",
+			"-o",
+			lock,
+			"-o",
+			"APT::Get::Always-Include-Phased-Updates=true",
+			"-o",
+			"Dpkg::Options::=--force-confdef",
+			"-o",
+			"Dpkg::Options::=--force-confold",
+			"--snapshot",
+			snapshot,
+			"--with-new-pkgs",
+			"-y",
+			"upgrade",
+		},
 	}
 	for _, step := range steps {
 		for {

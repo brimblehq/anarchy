@@ -46,7 +46,11 @@ func Observe(ctx context.Context, c Challenge, admin string, public map[string]s
 			}
 		}
 	}
-	client := &http.Client{Timeout: 5 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("Envoy admin redirects are forbidden") }}
+	client := &http.Client{
+		Timeout:       5 * time.Second,
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("Envoy admin redirects are forbidden") },
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/config_dump", nil)
 	if err != nil {
 		return out, err
@@ -162,7 +166,8 @@ func ParseObservation(c Challenge, addresses []string, data []byte, public map[s
 				if !expected {
 					continue
 				}
-				if listener.Active == nil || len(listener.Error) > 0 || len(listener.Warming) > 0 || len(listener.Draining) > 0 || listener.Active.Version != c.LDS {
+				if listener.Active == nil || len(listener.Error) > 0 || len(listener.Warming) > 0 || len(listener.Draining) > 0 ||
+					listener.Active.Version != c.LDS {
 					return out, errors.New("recovery listener is warming, draining, rejected or stale")
 				}
 				socket := listener.Active.Listener.Address.Socket
@@ -195,7 +200,20 @@ func ParseObservation(c Challenge, addresses []string, data []byte, public map[s
 }
 
 func Validate(c Challenge, o Observation, now time.Time) error {
-	if c.ID == "" || c.Nonce == "" || c.Plan == "" || c.LDS == "" || c.CDS == "" || !now.Before(c.Expires) || o.Challenge.ID != c.ID || o.Challenge.Nonce != c.Nonce || o.Challenge.Cluster != c.Cluster || o.Challenge.Operation != c.Operation || o.Challenge.Generation != c.Generation || o.Challenge.Plan != c.Plan || o.Challenge.Edge != c.Edge || o.LDS != c.LDS || o.CDS != c.CDS || o.ObservedAt.After(now.Add(5*time.Second)) || now.Sub(o.ObservedAt) > 30*time.Second || len(c.Listeners) == 0 || len(c.Listeners) != len(o.Listeners) || len(c.Clusters) != len(o.Clusters) {
+	if c.ID == "" || c.Nonce == "" || c.Plan == "" || c.LDS == "" || c.CDS == "" || !now.Before(c.Expires) || o.Challenge.ID != c.ID ||
+		o.Challenge.Nonce != c.Nonce ||
+		o.Challenge.Cluster != c.Cluster ||
+		o.Challenge.Operation != c.Operation ||
+		o.Challenge.Generation != c.Generation ||
+		o.Challenge.Plan != c.Plan ||
+		o.Challenge.Edge != c.Edge ||
+		o.LDS != c.LDS ||
+		o.CDS != c.CDS ||
+		o.ObservedAt.After(now.Add(5*time.Second)) ||
+		now.Sub(o.ObservedAt) > 30*time.Second ||
+		len(c.Listeners) == 0 ||
+		len(c.Listeners) != len(o.Listeners) ||
+		len(c.Clusters) != len(o.Clusters) {
 		return errors.New("fresh operation-bound edge proof required")
 	}
 	seen := map[string]bool{}

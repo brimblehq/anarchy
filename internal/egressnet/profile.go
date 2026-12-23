@@ -86,12 +86,14 @@ func (p Profile) Validate(now time.Time) error {
 	if remaining := p.ExpiresAt.Sub(now); p.Version == 1 && (remaining < time.Second || remaining > MaxLease) {
 		return errors.New("gateway permission must expire within 1 to 90 seconds")
 	}
-	if !device.MatchString(p.WAN) || p.WAN == Interface || p.WAN == "wg0" || p.WAN == "lo" || p.ListenPort == 0 || p.ListenPort == 51820 || p.MTU < 1280 || p.MTU > 1420 {
+	if !device.MatchString(p.WAN) || p.WAN == Interface || p.WAN == "wg0" || p.WAN == "lo" || p.ListenPort == 0 || p.ListenPort == 51820 || p.MTU < 1280 ||
+		p.MTU > 1420 {
 		return errors.New("invalid gateway interface, port or MTU")
 	}
 	router, valid := ipv4(p.Router)
 	prefix, err := netip.ParsePrefix(p.AliasPrefix)
-	if !valid || err != nil || !prefix.Addr().Is4() || !prefix.Addr().IsPrivate() || prefix != prefix.Masked() || prefix.Bits() < 16 || prefix.Bits() > 24 || prefix.Contains(router) {
+	if !valid || err != nil || !prefix.Addr().Is4() || !prefix.Addr().IsPrivate() || prefix != prefix.Masked() || prefix.Bits() < 16 || prefix.Bits() > 24 ||
+		prefix.Contains(router) {
 		return errors.New("invalid private source prefix or WAN router")
 	}
 	if len(p.Quotas) > MaxQuotas || len(p.Sources) > MaxSources || (p.Active && (len(p.Quotas) == 0 || len(p.Sources) == 0)) {
@@ -100,7 +102,12 @@ func (p Profile) Validate(now time.Time) error {
 	quotas := make(map[string]Quota, len(p.Quotas))
 	tenants := 0
 	for _, quota := range p.Quotas {
-		if !identifier.MatchString(quota.ID) || quota.Connections == 0 || quota.Connections > 1_000_000 || quota.NewConnectionsPerSecond == 0 || quota.NewConnectionsPerSecond > 1_000_000 || quota.PacketsPerSecond == 0 || quota.PacketsPerSecond > 10_000_000 || quota.BytesPerSecond < 1024 || quota.BytesPerSecond > 100_000_000_000 {
+		if !identifier.MatchString(quota.ID) || quota.Connections == 0 || quota.Connections > 1_000_000 || quota.NewConnectionsPerSecond == 0 ||
+			quota.NewConnectionsPerSecond > 1_000_000 ||
+			quota.PacketsPerSecond == 0 ||
+			quota.PacketsPerSecond > 10_000_000 ||
+			quota.BytesPerSecond < 1024 ||
+			quota.BytesPerSecond > 100_000_000_000 {
 			return errors.New("invalid bounded gateway quota")
 		}
 		if _, exists := quotas[quota.ID]; exists {
@@ -119,7 +126,10 @@ func (p Profile) Validate(now time.Time) error {
 			continue
 		}
 		parent, exists := quotas[quota.Tenant]
-		if !exists || parent.Tenant != "" || quota.ID == quota.Tenant || quota.Connections > parent.Connections || quota.NewConnectionsPerSecond > parent.NewConnectionsPerSecond || quota.PacketsPerSecond > parent.PacketsPerSecond || quota.BytesPerSecond > parent.BytesPerSecond {
+		if !exists || parent.Tenant != "" || quota.ID == quota.Tenant || quota.Connections > parent.Connections ||
+			quota.NewConnectionsPerSecond > parent.NewConnectionsPerSecond ||
+			quota.PacketsPerSecond > parent.PacketsPerSecond ||
+			quota.BytesPerSecond > parent.BytesPerSecond {
 			return errors.New("application quota exceeds or lacks its tenant budget")
 		}
 	}
@@ -137,7 +147,15 @@ func (p Profile) Validate(now time.Time) error {
 		public, publicValid := ipv4(source.PublicIP)
 		key, keyErr := base64.StdEncoding.DecodeString(source.WorkerKey)
 		parent, exists := quotas[source.Tenant]
-		if !valid || !prefix.Contains(alias) || alias == prefix.Addr() || aliases[source.Alias] || !guestValid || prefix.Contains(guest) || !publicValid || public.IsPrivate() || public.IsLinkLocalUnicast() || keyErr != nil || len(key) != 32 || source.WorkerKey != base64.StdEncoding.EncodeToString(key) || allZero(key) || !exists || parent.Tenant != "" {
+		if !valid || !prefix.Contains(alias) || alias == prefix.Addr() || aliases[source.Alias] || !guestValid || prefix.Contains(guest) || !publicValid ||
+			public.IsPrivate() ||
+			public.IsLinkLocalUnicast() ||
+			keyErr != nil ||
+			len(key) != 32 ||
+			source.WorkerKey != base64.StdEncoding.EncodeToString(key) ||
+			allZero(key) ||
+			!exists ||
+			parent.Tenant != "" {
 			return errors.New("invalid or duplicate source, peer, public/guest address or tenant")
 		}
 		if source.Application != "" {

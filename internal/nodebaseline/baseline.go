@@ -267,7 +267,13 @@ func (e Engine) identity() (string, string, string, error) {
 	return "ubuntu-24.04", k, data.V1.InstanceID, nil
 }
 func Firewall(c Config, ipv6 bool) []byte {
-	lines := []string{"*filter", ":BRIMBLE-HOST - [0:0]", "-F BRIMBLE-HOST", "-A BRIMBLE-HOST -i lo -j ACCEPT", "-A BRIMBLE-HOST -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"}
+	lines := []string{
+		"*filter",
+		":BRIMBLE-HOST - [0:0]",
+		"-F BRIMBLE-HOST",
+		"-A BRIMBLE-HOST -i lo -j ACCEPT",
+		"-A BRIMBLE-HOST -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT",
+	}
 	if ipv6 {
 		lines = append(lines, "-A BRIMBLE-HOST -p ipv6-icmp -j ACCEPT")
 	} else {
@@ -590,11 +596,33 @@ func (e Engine) Apply(ctx context.Context, c Config) error {
 	if _, err = e.run(ctx, "systemctl", "enable", "brimble-node-baseline.service"); err != nil {
 		return err
 	}
-	packageVersions, err := e.run(ctx, "dpkg-query", "-W", "-f=${Package}=${Version}\n", "cloud-init", "chrony", "iptables", "wireguard-tools", "openssh-server", "e2fsprogs", "xfsprogs", "sudo")
+	packageVersions, err := e.run(
+		ctx,
+		"dpkg-query",
+		"-W",
+		"-f=${Package}=${Version}\n",
+		"cloud-init",
+		"chrony",
+		"iptables",
+		"wireguard-tools",
+		"openssh-server",
+		"e2fsprogs",
+		"xfsprogs",
+		"sudo",
+	)
 	if err != nil {
 		return err
 	}
-	r := Record{Owner: "brimble-node-os-baseline", Packages: packageVersions, Version: Version, ConfigHash: "", Kernel: kernel, InstanceID: instance, Files: map[string]string{}, AppliedAt: time.Now().UTC()}
+	r := Record{
+		Owner:      "brimble-node-os-baseline",
+		Packages:   packageVersions,
+		Version:    Version,
+		ConfigHash: "",
+		Kernel:     kernel,
+		InstanceID: instance,
+		Files:      map[string]string{},
+		AppliedAt:  time.Now().UTC(),
+	}
 	b, _ := json.Marshal(c)
 	r.ConfigHash = hash(b)
 	for p, s := range owned {

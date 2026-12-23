@@ -108,14 +108,17 @@ func TestUninstallRemovesOnlyWhatTheInstallerAdded(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, ran)
 		}
 	}
-	if strings.Contains(ran, "kill -9 100 101 102 103 200") || strings.Contains(ran, "delete docker0") || strings.Contains(ran, "delete eth0") || strings.Contains(ran, "umount -l /data") {
+	if strings.Contains(ran, "kill -9 100 101 102 103 200") || strings.Contains(ran, "delete docker0") || strings.Contains(ran, "delete eth0") ||
+		strings.Contains(ran, "umount -l /data") {
 		t.Fatalf("touched something the installer didn't add:\n%s", ran)
 	}
 	kept := m.restored["iptables-restore"]
-	if strings.Contains(kept, "KUBE-") || strings.Contains(strings.ToLower(kept), "cilium") || strings.Contains(kept, "BRIMBLE-WG0") || !strings.Contains(kept, "--dport 22 -j ACCEPT") {
+	if strings.Contains(kept, "KUBE-") || strings.Contains(strings.ToLower(kept), "cilium") || strings.Contains(kept, "BRIMBLE-WG0") ||
+		!strings.Contains(kept, "--dport 22 -j ACCEPT") {
 		t.Fatalf("firewall rules kept:\n%s", kept)
 	}
-	if !slices.Contains(m.removed, "/var/lib/rancher") || !slices.Contains(m.removed, "/etc/brimble") || m.removed[len(m.removed)-1] != "/usr/local/bin/brimble" {
+	if !slices.Contains(m.removed, "/var/lib/rancher") || !slices.Contains(m.removed, "/etc/brimble") ||
+		m.removed[len(m.removed)-1] != "/usr/local/bin/brimble" {
 		t.Fatalf("removed %v", m.removed)
 	}
 	for _, path := range m.removed {

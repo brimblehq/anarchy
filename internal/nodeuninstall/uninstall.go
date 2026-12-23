@@ -1,5 +1,5 @@
 // Package nodeuninstall removes everything `brimble node install` put on a machine: services, Kubernetes, its
-// container processes, mounts, network interfaces and firewall rules, and Brimble's files (BRI-760).
+// container processes, mounts, network interfaces and firewall rules, and Brimble's files.
 package nodeuninstall
 
 import (

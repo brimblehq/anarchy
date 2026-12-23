@@ -78,13 +78,31 @@ func (h LocalHost) CleanupRetiredNodes(ctx context.Context, in *pb.RecoveryInput
 		if !retired {
 			continue
 		}
-		if !kubeNodeName.MatchString(item.Metadata.Name) || item.Spec.ProviderID != expected || item.Metadata.UID == "" || in.GetRetiredNodeUids()[item.Metadata.Name] != item.Metadata.UID || item.Metadata.ResourceVersion == "" {
+		if !kubeNodeName.MatchString(item.Metadata.Name) || item.Spec.ProviderID != expected || item.Metadata.UID == "" ||
+			in.GetRetiredNodeUids()[item.Metadata.Name] != item.Metadata.UID ||
+			item.Metadata.ResourceVersion == "" {
 			return facts, errors.New("retired node identity changed after the approved cleanup task")
 		}
-		body, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": map[string]string{"uid": item.Metadata.UID, "resourceVersion": item.Metadata.ResourceVersion}})
+		body, _ := json.Marshal(
+			map[string]any{
+				"apiVersion":    "v1",
+				"kind":          "DeleteOptions",
+				"preconditions": map[string]string{"uid": item.Metadata.UID, "resourceVersion": item.Metadata.ResourceVersion},
+			},
+		)
 		// A raw DELETE carries server-enforced UID/resource-version preconditions.
 		// Ordinary kubectl delete by name does not provide this guarantee.
-		_, err = h.Commands.Run(ctx, body, "/usr/local/bin/k3s", "kubectl", "--kubeconfig=/etc/rancher/k3s/k3s.yaml", "delete", "--raw=/api/v1/nodes/"+url.PathEscape(item.Metadata.Name), "-f", "-")
+		_, err = h.Commands.Run(
+			ctx,
+			body,
+			"/usr/local/bin/k3s",
+			"kubectl",
+			"--kubeconfig=/etc/rancher/k3s/k3s.yaml",
+			"delete",
+			"--raw=/api/v1/nodes/"+url.PathEscape(item.Metadata.Name),
+			"-f",
+			"-",
+		)
 		if err != nil {
 			return facts, errors.New("retired node deletion outcome requires inspection")
 		}
@@ -185,7 +203,8 @@ func validateRecoveryObjects(items []recoveryObject, in *pb.RecoveryInput, now t
 		}
 		ready := true
 		for _, container := range item.Status.ContainerStatuses {
-			if !container.Ready || container.State.Running == nil || (in.GetRestartedNodes()[item.Spec.NodeName] && container.State.Running.StartedAt.Before(minimum)) {
+			if !container.Ready || container.State.Running == nil ||
+				(in.GetRestartedNodes()[item.Spec.NodeName] && container.State.Running.StartedAt.Before(minimum)) {
 				ready = false
 			}
 		}
@@ -279,14 +298,17 @@ func validateRecoveryObjects(items []recoveryObject, in *pb.RecoveryInput, now t
 			if item.Spec.Replicas != nil {
 				desired = *item.Spec.Replicas
 			}
-			if item.Metadata.UID == "" || readyPods[item.Metadata.UID] < desired || item.Status.ObservedGeneration < item.Metadata.Generation || item.Status.ReadyReplicas < desired {
+			if item.Metadata.UID == "" || readyPods[item.Metadata.UID] < desired || item.Status.ObservedGeneration < item.Metadata.Generation ||
+				item.Status.ReadyReplicas < desired {
 				return facts, ErrUnsafe
 			}
 			if item.Kind == "Deployment" && item.Metadata.Namespace == "kube-system" && item.Metadata.Name == "coredns" && desired > 0 {
 				dns = true
 			}
 		case "DaemonSet":
-			if item.Metadata.UID == "" || readyPods[item.Metadata.UID] < item.Status.DesiredNumberScheduled || item.Status.ObservedGeneration < item.Metadata.Generation || item.Status.NumberReady != item.Status.DesiredNumberScheduled {
+			if item.Metadata.UID == "" || readyPods[item.Metadata.UID] < item.Status.DesiredNumberScheduled ||
+				item.Status.ObservedGeneration < item.Metadata.Generation ||
+				item.Status.NumberReady != item.Status.DesiredNumberScheduled {
 				return facts, ErrUnsafe
 			}
 			if item.Metadata.Namespace == "kube-system" && item.Metadata.Name == "cilium" && item.Status.NumberReady > 0 {
@@ -298,7 +320,9 @@ func validateRecoveryObjects(items []recoveryObject, in *pb.RecoveryInput, now t
 	}
 	for name, uid := range nodeUIDs {
 		lease, ok := leases[name]
-		if !ok || uid == "" || lease.Spec.RenewTime == nil || lease.Spec.RenewTime.Before(minimum) || lease.Spec.RenewTime.After(now.Add(5*time.Second)) || now.Sub(*lease.Spec.RenewTime) > 40*time.Second || lease.Spec.HolderIdentity != name {
+		if !ok || uid == "" || lease.Spec.RenewTime == nil || lease.Spec.RenewTime.Before(minimum) || lease.Spec.RenewTime.After(now.Add(5*time.Second)) ||
+			now.Sub(*lease.Spec.RenewTime) > 40*time.Second ||
+			lease.Spec.HolderIdentity != name {
 			return facts, ErrUnsafe
 		}
 		owned := false

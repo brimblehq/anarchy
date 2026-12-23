@@ -32,7 +32,26 @@ func baseManifest(config *Config) ([]byte, error) {
 	for key, value := range credentials {
 		data[key] = base64.StdEncoding.EncodeToString([]byte(value))
 	}
-	return json.Marshal(map[string]any{"apiVersion": "v1", "kind": "List", "items": []any{map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": Namespace, "labels": map[string]string{"app.kubernetes.io/managed-by": "brimble"}}}, map[string]any{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]any{"name": credentialsName, "namespace": Namespace, "labels": ownership(config.ClusterID, credentialsName)}, "type": "Opaque", "data": data}}})
+	return json.Marshal(
+		map[string]any{
+			"apiVersion": "v1",
+			"kind":       "List",
+			"items": []any{
+				map[string]any{
+					"apiVersion": "v1",
+					"kind":       "Namespace",
+					"metadata":   map[string]any{"name": Namespace, "labels": map[string]string{"app.kubernetes.io/managed-by": "brimble"}},
+				},
+				map[string]any{
+					"apiVersion": "v1",
+					"kind":       "Secret",
+					"metadata":   map[string]any{"name": credentialsName, "namespace": Namespace, "labels": ownership(config.ClusterID, credentialsName)},
+					"type":       "Opaque",
+					"data":       data,
+				},
+			},
+		},
+	)
 }
 
 func configChecksum(config *Config) (string, error) {
@@ -53,7 +72,11 @@ func RenderChart(chart Chart, config *Config, image *nodepb.Component, agent boo
 	values := map[string]any{"fullnameOverride": chart.Release, "tolerations": []any{map[string]any{"operator": "Exists"}}}
 	switch chart.ChartName {
 	case "prometheus-node-exporter":
-		values["extraArgs"] = []string{"--collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run/containerd/.+|var/lib/docker/.+|var/lib/kubelet/.+)($|/)", "--collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs|erofs)$", "--collector.textfile.directory=/host/root/var/lib/rancher/brimble/metrics"}
+		values["extraArgs"] = []string{
+			"--collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run/containerd/.+|var/lib/docker/.+|var/lib/kubelet/.+)($|/)",
+			"--collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs|erofs)$",
+			"--collector.textfile.directory=/host/root/var/lib/rancher/brimble/metrics",
+		}
 	case "kube-state-metrics":
 		values["nodeSelector"] = map[string]string{"node-role.kubernetes.io/control-plane": "true"}
 	case "opentelemetry-collector":
@@ -72,13 +95,24 @@ func RenderChart(chart Chart, config *Config, image *nodepb.Component, agent boo
 		}
 		values["image"] = map[string]any{"repository": withoutDigest[:colon], "tag": image.GetImage()[colon+1:]}
 		values["command"] = map[string]string{"name": "otelcol-contrib"}
-		values["ports"] = map[string]any{"jaeger-compact": map[string]bool{"enabled": false}, "jaeger-thrift": map[string]bool{"enabled": false}, "jaeger-grpc": map[string]bool{"enabled": false}, "zipkin": map[string]bool{"enabled": false}}
+		values["ports"] = map[string]any{
+			"jaeger-compact": map[string]bool{"enabled": false},
+			"jaeger-thrift":  map[string]bool{"enabled": false},
+			"jaeger-grpc":    map[string]bool{"enabled": false},
+			"zipkin":         map[string]bool{"enabled": false},
+		}
 		values["extraEnvs"] = []any{secretEnv("BRIMBLE_METRICS_TOKEN", "metrics-token"), secretEnv("BRIMBLE_LOGS_TOKEN", "logs-token")}
 		values["ports"].(map[string]any)["otlp"] = map[string]bool{"enabled": false}
 		values["ports"].(map[string]any)["otlp-http"] = map[string]bool{"enabled": false}
 		// Root on purpose: Kubernetes creates the hostPath buffer directory owned by root, and the agent reads pod logs
 		// that only root can read. Everything else is taken away: no capabilities, no escalation, read-only root.
-		values["securityContext"] = map[string]any{"runAsUser": 0, "runAsGroup": 0, "allowPrivilegeEscalation": false, "capabilities": map[string]any{"drop": []string{"ALL"}}, "readOnlyRootFilesystem": true}
+		values["securityContext"] = map[string]any{
+			"runAsUser":                0,
+			"runAsGroup":               0,
+			"allowPrivilegeEscalation": false,
+			"capabilities":             map[string]any{"drop": []string{"ALL"}},
+			"readOnlyRootFilesystem":   true,
+		}
 		values["terminationGracePeriodSeconds"] = 60
 		volumes := []any{}
 		mounts := []any{}
@@ -88,14 +122,23 @@ func RenderChart(chart Chart, config *Config, image *nodepb.Component, agent boo
 		volumes = append(volumes, map[string]any{"name": "telemetry-buffer", "hostPath": map[string]string{"path": storagePath, "type": "DirectoryOrCreate"}})
 		mounts = append(mounts, map[string]any{"name": "telemetry-buffer", "mountPath": queueRoot})
 		if config.CAFile != "" {
-			volumes = append(volumes, map[string]any{"name": "brimble-telemetry-ca", "secret": map[string]any{"secretName": credentialsName, "items": []any{map[string]string{"key": "ca.crt", "path": "ca.crt"}}}})
+			volumes = append(
+				volumes,
+				map[string]any{
+					"name":   "brimble-telemetry-ca",
+					"secret": map[string]any{"secretName": credentialsName, "items": []any{map[string]string{"key": "ca.crt", "path": "ca.crt"}}},
+				},
+			)
 			mounts = append(mounts, map[string]any{"name": "brimble-telemetry-ca", "mountPath": "/etc/brimble-telemetry", "readOnly": true})
 		}
 		if agent {
 			values["mode"] = "daemonset"
 			values["presets"] = map[string]any{"logsCollection": map[string]bool{"enabled": true}, "kubernetesAttributes": map[string]bool{"enabled": true}}
 			values["resources"] = map[string]any{"requests": map[string]string{"cpu": "50m", "memory": "128Mi"}, "limits": map[string]string{"memory": "512Mi"}}
-			volumes = append(volumes, map[string]any{"name": "k3s-audit", "hostPath": map[string]string{"path": "/var/lib/rancher/k3s/server/logs", "type": "DirectoryOrCreate"}})
+			volumes = append(
+				volumes,
+				map[string]any{"name": "k3s-audit", "hostPath": map[string]string{"path": "/var/lib/rancher/k3s/server/logs", "type": "DirectoryOrCreate"}},
+			)
 			mounts = append(mounts, map[string]any{"name": "k3s-audit", "mountPath": "/var/lib/rancher/k3s/server/logs", "readOnly": true})
 		} else {
 			values["mode"] = "deployment"
@@ -116,7 +159,20 @@ func RenderChart(chart Chart, config *Config, image *nodepb.Component, agent boo
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(map[string]any{"apiVersion": "helm.cattle.io/v1", "kind": "HelmChart", "metadata": map[string]any{"name": chart.Release, "namespace": "kube-system", "labels": ownership(config.ClusterID, chart.Release)}, "spec": map[string]any{"chart": chart.ChartName, "version": chart.Component.GetVersion(), "targetNamespace": Namespace, "chartContent": base64.StdEncoding.EncodeToString(chart.Data), "valuesContent": string(encoded)}})
+	return json.Marshal(
+		map[string]any{
+			"apiVersion": "helm.cattle.io/v1",
+			"kind":       "HelmChart",
+			"metadata":   map[string]any{"name": chart.Release, "namespace": "kube-system", "labels": ownership(config.ClusterID, chart.Release)},
+			"spec": map[string]any{
+				"chart":           chart.ChartName,
+				"version":         chart.Component.GetVersion(),
+				"targetNamespace": Namespace,
+				"chartContent":    base64.StdEncoding.EncodeToString(chart.Data),
+				"valuesContent":   string(encoded),
+			},
+		},
+	)
 }
 
 func secretEnv(name, key string) map[string]any {
@@ -126,9 +182,20 @@ func secretEnv(name, key string) map[string]any {
 func collectorConfig(config *Config, agent bool) map[string]any {
 	processors := map[string]any{
 		"memory_limiter": map[string]any{"check_interval": "5s", "limit_percentage": 80, "spike_limit_percentage": 25},
-		"resource":       map[string]any{"attributes": []any{map[string]string{"key": "k8s.cluster.name", "value": config.ClusterID, "action": "upsert"}, map[string]string{"key": "brimble.tenant", "value": config.Tenant, "action": "upsert"}}},
+		"resource": map[string]any{
+			"attributes": []any{
+				map[string]string{"key": "k8s.cluster.name", "value": config.ClusterID, "action": "upsert"},
+				map[string]string{"key": "brimble.tenant", "value": config.Tenant, "action": "upsert"},
+			},
+		},
 	}
-	logsExporter := map[string]any{"endpoint": config.LogsEndpoint, "headers": map[string]string{"Authorization": "Bearer ${env:BRIMBLE_LOGS_TOKEN}"}, "timeout": "25s", "sending_queue": persistentQueue(), "retry_on_failure": retryPolicy()}
+	logsExporter := map[string]any{
+		"endpoint":         config.LogsEndpoint,
+		"headers":          map[string]string{"Authorization": "Bearer ${env:BRIMBLE_LOGS_TOKEN}"},
+		"timeout":          "25s",
+		"sending_queue":    persistentQueue(),
+		"retry_on_failure": retryPolicy(),
+	}
 	metricsExporter := map[string]any{
 		"endpoint": config.MetricsEndpoint, "headers": map[string]string{"Authorization": "Bearer ${env:BRIMBLE_METRICS_TOKEN}"},
 		"external_labels":    map[string]string{"cluster": config.ClusterID, "tenant": config.Tenant},
@@ -154,7 +221,11 @@ func collectorConfig(config *Config, agent bool) map[string]any {
 			"include": []string{"/var/lib/rancher/k3s/server/logs/audit.log"}, "start_at": "end", "resource": map[string]string{"log.source": "k8s-audit"},
 			"storage": "file_storage/checkpoints", "max_log_size": "256KiB", "retry_on_failure": retryPolicy(),
 		}
-		pipelines["logs"] = map[string]any{"receivers": []string{"filelog/audit"}, "processors": []string{"memory_limiter", "resource"}, "exporters": []string{"otlphttp/loki"}}
+		pipelines["logs"] = map[string]any{
+			"receivers":  []string{"filelog/audit"},
+			"processors": []string{"memory_limiter", "resource"},
+			"exporters":  []string{"otlphttp/loki"},
+		}
 	} else {
 		receivers["prometheus"] = map[string]any{"config": map[string]any{"scrape_configs": scrapeJobs()}}
 		// A synchronous egress acknowledges the local persistent OTLP queue only after remote write returns.
@@ -167,21 +238,106 @@ func collectorConfig(config *Config, agent bool) map[string]any {
 	}
 	return map[string]any{
 		"extensions": extensions, "receivers": receivers, "processors": processors, "exporters": exporters,
-		"service": map[string]any{"extensions": enabledExtensions, "pipelines": pipelines, "telemetry": map[string]any{"metrics": map[string]any{"readers": []any{map[string]any{"pull": map[string]any{"exporter": map[string]any{"prometheus": map[string]any{"host": "${env:MY_POD_IP}", "port": 8888}}}}}}}},
+		"service": map[string]any{
+			"extensions": enabledExtensions,
+			"pipelines":  pipelines,
+			"telemetry": map[string]any{
+				"metrics": map[string]any{
+					"readers": []any{
+						map[string]any{
+							"pull": map[string]any{"exporter": map[string]any{"prometheus": map[string]any{"host": "${env:MY_POD_IP}", "port": 8888}}},
+						},
+					},
+				},
+			},
+		},
 	}
 }
 
 func podJob(name, namespace, label, value string, port int, honor bool) map[string]any {
-	return map[string]any{"job_name": name, "scrape_interval": "30s", "honor_labels": honor, "kubernetes_sd_configs": []any{map[string]any{"role": "pod", "namespaces": map[string]any{"names": []string{namespace}}}}, "relabel_configs": []any{map[string]any{"source_labels": []string{"__meta_kubernetes_pod_label_" + label}, "regex": value, "action": "keep"}, map[string]any{"source_labels": []string{"__meta_kubernetes_pod_phase"}, "regex": "Running", "action": "keep"}, map[string]any{"source_labels": []string{"__meta_kubernetes_pod_ip"}, "target_label": "__address__", "replacement": fmt.Sprintf("$$1:%d", port)}, map[string]any{"source_labels": []string{"__meta_kubernetes_pod_ip"}, "regex": "(.+:.*)", "target_label": "__address__", "replacement": fmt.Sprintf("[$$1]:%d", port)}, map[string]any{"source_labels": []string{"__meta_kubernetes_pod_node_name"}, "target_label": "node"}, map[string]any{"source_labels": []string{"__meta_kubernetes_pod_name"}, "target_label": "pod"}}}
+	return map[string]any{
+		"job_name":              name,
+		"scrape_interval":       "30s",
+		"honor_labels":          honor,
+		"kubernetes_sd_configs": []any{map[string]any{"role": "pod", "namespaces": map[string]any{"names": []string{namespace}}}},
+		"relabel_configs": []any{
+			map[string]any{"source_labels": []string{"__meta_kubernetes_pod_label_" + label}, "regex": value, "action": "keep"},
+			map[string]any{"source_labels": []string{"__meta_kubernetes_pod_phase"}, "regex": "Running", "action": "keep"},
+			map[string]any{"source_labels": []string{"__meta_kubernetes_pod_ip"}, "target_label": "__address__", "replacement": fmt.Sprintf("$$1:%d", port)},
+			map[string]any{
+				"source_labels": []string{"__meta_kubernetes_pod_ip"},
+				"regex":         "(.+:.*)",
+				"target_label":  "__address__",
+				"replacement":   fmt.Sprintf("[$$1]:%d", port),
+			},
+			map[string]any{"source_labels": []string{"__meta_kubernetes_pod_node_name"}, "target_label": "node"},
+			map[string]any{"source_labels": []string{"__meta_kubernetes_pod_name"}, "target_label": "pod"},
+		},
+	}
 }
 
 func scrapeJobs() []any {
-	jobs := []any{podJob("node-exporter", Namespace, "app_kubernetes_io_name", "prometheus-node-exporter", 9100, false), podJob("kube-state-metrics", Namespace, "app_kubernetes_io_name", "kube-state-metrics", 8080, true), podJob("cilium-agent", "kube-system", "k8s_app", "cilium", 9962, false), podJob("hubble", "kube-system", "k8s_app", "cilium", 9965, false), podJob("cilium-operator", "kube-system", "io_cilium_app", "operator", 9963, false), podJob("coredns", "kube-system", "k8s_app", "kube-dns", 9153, false)}
+	jobs := []any{
+		podJob("node-exporter", Namespace, "app_kubernetes_io_name", "prometheus-node-exporter", 9100, false),
+		podJob("kube-state-metrics", Namespace, "app_kubernetes_io_name", "kube-state-metrics", 8080, true),
+		podJob("cilium-agent", "kube-system", "k8s_app", "cilium", 9962, false),
+		podJob("hubble", "kube-system", "k8s_app", "cilium", 9965, false),
+		podJob("cilium-operator", "kube-system", "io_cilium_app", "operator", 9963, false),
+		podJob("coredns", "kube-system", "k8s_app", "kube-dns", 9153, false),
+	}
 	jobs = append(jobs, podJob("otel-collectors", Namespace, "app_kubernetes_io_name", "opentelemetry-collector", 8888, false))
 	for _, endpoint := range []struct{ name, path string }{{"kubelet", "/metrics"}, {"cadvisor", "/metrics/cadvisor"}} {
-		jobs = append(jobs, map[string]any{"job_name": endpoint.name, "scrape_interval": "30s", "metrics_path": endpoint.path, "scheme": "https", "tls_config": map[string]string{"ca_file": serviceAccountCA}, "authorization": map[string]string{"credentials_file": serviceAccountToken}, "kubernetes_sd_configs": []any{map[string]string{"role": "node"}}, "relabel_configs": []any{map[string]any{"source_labels": []string{"__meta_kubernetes_node_name"}, "target_label": "node"}}, "metric_relabel_configs": []any{map[string]any{"source_labels": []string{"__name__"}, "regex": "container_(tasks_state|memory_failures_total|blkio_.*|network_(tcp|udp)_usage_total)", "action": "drop"}}})
+		jobs = append(
+			jobs,
+			map[string]any{
+				"job_name":              endpoint.name,
+				"scrape_interval":       "30s",
+				"metrics_path":          endpoint.path,
+				"scheme":                "https",
+				"tls_config":            map[string]string{"ca_file": serviceAccountCA},
+				"authorization":         map[string]string{"credentials_file": serviceAccountToken},
+				"kubernetes_sd_configs": []any{map[string]string{"role": "node"}},
+				"relabel_configs":       []any{map[string]any{"source_labels": []string{"__meta_kubernetes_node_name"}, "target_label": "node"}},
+				"metric_relabel_configs": []any{
+					map[string]any{
+						"source_labels": []string{"__name__"},
+						"regex":         "container_(tasks_state|memory_failures_total|blkio_.*|network_(tcp|udp)_usage_total)",
+						"action":        "drop",
+					},
+				},
+			},
+		)
 	}
-	jobs = append(jobs, map[string]any{"job_name": "apiserver", "scrape_interval": "30s", "scheme": "https", "tls_config": map[string]string{"ca_file": serviceAccountCA}, "authorization": map[string]string{"credentials_file": serviceAccountToken}, "kubernetes_sd_configs": []any{map[string]any{"role": "endpoints", "namespaces": map[string]any{"names": []string{"default"}}}}, "relabel_configs": []any{map[string]any{"source_labels": []string{"__meta_kubernetes_service_name", "__meta_kubernetes_endpoint_port_name"}, "regex": "kubernetes;https", "action": "keep"}}})
-	jobs = append(jobs, map[string]any{"job_name": "etcd", "scrape_interval": "30s", "kubernetes_sd_configs": []any{map[string]string{"role": "node"}}, "relabel_configs": []any{map[string]any{"source_labels": []string{"__meta_kubernetes_node_label_node_role_kubernetes_io_etcd"}, "regex": "true", "action": "keep"}, map[string]any{"source_labels": []string{"__address__"}, "regex": "(.+):\\d+", "target_label": "__address__", "replacement": "$$1:2381"}, map[string]any{"source_labels": []string{"__meta_kubernetes_node_name"}, "target_label": "node"}}})
+	jobs = append(
+		jobs,
+		map[string]any{
+			"job_name":              "apiserver",
+			"scrape_interval":       "30s",
+			"scheme":                "https",
+			"tls_config":            map[string]string{"ca_file": serviceAccountCA},
+			"authorization":         map[string]string{"credentials_file": serviceAccountToken},
+			"kubernetes_sd_configs": []any{map[string]any{"role": "endpoints", "namespaces": map[string]any{"names": []string{"default"}}}},
+			"relabel_configs": []any{
+				map[string]any{
+					"source_labels": []string{"__meta_kubernetes_service_name", "__meta_kubernetes_endpoint_port_name"},
+					"regex":         "kubernetes;https",
+					"action":        "keep",
+				},
+			},
+		},
+	)
+	jobs = append(
+		jobs,
+		map[string]any{
+			"job_name":              "etcd",
+			"scrape_interval":       "30s",
+			"kubernetes_sd_configs": []any{map[string]string{"role": "node"}},
+			"relabel_configs": []any{
+				map[string]any{"source_labels": []string{"__meta_kubernetes_node_label_node_role_kubernetes_io_etcd"}, "regex": "true", "action": "keep"},
+				map[string]any{"source_labels": []string{"__address__"}, "regex": "(.+):\\d+", "target_label": "__address__", "replacement": "$$1:2381"},
+				map[string]any{"source_labels": []string{"__meta_kubernetes_node_name"}, "target_label": "node"},
+			},
+		},
+	)
 	return jobs
 }

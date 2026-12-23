@@ -57,7 +57,10 @@ func TestHoldStopsServicesAndRemainingPodSandboxes(t *testing.T) {
 				commands.killMode = "process"
 			}
 			h := LocalHost{Disk: disk, Commands: commands}
-			err := h.Hold(context.Background(), &pb.RecoveryInput{Install: &nodepb.InstallPlan{ClusterId: "cluster", Role: "server-init"}, PlanHash: strings.Repeat("a", 64)})
+			err := h.Hold(
+				context.Background(),
+				&pb.RecoveryInput{Install: &nodepb.InstallPlan{ClusterId: "cluster", Role: "server-init"}, PlanHash: strings.Repeat("a", 64)},
+			)
 			if (err == nil) != (kind == "valid") {
 				t.Fatal(kind, err)
 			}

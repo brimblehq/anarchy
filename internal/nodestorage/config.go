@@ -18,7 +18,15 @@ const (
 	ChartVersion = "0.2.2"
 )
 
-var componentNames = []string{"storage-controller", "storage-node", "storage-provisioner", "storage-attacher", "storage-resizer", "storage-registrar", "storage-liveness"}
+var componentNames = []string{
+	"storage-controller",
+	"storage-node",
+	"storage-provisioner",
+	"storage-attacher",
+	"storage-resizer",
+	"storage-registrar",
+	"storage-liveness",
+}
 var pinnedVersion = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?$`)
 
 var pinnedImage = regexp.MustCompile(`^[A-Za-z0-9./:_-]+:v?\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?@sha256:[a-f0-9]{64}$`)
@@ -73,7 +81,10 @@ func validate(plan *nodepb.InstallPlan) (map[string]string, error) {
 	}
 	images := map[string]string{}
 	for _, component := range plan.GetComponents() {
-		if !Supports(component.GetName()) || images[component.GetName()] != "" || !pinnedImage.MatchString(component.GetImage()) || component.GetBundled() || component.GetChart() != nil || !pinnedVersion.MatchString(component.GetVersion()) || !tagMatches(component) {
+		if !Supports(component.GetName()) || images[component.GetName()] != "" || !pinnedImage.MatchString(component.GetImage()) || component.GetBundled() ||
+			component.GetChart() != nil ||
+			!pinnedVersion.MatchString(component.GetVersion()) ||
+			!tagMatches(component) {
 			return nil, fmt.Errorf("storage components require distinct versioned image pins")
 		}
 		images[component.GetName()] = component.GetImage()

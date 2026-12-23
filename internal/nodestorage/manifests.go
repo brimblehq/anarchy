@@ -24,7 +24,18 @@ func metadata(name, clusterID string, namespaced bool) object {
 }
 
 func checksum(plan *nodepb.InstallPlan) (string, error) {
-	encoded, err := json.Marshal(object{"chartVersion": ChartVersion, "driver": plan.GetStorage().GetDriver(), "storageClass": plan.GetStorage().GetStorageClass(), "parameters": plan.GetStorage().GetParameters(), "maxVolumesPerNode": plan.GetStorage().GetNodeSecretData()["NOBUS_MAX_VOLUMES_PER_NODE"], "resize": plan.GetStorage().GetResizeEnabled(), "snapshots": plan.GetStorage().GetSnapshotsEnabled(), "components": plan.GetComponents()})
+	encoded, err := json.Marshal(
+		object{
+			"chartVersion":      ChartVersion,
+			"driver":            plan.GetStorage().GetDriver(),
+			"storageClass":      plan.GetStorage().GetStorageClass(),
+			"parameters":        plan.GetStorage().GetParameters(),
+			"maxVolumesPerNode": plan.GetStorage().GetNodeSecretData()["NOBUS_MAX_VOLUMES_PER_NODE"],
+			"resize":            plan.GetStorage().GetResizeEnabled(),
+			"snapshots":         plan.GetStorage().GetSnapshotsEnabled(),
+			"components":        plan.GetComponents(),
+		},
+	)
 	if err != nil {
 		return "", fmt.Errorf("encode storage configuration: %w", err)
 	}
@@ -90,15 +101,46 @@ func classMetadata(name, clusterID string) object {
 
 func rules() []object {
 	return []object{
-		{"apiGroups": []string{"snapshot.storage.k8s.io"}, "resources": []string{"volumesnapshots", "volumesnapshotcontents", "volumesnapshotclasses"}, "verbs": []string{"get", "list", "watch"}},
-		{"apiGroups": []string{"snapshot.storage.k8s.io"}, "resources": []string{"volumesnapshots", "volumesnapshotcontents", "volumesnapshotcontents/status", "volumesnapshotcontents/finalizers", "volumesnapshots/status", "volumesnapshots/finalizers"}, "verbs": []string{"create", "delete", "update", "patch"}},
-		{"apiGroups": []string{""}, "resources": []string{"persistentvolumes"}, "verbs": []string{"get", "list", "watch", "create", "delete", "patch", "update"}},
-		{"apiGroups": []string{""}, "resources": []string{"persistentvolumeclaims", "persistentvolumeclaims/status"}, "verbs": []string{"get", "list", "watch", "patch", "update"}},
+		{
+			"apiGroups": []string{"snapshot.storage.k8s.io"},
+			"resources": []string{"volumesnapshots", "volumesnapshotcontents", "volumesnapshotclasses"},
+			"verbs":     []string{"get", "list", "watch"},
+		},
+		{
+			"apiGroups": []string{"snapshot.storage.k8s.io"},
+			"resources": []string{
+				"volumesnapshots",
+				"volumesnapshotcontents",
+				"volumesnapshotcontents/status",
+				"volumesnapshotcontents/finalizers",
+				"volumesnapshots/status",
+				"volumesnapshots/finalizers",
+			},
+			"verbs": []string{"create", "delete", "update", "patch"},
+		},
+		{
+			"apiGroups": []string{""},
+			"resources": []string{"persistentvolumes"},
+			"verbs":     []string{"get", "list", "watch", "create", "delete", "patch", "update"},
+		},
+		{
+			"apiGroups": []string{""},
+			"resources": []string{"persistentvolumeclaims", "persistentvolumeclaims/status"},
+			"verbs":     []string{"get", "list", "watch", "patch", "update"},
+		},
 		{"apiGroups": []string{""}, "resources": []string{"nodes", "pods"}, "verbs": []string{"get", "list", "watch"}},
 		{"apiGroups": []string{""}, "resources": []string{"events"}, "verbs": []string{"get", "list", "watch", "create", "patch", "update"}},
-		{"apiGroups": []string{"storage.k8s.io"}, "resources": []string{"storageclasses", "csinodes", "volumeattachments"}, "verbs": []string{"get", "list", "watch"}},
+		{
+			"apiGroups": []string{"storage.k8s.io"},
+			"resources": []string{"storageclasses", "csinodes", "volumeattachments"},
+			"verbs":     []string{"get", "list", "watch"},
+		},
 		{"apiGroups": []string{"storage.k8s.io"}, "resources": []string{"volumeattachments", "volumeattachments/status"}, "verbs": []string{"patch", "update"}},
-		{"apiGroups": []string{"coordination.k8s.io"}, "resources": []string{"leases"}, "verbs": []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
+		{
+			"apiGroups": []string{"coordination.k8s.io"},
+			"resources": []string{"leases"},
+			"verbs":     []string{"get", "list", "watch", "create", "update", "patch", "delete"},
+		},
 	}
 }
 
@@ -113,7 +155,11 @@ func driverContainer(image, mode, version, driverName string, mounts []object) o
 		secretName += "-node"
 	}
 	c["envFrom"] = []object{{"secretRef": object{"name": secretName}}}
-	c["env"] = []object{{"name": "NOBUS_DRIVER_VERSION", "value": version}, {"name": "NOBUS_DRIVER_NAME", "value": driverName}, {"name": "NOBUS_ALLOW_FAKE", "value": "false"}}
+	c["env"] = []object{
+		{"name": "NOBUS_DRIVER_VERSION", "value": version},
+		{"name": "NOBUS_DRIVER_NAME", "value": driverName},
+		{"name": "NOBUS_ALLOW_FAKE", "value": "false"},
+	}
 	return c
 }
 
@@ -122,7 +168,13 @@ func template(plan *nodepb.InstallPlan, role, hash string, containers, volumes [
 	podLabels["app.kubernetes.io/component"] = role
 	return object{
 		"metadata": object{"labels": podLabels, "annotations": map[string]string{"brimble.app/storage-config": hash}},
-		"spec":     object{"serviceAccountName": Release + "-" + role, "automountServiceAccountToken": role == "controller", "tolerations": []object{{"operator": "Exists"}}, "containers": containers, "volumes": volumes},
+		"spec": object{
+			"serviceAccountName":           Release + "-" + role,
+			"automountServiceAccountToken": role == "controller",
+			"tolerations":                  []object{{"operator": "Exists"}},
+			"containers":                   containers,
+			"volumes":                      volumes,
+		},
 	}
 }
 
@@ -136,12 +188,24 @@ func controller(plan *nodepb.InstallPlan, images map[string]string, hash string)
 		containers = append(containers, container(sidecar, images["storage-"+sidecar], args, mounts))
 	}
 	if plan.GetStorage().GetSnapshotsEnabled() {
-		containers = append(containers, container("snapshotter", images["storage-snapshotter"], []string{"--csi-address=/csi/csi.sock", "--leader-election=true", "--leader-election-namespace=" + Namespace, "--timeout=5m"}, mounts))
+		containers = append(
+			containers,
+			container(
+				"snapshotter",
+				images["storage-snapshotter"],
+				[]string{"--csi-address=/csi/csi.sock", "--leader-election=true", "--leader-election-namespace=" + Namespace, "--timeout=5m"},
+				mounts,
+			),
+		)
 	}
 	t := template(plan, "controller", hash, containers, []object{{"name": "socket", "emptyDir": object{}}})
 	t["spec"].(object)["nodeSelector"] = map[string]string{"node-role.kubernetes.io/control-plane": "true"}
 	return object{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": metadata(Release+"-controller", plan.GetClusterId(), true),
-		"spec": object{"replicas": 2, "selector": object{"matchLabels": object{"app.kubernetes.io/instance": Release, "app.kubernetes.io/component": "controller"}}, "template": t}}
+		"spec": object{
+			"replicas": 2,
+			"selector": object{"matchLabels": object{"app.kubernetes.io/instance": Release, "app.kubernetes.io/component": "controller"}},
+			"template": t,
+		}}
 }
 
 func node(plan *nodepb.InstallPlan, images map[string]string, hash string) object {
@@ -150,18 +214,29 @@ func node(plan *nodepb.InstallPlan, images map[string]string, hash string) objec
 		{"name": "dev", "mountPath": "/dev"}, {"name": "sys", "mountPath": "/sys"}, {"name": "udev", "mountPath": "/run/udev"},
 		{"name": "identity", "mountPath": "/run/cloud-init/instance-data.json", "readOnly": true}}
 	driver := driverContainer(images["storage-node"], "node", driverVersion(plan), plan.GetStorage().GetDriver(), mounts)
-	driver["env"] = append(driver["env"].([]object), object{"name": "NOBUS_MAX_VOLUMES_PER_NODE", "value": plan.GetStorage().GetNodeSecretData()["NOBUS_MAX_VOLUMES_PER_NODE"]})
+	driver["env"] = append(
+		driver["env"].([]object),
+		object{"name": "NOBUS_MAX_VOLUMES_PER_NODE", "value": plan.GetStorage().GetNodeSecretData()["NOBUS_MAX_VOLUMES_PER_NODE"]},
+	)
 	driver["securityContext"] = object{"privileged": true}
 	driver["livenessProbe"] = livenessProbe()
 	containers := []object{driver,
-		container("registrar", images["storage-registrar"], []string{"--csi-address=/csi/csi.sock", "--kubelet-registration-path=" + pluginPath + "/csi.sock"}, []object{{"name": "plugin", "mountPath": "/csi"}, {"name": "registration", "mountPath": "/registration"}}),
+		container(
+			"registrar",
+			images["storage-registrar"],
+			[]string{"--csi-address=/csi/csi.sock", "--kubelet-registration-path=" + pluginPath + "/csi.sock"},
+			[]object{{"name": "plugin", "mountPath": "/csi"}, {"name": "registration", "mountPath": "/registration"}},
+		),
 		livenessContainer(images["storage-liveness"], []object{{"name": "plugin", "mountPath": "/csi"}}),
 	}
 	volumes := []object{hostPath("plugin", pluginPath, "DirectoryOrCreate"), hostPath("registration", "/var/lib/kubelet/plugins_registry", "Directory"),
 		hostPath("kubelet", "/var/lib/kubelet", "Directory"), hostPath("dev", "/dev", "Directory"), hostPath("sys", "/sys", "Directory"),
 		hostPath("udev", "/run/udev", "Directory"), hostPath("identity", "/run/cloud-init/instance-data.json", "File")}
 	return object{"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": metadata(Release+"-node", plan.GetClusterId(), true),
-		"spec": object{"selector": object{"matchLabels": object{"app.kubernetes.io/instance": Release, "app.kubernetes.io/component": "node"}}, "template": template(plan, "node", hash, containers, volumes)}}
+		"spec": object{
+			"selector": object{"matchLabels": object{"app.kubernetes.io/instance": Release, "app.kubernetes.io/component": "node"}},
+			"template": template(plan, "node", hash, containers, volumes),
+		}}
 }
 
 func hostPath(name, path, kind string) object {
@@ -184,5 +259,11 @@ func livenessContainer(image string, mounts []object) object {
 }
 
 func livenessProbe() object {
-	return object{"httpGet": object{"path": "/healthz", "port": 9808}, "initialDelaySeconds": 30, "periodSeconds": 10, "timeoutSeconds": 3, "failureThreshold": 3}
+	return object{
+		"httpGet":             object{"path": "/healthz", "port": 9808},
+		"initialDelaySeconds": 30,
+		"periodSeconds":       10,
+		"timeoutSeconds":      3,
+		"failureThreshold":    3,
+	}
 }

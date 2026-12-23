@@ -59,7 +59,13 @@ type Member struct {
 type Resource struct{ Kind, Name, Namespace, UID, Handle, Node, Address, Phase, ClaimUID, ProviderID, SpecSHA256 string }
 
 func Claim(t *pb.RecoveryTask) *pb.RecoveryClaim {
-	return &pb.RecoveryClaim{TaskId: t.GetTaskId(), OperationId: t.GetOperationId(), Generation: t.GetGeneration(), InputSha256: t.GetInputSha256(), BootId: t.GetBootId()}
+	return &pb.RecoveryClaim{
+		TaskId:      t.GetTaskId(),
+		OperationId: t.GetOperationId(),
+		Generation:  t.GetGeneration(),
+		InputSha256: t.GetInputSha256(),
+		BootId:      t.GetBootId(),
+	}
 }
 func destructive(action string) bool {
 	if action == "cleanup-retired-nodes" {
@@ -68,12 +74,23 @@ func destructive(action string) bool {
 	if action == "refresh-storage" {
 		return true
 	}
-	return action == "reset" || action == "rejoin" || action == "resume-worker" || action == "remove-member" || action == "start" || action == "enable-agents" || action == "release" || action == "cleanup-retired-nodes" || action == "refresh-storage"
+	return action == "reset" || action == "rejoin" || action == "resume-worker" || action == "remove-member" || action == "start" ||
+		action == "enable-agents" ||
+		action == "release" ||
+		action == "cleanup-retired-nodes" ||
+		action == "refresh-storage"
 }
 
 func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryReport {
 	report := &pb.RecoveryReport{Claim: Claim(t), Status: "failed", ErrorCode: "invalid-task"}
-	if e.Host == nil || e.Authorizer == nil || e.Identity == nil || e.Now == nil || t.GetMachineId() != e.MachineID || t.GetBootId() != e.BootID || !operationID.MatchString(t.GetOperationId()) || !digestID.MatchString(t.GetTaskId()) || !digestID.MatchString(t.GetInputSha256()) || t.GetGeneration() < 1 || t.GetSequence() == 0 || !e.Now().Before(time.Unix(t.GetDeadlineUnix(), 0)) || len(t.GetEncryptedInput()) > 512<<10 {
+	if e.Host == nil || e.Authorizer == nil || e.Identity == nil || e.Now == nil || t.GetMachineId() != e.MachineID || t.GetBootId() != e.BootID ||
+		!operationID.MatchString(t.GetOperationId()) ||
+		!digestID.MatchString(t.GetTaskId()) ||
+		!digestID.MatchString(t.GetInputSha256()) ||
+		t.GetGeneration() < 1 ||
+		t.GetSequence() == 0 ||
+		!e.Now().Before(time.Unix(t.GetDeadlineUnix(), 0)) ||
+		len(t.GetEncryptedInput()) > 512<<10 {
 		return report
 	}
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(t.GetDeadlineUnix(), 0))
@@ -90,7 +107,8 @@ func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryR
 		return report
 	}
 	input := &pb.RecoveryInput{}
-	if proto.Unmarshal(plain, input) != nil || input.GetInstall().GetClusterId() != t.GetClusterId() || !digestID.MatchString(input.GetPlanHash()) || !digestID.MatchString(input.GetCaSha256()) {
+	if proto.Unmarshal(plain, input) != nil || input.GetInstall().GetClusterId() != t.GetClusterId() || !digestID.MatchString(input.GetPlanHash()) ||
+		!digestID.MatchString(input.GetCaSha256()) {
 		return report
 	}
 	stable := proto.Clone(input).(*pb.RecoveryInput)
@@ -103,7 +121,11 @@ func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryR
 		return report
 	}
 	preparedInput := Hash(stableBytes)
-	if t.GetAction() != "prepare" && t.GetAction() != "hold" && t.GetAction() != "preserve" && t.GetAction() != "inspect" && t.GetAction() != "inspect-live" && t.GetAction() != "inspect-quorum" && t.GetAction() != "inventory" && t.GetAction() != "validate-applications" && !destructive(t.GetAction()) {
+	if t.GetAction() != "prepare" && t.GetAction() != "hold" && t.GetAction() != "preserve" && t.GetAction() != "inspect" && t.GetAction() != "inspect-live" &&
+		t.GetAction() != "inspect-quorum" &&
+		t.GetAction() != "inventory" &&
+		t.GetAction() != "validate-applications" &&
+		!destructive(t.GetAction()) {
 		return report
 	}
 	if err = e.Disk.PrivateDir(StateDir); err != nil {
@@ -121,7 +143,8 @@ func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryR
 		report.ErrorCode = "invalid-journal"
 		return report
 	}
-	if journal.Operation != "" && journal.Operation != t.GetOperationId() && (journal.Released || journal.Action == "release") && journal.Status == "succeeded" {
+	if journal.Operation != "" && journal.Operation != t.GetOperationId() && (journal.Released || journal.Action == "release") &&
+		journal.Status == "succeeded" {
 		if _, err := os.Lstat(e.Disk.Path(HoldPath)); !errors.Is(err, os.ErrNotExist) {
 			report.ErrorCode = "previous-recovery-held"
 			return report
@@ -147,7 +170,8 @@ func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryR
 		report.ErrorCode = "previous-recovery-held"
 		return report
 	}
-	if journal.Sequence > t.GetSequence() || (journal.Sequence == t.GetSequence() && (journal.Task != t.GetTaskId() || journal.Input != t.GetInputSha256() || journal.Action != t.GetAction())) {
+	if journal.Sequence > t.GetSequence() ||
+		(journal.Sequence == t.GetSequence() && (journal.Task != t.GetTaskId() || journal.Input != t.GetInputSha256() || journal.Action != t.GetAction())) {
 		report.ErrorCode = "stale-task"
 		return report
 	}

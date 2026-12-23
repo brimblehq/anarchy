@@ -8,7 +8,8 @@ func TestCollectorsHaveBoundedPersistentQueues(t *testing.T) {
 	logs := exporters["otlphttp/loki"].(map[string]any)
 	queue := logs["sending_queue"].(map[string]any)
 	retry := logs["retry_on_failure"].(map[string]any)
-	if queue["queue_size"] != 64<<20 || queue["sizer"] != "bytes" || queue["storage"] != "file_storage/queue" || queue["num_consumers"] != 1 || retry["max_elapsed_time"] != "0s" {
+	if queue["queue_size"] != 64<<20 || queue["sizer"] != "bytes" || queue["storage"] != "file_storage/queue" || queue["num_consumers"] != 1 ||
+		retry["max_elapsed_time"] != "0s" {
 		t.Fatalf("unexpected durable queue capacity or concurrent senders: %v", logs)
 	}
 	metrics := collectorConfig(&Config{ClusterID: "a", Tenant: "owner"}, false)["exporters"].(map[string]any)["otlphttp/buffered_metrics"].(map[string]any)

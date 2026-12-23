@@ -120,7 +120,10 @@ func TestCollectorReplaysMetricsAndLogsAfterOutageAndCrash(t *testing.T) {
 	defer backend.Close()
 	root := t.TempDir()
 	input, egress, health, telemetry := localEndpoint(t), localEndpoint(t), localEndpoint(t), localEndpoint(t)
-	c := collectorConfig(&Config{ClusterID: "reliability-test", Tenant: "user-test", MetricsEndpoint: backend.URL + "/metrics", LogsEndpoint: backend.URL + "/otlp"}, false)
+	c := collectorConfig(
+		&Config{ClusterID: "reliability-test", Tenant: "user-test", MetricsEndpoint: backend.URL + "/metrics", LogsEndpoint: backend.URL + "/otlp"},
+		false,
+	)
 	receivers := c["receivers"].(map[string]any)
 	delete(receivers, "prometheus")
 	receivers["otlp/test"] = map[string]any{"protocols": map[string]any{"http": map[string]string{"endpoint": input}}}
@@ -137,7 +140,13 @@ func TestCollectorReplaysMetricsAndLogsAfterOutageAndCrash(t *testing.T) {
 	extensions["health_check"].(map[string]string)["endpoint"] = health
 	service := c["service"].(map[string]any)
 	port, _ := strconv.Atoi(strings.Split(telemetry, ":")[1])
-	service["telemetry"] = map[string]any{"metrics": map[string]any{"readers": []any{map[string]any{"pull": map[string]any{"exporter": map[string]any{"prometheus": map[string]any{"host": "127.0.0.1", "port": port}}}}}}}
+	service["telemetry"] = map[string]any{
+		"metrics": map[string]any{
+			"readers": []any{
+				map[string]any{"pull": map[string]any{"exporter": map[string]any{"prometheus": map[string]any{"host": "127.0.0.1", "port": port}}}},
+			},
+		},
+	}
 	pipelines := service["pipelines"].(map[string]any)
 	for _, name := range []string{"metrics", "logs"} {
 		pipelines[name].(map[string]any)["receivers"] = []string{"otlp/test"}

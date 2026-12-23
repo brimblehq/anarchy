@@ -103,7 +103,12 @@ func (w Worker) heartbeat(ctx context.Context, cancel context.CancelCauseFunc) {
 				return
 			}
 		default:
-			cancel(&nodeagent.ExitError{Code: 78, Message: fmt.Sprintf("node heartbeat refused (%s); node credentials or configuration require attention", status.Code(err))})
+			cancel(
+				&nodeagent.ExitError{
+					Code:    78,
+					Message: fmt.Sprintf("node heartbeat refused (%s); node credentials or configuration require attention", status.Code(err)),
+				},
+			)
 			return
 		}
 	}

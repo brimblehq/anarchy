@@ -34,7 +34,8 @@ func TestHostHealthPreservesKnownZeroFalseAndInactive(t *testing.T) {
 
 func TestFilesystemHealthKeepsByteCapacityWithoutInodeSupport(t *testing.T) {
 	disk := filesystemHealth("/", "Size Avail Inodes IAvail\n100 0 - -\n")
-	if disk.TotalBytes == nil || *disk.TotalBytes != 100 || disk.AvailableBytes == nil || *disk.AvailableBytes != 0 || disk.TotalInodes != nil || disk.AvailableInodes != nil {
+	if disk.TotalBytes == nil || *disk.TotalBytes != 100 || disk.AvailableBytes == nil || *disk.AvailableBytes != 0 || disk.TotalInodes != nil ||
+		disk.AvailableInodes != nil {
 		t.Fatalf("partially supported filesystem: %v", disk)
 	}
 	for _, output := range []string{"header\n100 101 20 21", "header\n9007199254740992 0 - -", "malformed"} {

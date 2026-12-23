@@ -46,9 +46,17 @@ func (k *addonCluster) Run(_ context.Context, input []byte, args ...string) ([]b
 		if len(k.applied) == 0 {
 			return nil, nil
 		}
-		return []byte(strings.ReplaceAll(string(k.applied), `"kind":"APIService"`, `"kind":"APIService","status":{"conditions":[{"type":"Available","status":"True"}]}`)), nil
+		return []byte(
+			strings.ReplaceAll(string(k.applied), `"kind":"APIService"`, `"kind":"APIService","status":{"conditions":[{"type":"Available","status":"True"}]}`),
+		), nil
 	case strings.HasPrefix(command, "get deployment "):
-		return []byte(fmt.Sprintf(`{"metadata":{"name":%q,"generation":2},"spec":{"template":{"spec":{"containers":[{"image":%q}]}}},"status":{"observedGeneration":2,"replicas":1,"availableReplicas":1,"updatedReplicas":1}}`, k.name, k.image)), nil
+		return []byte(
+			fmt.Sprintf(
+				`{"metadata":{"name":%q,"generation":2},"spec":{"template":{"spec":{"containers":[{"image":%q}]}}},"status":{"observedGeneration":2,"replicas":1,"availableReplicas":1,"updatedReplicas":1}}`,
+				k.name,
+				k.image,
+			),
+		), nil
 	case args[0] == "delete":
 		k.applied = nil
 		return nil, nil

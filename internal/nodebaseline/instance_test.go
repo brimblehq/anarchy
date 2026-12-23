@@ -31,7 +31,13 @@ func hostFixture(t *testing.T) Engine {
 
 func TestCompletionRecordIsBoundToItsInstance(t *testing.T) {
 	e := hostFixture(t)
-	r := Record{Owner: "brimble-node-os-baseline", Version: Version, ConfigHash: strings.Repeat("a", 64), InstanceID: "different-instance", Files: map[string]string{}}
+	r := Record{
+		Owner:      "brimble-node-os-baseline",
+		Version:    Version,
+		ConfigHash: strings.Repeat("a", 64),
+		InstanceID: "different-instance",
+		Files:      map[string]string{},
+	}
 	for i := 0; i < len(files())+2; i++ {
 		r.Files[fmt.Sprintf("file-%d", i)] = strings.Repeat("b", 64)
 	}

@@ -12,9 +12,47 @@ import (
 )
 
 func fixture(now time.Time) Profile {
-	return Profile{Version: 1, GatewayID: "gateway-a", PoolID: "region-pool", Epoch: 1, Revision: 1, ExpiresAt: now.Add(80 * time.Second), Active: true, WAN: "eth0", Router: "203.0.113.1", AliasPrefix: "10.250.0.0/16", ListenPort: 51821, MTU: 1380,
-		Quotas:  []Quota{{ID: "alice", Connections: 100, NewConnectionsPerSecond: 10, PacketsPerSecond: 1000, BytesPerSecond: 100000}, {ID: "bob", Connections: 100, NewConnectionsPerSecond: 10, PacketsPerSecond: 1000, BytesPerSecond: 100000}, {ID: "payments", Tenant: "alice", Connections: 20, NewConnectionsPerSecond: 5, PacketsPerSecond: 100, BytesPerSecond: 10000}},
-		Sources: []Source{{Alias: "10.250.0.10", WorkerKey: testKey(1), Tenant: "alice", Application: "payments", PublicIP: "203.0.113.30", GuestIP: "203.0.113.30", FirstPort: 10000, LastPort: 10999}, {Alias: "10.250.0.11", WorkerKey: testKey(2), Tenant: "alice", PublicIP: "203.0.113.20", GuestIP: "203.0.113.20", FirstPort: 10000, LastPort: 10999}, {Alias: "10.250.0.12", WorkerKey: testKey(3), Tenant: "bob", PublicIP: "203.0.113.20", GuestIP: "203.0.113.20", FirstPort: 11000, LastPort: 11999}}}
+	return Profile{
+		Version:     1,
+		GatewayID:   "gateway-a",
+		PoolID:      "region-pool",
+		Epoch:       1,
+		Revision:    1,
+		ExpiresAt:   now.Add(80 * time.Second),
+		Active:      true,
+		WAN:         "eth0",
+		Router:      "203.0.113.1",
+		AliasPrefix: "10.250.0.0/16",
+		ListenPort:  51821,
+		MTU:         1380,
+		Quotas: []Quota{
+			{ID: "alice", Connections: 100, NewConnectionsPerSecond: 10, PacketsPerSecond: 1000, BytesPerSecond: 100000},
+			{ID: "bob", Connections: 100, NewConnectionsPerSecond: 10, PacketsPerSecond: 1000, BytesPerSecond: 100000},
+			{ID: "payments", Tenant: "alice", Connections: 20, NewConnectionsPerSecond: 5, PacketsPerSecond: 100, BytesPerSecond: 10000},
+		},
+		Sources: []Source{
+			{
+				Alias:       "10.250.0.10",
+				WorkerKey:   testKey(1),
+				Tenant:      "alice",
+				Application: "payments",
+				PublicIP:    "203.0.113.30",
+				GuestIP:     "203.0.113.30",
+				FirstPort:   10000,
+				LastPort:    10999,
+			},
+			{
+				Alias:     "10.250.0.11",
+				WorkerKey: testKey(2),
+				Tenant:    "alice",
+				PublicIP:  "203.0.113.20",
+				GuestIP:   "203.0.113.20",
+				FirstPort: 10000,
+				LastPort:  10999,
+			},
+			{Alias: "10.250.0.12", WorkerKey: testKey(3), Tenant: "bob", PublicIP: "203.0.113.20", GuestIP: "203.0.113.20", FirstPort: 11000, LastPort: 11999},
+		},
+	}
 }
 func testKey(value byte) string {
 	key := make([]byte, 32)
@@ -192,7 +230,9 @@ func TestRenewalPreservesQuotaAndWireGuardState(t *testing.T) {
 		t.Fatal("lease refresh reconfigured datapath")
 	}
 	renewal := commands.inputs[len(commands.inputs)-1]
-	if !strings.HasPrefix(renewal, Close()) || strings.Contains(renewal, "ct count") || strings.Contains(renewal, "limit rate") || !strings.Contains(renewal, "timeout 50000ms") || !strings.Contains(renewal, fmt.Sprintf("meta time >= %d drop", p.ExpiresAt.Unix())) {
+	if !strings.HasPrefix(renewal, Close()) || strings.Contains(renewal, "ct count") || strings.Contains(renewal, "limit rate") ||
+		!strings.Contains(renewal, "timeout 50000ms") ||
+		!strings.Contains(renewal, fmt.Sprintf("meta time >= %d drop", p.ExpiresAt.Unix())) {
 		t.Fatalf("unsafe renewal: %s", renewal)
 	}
 }

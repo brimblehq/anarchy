@@ -178,7 +178,8 @@ func (m *Manager) Apply(ctx context.Context, p Profile) (resultErr error) {
 	digest := p.Digest()
 	unchanged := false
 	if state != nil {
-		if state.Topology != p.topology() || p.Epoch < state.Epoch || (p.Epoch == state.Epoch && p.Revision < state.Revision) || now.Before(state.ObservedAt.Add(-time.Second)) {
+		if state.Topology != p.topology() || p.Epoch < state.Epoch || (p.Epoch == state.Epoch && p.Revision < state.Revision) ||
+			now.Before(state.ObservedAt.Add(-time.Second)) {
 			return errors.New("stale gateway generation, topology change or clock rollback")
 		}
 		if p.Epoch == state.Epoch && p.Revision == state.Revision && digest != state.Digest {

@@ -211,7 +211,8 @@ func TestApplyInstallsWireGuardToolsWhenMissing(t *testing.T) {
 		t.Fatalf("only the missing package should be installed:\n%s", joined)
 	}
 	m = &machine{}
-	if err := newManager(t, m, &agent{}).Apply(context.Background(), config()); err == nil || !strings.Contains(err.Error(), "wireguard-tools and iptables not installed") {
+	if err := newManager(t, m, &agent{}).Apply(context.Background(), config()); err == nil ||
+		!strings.Contains(err.Error(), "wireguard-tools and iptables not installed") {
 		t.Fatalf("missing tools without apt: %v", err)
 	}
 }

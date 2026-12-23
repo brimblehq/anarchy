@@ -80,7 +80,25 @@ func setup(t *testing.T) *fixture {
 	}
 	h := &fakeHost{}
 	a := &fakeAuthorizer{}
-	return &fixture{e: Executor{Disk: Disk{Root: t.TempDir()}, Host: h, Authorizer: a, Identity: key, MachineID: "machine", BootID: "boot", Now: func() time.Time { return time.Now() }}, h: h, a: a, in: &pb.RecoveryInput{Install: &nodepb.InstallPlan{ClusterId: "cluster", Role: "server-init"}, PlanHash: strings.Repeat("a", 64), CaSha256: strings.Repeat("b", 64), Mode: "snapshot"}}
+	return &fixture{
+		e: Executor{
+			Disk:       Disk{Root: t.TempDir()},
+			Host:       h,
+			Authorizer: a,
+			Identity:   key,
+			MachineID:  "machine",
+			BootID:     "boot",
+			Now:        func() time.Time { return time.Now() },
+		},
+		h: h,
+		a: a,
+		in: &pb.RecoveryInput{
+			Install:  &nodepb.InstallPlan{ClusterId: "cluster", Role: "server-init"},
+			PlanHash: strings.Repeat("a", 64),
+			CaSha256: strings.Repeat("b", 64),
+			Mode:     "snapshot",
+		},
+	}
 }
 func (f *fixture) task(t *testing.T, action string) *pb.RecoveryTask {
 	t.Helper()
@@ -101,7 +119,19 @@ func (f *fixture) task(t *testing.T, action string) *pb.RecoveryTask {
 	if err = w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return &pb.RecoveryTask{TaskId: Hash([]byte(action + time.Unix(int64(f.seq), 0).String())), OperationId: strings.Repeat("1", 24), Generation: 2, ClusterId: "cluster", MachineId: "machine", Sequence: f.seq, Action: action, InputSha256: Hash(data), EncryptedInput: ciphertext.Bytes(), DeadlineUnix: time.Now().Add(time.Minute).Unix(), BootId: f.e.BootID}
+	return &pb.RecoveryTask{
+		TaskId:         Hash([]byte(action + time.Unix(int64(f.seq), 0).String())),
+		OperationId:    strings.Repeat("1", 24),
+		Generation:     2,
+		ClusterId:      "cluster",
+		MachineId:      "machine",
+		Sequence:       f.seq,
+		Action:         action,
+		InputSha256:    Hash(data),
+		EncryptedInput: ciphertext.Bytes(),
+		DeadlineUnix:   time.Now().Add(time.Minute).Unix(),
+		BootId:         f.e.BootID,
+	}
 }
 func (f *fixture) run(t *testing.T, action string) *pb.RecoveryTask {
 	t.Helper()

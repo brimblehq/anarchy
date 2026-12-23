@@ -25,7 +25,15 @@ func TestJudgeGatewayProbe(t *testing.T) {
 			report := Report{Health: "healthy"}
 			fallBack := judgeGatewayProbe(&report, assigned, test.observed, test.probeErr)
 			if report.Health != test.wantHealth || report.ObservedIP != test.wantObserved || fallBack != test.wantFallBack {
-				t.Fatalf("got health %q observed %q fallBack %v, want %q %q %v", report.Health, report.ObservedIP, fallBack, test.wantHealth, test.wantObserved, test.wantFallBack)
+				t.Fatalf(
+					"got health %q observed %q fallBack %v, want %q %q %v",
+					report.Health,
+					report.ObservedIP,
+					fallBack,
+					test.wantHealth,
+					test.wantObserved,
+					test.wantFallBack,
+				)
 			}
 			if test.wantHealth == "degraded" && report.Detail == "" {
 				t.Fatal("degraded report has no detail")

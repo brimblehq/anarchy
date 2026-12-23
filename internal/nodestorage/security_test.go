@@ -49,7 +49,8 @@ func TestNodeCredentialAndRBACSeparation(t *testing.T) {
 	if err := json.Unmarshal(data, &base); err != nil {
 		t.Fatal(err)
 	}
-	if len(base.Items) != 3 || base.Items[1].Metadata.Name != ClassSecret+"-node" || base.Items[1].Data["NOBUS_API_KEY"] == base.Items[2].Data["NOBUS_API_KEY"] {
+	if len(base.Items) != 3 || base.Items[1].Metadata.Name != ClassSecret+"-node" ||
+		base.Items[1].Data["NOBUS_API_KEY"] == base.Items[2].Data["NOBUS_API_KEY"] {
 		t.Fatal("credential separation lost")
 	}
 	for _, resource := range []string{"pods", "persistentvolumeclaims", "persistentvolumeclaims/status", "volumesnapshots", "volumesnapshots/status", "volumesnapshotcontents", "volumesnapshotcontents/status", "volumesnapshotclasses"} {
@@ -86,7 +87,10 @@ func snapshotPlan() *nodepb.InstallPlan {
 	p := storagePlan()
 	p.Storage.SnapshotsEnabled = true
 	for _, name := range []string{"storage-snapshotter", "storage-snapshot-controller"} {
-		p.Components = append(p.Components, &nodepb.Component{Name: name, Version: "8.0.1", Image: "registry.k8s.io/sig-storage/" + name + ":v8.0.1@sha256:" + strings.Repeat("a", 64)})
+		p.Components = append(
+			p.Components,
+			&nodepb.Component{Name: name, Version: "8.0.1", Image: "registry.k8s.io/sig-storage/" + name + ":v8.0.1@sha256:" + strings.Repeat("a", 64)},
+		)
 	}
 	return p
 }
@@ -201,7 +205,13 @@ func TestExistingSnapshotDefinitionsArePreserved(t *testing.T) {
 		p := snapshotPlan()
 		k := fixture(t, p)
 		for _, name := range []string{"volumesnapshotclasses", "volumesnapshotcontents", "volumesnapshots"} {
-			k.definitions = append(k.definitions, object{"metadata": object{"name": name + ".snapshot.storage.k8s.io"}, "spec": object{"versions": []object{{"name": "v1", "served": compatible}}}})
+			k.definitions = append(
+				k.definitions,
+				object{
+					"metadata": object{"name": name + ".snapshot.storage.k8s.io"},
+					"spec":     object{"versions": []object{{"name": "v1", "served": compatible}}},
+				},
+			)
 		}
 		_, err := (Manager{Kubectl: k}).Apply(context.Background(), p)
 		if compatible {

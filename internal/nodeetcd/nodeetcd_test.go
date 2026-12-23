@@ -160,7 +160,12 @@ func TestDoRejectsAnInvalidTaskID(t *testing.T) {
 }
 
 func TestDoReportsADefragFailure(t *testing.T) {
-	commands := &script{status: []string{followerStatus, followerStatus}, clusterHealth: allHealthy, localHealth: allHealthy, defragErr: errors.New("context deadline exceeded")}
+	commands := &script{
+		status:        []string{followerStatus, followerStatus},
+		clusterHealth: allHealthy,
+		localHealth:   allHealthy,
+		defragErr:     errors.New("context deadline exceeded"),
+	}
 	result := Maintainer{Commands: commands}.Do(context.Background(), task(false))
 	if result.GetStatus() != "failed" || !strings.Contains(result.GetDetail(), "context deadline exceeded") || result.GetDbSizeAfterBytes() != 1<<30 {
 		t.Fatalf("unexpected result: %+v", result)

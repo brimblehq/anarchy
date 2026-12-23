@@ -29,7 +29,9 @@ func newNodeUninstallCmd() *cobra.Command {
 				return fmt.Errorf("node uninstall must run as root on Linux")
 			}
 			if !yes && !dryRun {
-				return fmt.Errorf("this deletes all cluster data on this machine, including local volumes: run again with --yes, or --dry-run to see what it does")
+				return fmt.Errorf(
+					"this deletes all cluster data on this machine, including local volumes: run again with --yes, or --dry-run to see what it does",
+				)
 			}
 			remover := nodeuninstall.Remover{
 				Commands: nodeinstall.LocalRunner{},

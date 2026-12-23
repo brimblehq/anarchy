@@ -122,7 +122,10 @@ func (m Manager) ensureJump(ctx context.Context, tables string, rule ...string) 
 func loadBalancerRules(sources []string) []byte {
 	lines := []string{"*filter", ":" + LoadBalancerChain + " - [0:0]", "-F " + LoadBalancerChain}
 	for _, source := range sources {
-		lines = append(lines, fmt.Sprintf("-A %s -s %s -j ACCEPT", LoadBalancerChain, netip.PrefixFrom(netip.MustParseAddr(source), netip.MustParseAddr(source).BitLen())))
+		lines = append(
+			lines,
+			fmt.Sprintf("-A %s -s %s -j ACCEPT", LoadBalancerChain, netip.PrefixFrom(netip.MustParseAddr(source), netip.MustParseAddr(source).BitLen())),
+		)
 	}
 	lines = append(lines, "-A "+LoadBalancerChain+" -j DROP", "COMMIT", "")
 	return []byte(strings.Join(lines, "\n"))
@@ -176,7 +179,10 @@ func firewallRulesWithPeers(ports []*nodepb.PortRange, peers []*nodepb.PeerRule,
 	for _, peer := range peers {
 		source := netip.PrefixFrom(netip.MustParseAddr(peer.GetSource()), 32)
 		for _, allowed := range peer.GetPorts() {
-			lines = append(lines, fmt.Sprintf("-A %s -s %s -p %s --dport %d:%d -j ACCEPT", Chain, source, allowed.GetProtocol(), allowed.GetFirst(), allowed.GetLast()))
+			lines = append(
+				lines,
+				fmt.Sprintf("-A %s -s %s -p %s --dport %d:%d -j ACCEPT", Chain, source, allowed.GetProtocol(), allowed.GetFirst(), allowed.GetLast()),
+			)
 		}
 		lines = append(lines, fmt.Sprintf("-A %s -s %s -j DROP", Chain, source))
 	}

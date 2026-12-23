@@ -102,7 +102,8 @@ func (s Snapshot) Validate() error {
 				return errors.New("invalid per-worker application source binding")
 			}
 		}
-		if !name.MatchString(a.ID) || len(a.ID) > 42 || !name.MatchString(a.Namespace) || !validLabels(a.MatchLabels) || !validLabels(a.GatewayLabels) || ids[a.ID] {
+		if !name.MatchString(a.ID) || len(a.ID) > 42 || !name.MatchString(a.Namespace) || !validLabels(a.MatchLabels) || !validLabels(a.GatewayLabels) ||
+			ids[a.ID] {
 			return errors.New("invalid or duplicate assignment identity/selector")
 		}
 		for k := range a.MatchLabels {
@@ -188,9 +189,40 @@ func (s Snapshot) Find(id string) *Assignment {
 // accepted limitation, not per-packet no-fallback enforcement.
 func (a Assignment) Policy() ([]byte, error) {
 	labels := map[string]string{AssignmentLabel: a.ID, "io.kubernetes.pod.namespace": a.Namespace}
-	return json.Marshal(map[string]any{"apiVersion": "cilium.io/v2", "kind": "CiliumEgressGatewayPolicy", "metadata": map[string]any{"name": "brimble-app-" + a.ID, "labels": map[string]string{"app.kubernetes.io/managed-by": "brimble"}}, "spec": map[string]any{"selectors": []any{map[string]any{"podSelector": map[string]any{"matchLabels": labels}}}, "destinationCIDRs": []string{"0.0.0.0/0"}, "excludedCIDRs": a.ExcludedCIDRs, "egressGateway": map[string]any{"nodeSelector": map[string]any{"matchLabels": a.GatewayLabels}, "egressIP": a.EgressIP}}})
+	return json.Marshal(
+		map[string]any{
+			"apiVersion": "cilium.io/v2",
+			"kind":       "CiliumEgressGatewayPolicy",
+			"metadata":   map[string]any{"name": "brimble-app-" + a.ID, "labels": map[string]string{"app.kubernetes.io/managed-by": "brimble"}},
+			"spec": map[string]any{
+				"selectors":        []any{map[string]any{"podSelector": map[string]any{"matchLabels": labels}}},
+				"destinationCIDRs": []string{"0.0.0.0/0"},
+				"excludedCIDRs":    a.ExcludedCIDRs,
+				"egressGateway":    map[string]any{"nodeSelector": map[string]any{"matchLabels": a.GatewayLabels}, "egressIP": a.EgressIP},
+			},
+		},
+	)
 }
 
 func (s Snapshot) Guard(a Assignment) map[string]any {
-	return map[string]any{"name": GuardName, "image": s.GuardImage, "imagePullPolicy": "IfNotPresent", "terminationMessagePolicy": "FallbackToLogsOnError", "command": []string{"/usr/local/bin/brimble", "node", "egress", "app-check"}, "args": []string{"--observer", s.ObserverURL, "--expected-ip", a.PublicIP, "--timeout", "120s"}, "securityContext": map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "runAsNonRoot": true, "runAsUser": 65532, "capabilities": map[string]any{"drop": []string{"ALL"}}, "seccompProfile": map[string]any{"type": "RuntimeDefault"}}, "resources": map[string]any{"requests": map[string]string{"cpu": "10m", "memory": "16Mi"}, "limits": map[string]string{"cpu": "100m", "memory": "64Mi"}}}
+	return map[string]any{
+		"name":                     GuardName,
+		"image":                    s.GuardImage,
+		"imagePullPolicy":          "IfNotPresent",
+		"terminationMessagePolicy": "FallbackToLogsOnError",
+		"command":                  []string{"/usr/local/bin/brimble", "node", "egress", "app-check"},
+		"args":                     []string{"--observer", s.ObserverURL, "--expected-ip", a.PublicIP, "--timeout", "120s"},
+		"securityContext": map[string]any{
+			"allowPrivilegeEscalation": false,
+			"readOnlyRootFilesystem":   true,
+			"runAsNonRoot":             true,
+			"runAsUser":                65532,
+			"capabilities":             map[string]any{"drop": []string{"ALL"}},
+			"seccompProfile":           map[string]any{"type": "RuntimeDefault"},
+		},
+		"resources": map[string]any{
+			"requests": map[string]string{"cpu": "10m", "memory": "16Mi"},
+			"limits":   map[string]string{"cpu": "100m", "memory": "64Mi"},
+		},
+	}
 }

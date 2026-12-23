@@ -88,7 +88,8 @@ func TestRulesBlockOnlyWhatThePlanSays(t *testing.T) {
 		t.Fatal("DNS rule only allows")
 	}
 	allow, _ := json.Marshal(dns["egress"])
-	if !strings.Contains(string(allow), `"k8s-app":"kube-dns"`) || !strings.Contains(string(allow), `"protocol":"UDP"`) || !strings.Contains(string(allow), `"protocol":"TCP"`) {
+	if !strings.Contains(string(allow), `"k8s-app":"kube-dns"`) || !strings.Contains(string(allow), `"protocol":"UDP"`) ||
+		!strings.Contains(string(allow), `"protocol":"TCP"`) {
 		t.Fatalf("dns rule %s", allow)
 	}
 }

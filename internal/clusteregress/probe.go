@@ -27,7 +27,8 @@ func ProbeSource(ctx context.Context, data []byte) error {
 		return errors.New("invalid signed observer endpoint")
 	}
 	raw, err := url.Parse(job.ObserverURL)
-	if err != nil || raw.Scheme != "https" || raw.Host != u.Host || raw.Path != "/egress/source" || raw.User != nil || raw.RawQuery != "" || raw.Fragment != "" {
+	if err != nil || raw.Scheme != "https" || raw.Host != u.Host || raw.Path != "/egress/source" || raw.User != nil || raw.RawQuery != "" ||
+		raw.Fragment != "" {
 		return errors.New("invalid raw observer endpoint")
 	}
 	if ip, err := netip.ParseAddr(job.ExpectedIP); err != nil || !ip.Is4() {

@@ -29,21 +29,38 @@ func newNodeCmd() *cobra.Command {
 			if timeout <= 0 {
 				return fmt.Errorf("--install-timeout must be positive")
 			}
-			conn, err := nodecomponents.ConnectFile(address, tokenFile, caFile, func(format string, args ...any) { fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...) })
+			conn, err := nodecomponents.ConnectFile(
+				address,
+				tokenFile,
+				caFile,
+				func(format string, args ...any) { fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...) },
+			)
 			if err != nil {
 				return err
 			}
 			defer func() { _ = conn.Close() }()
-			worker := nodecomponents.Worker{Agent: nodepb.NewNodeAgentClient(conn), Components: nodecomponents.Manager{Kubectl: nodecomponents.LocalKubectl{K3s: k3s, Kubeconfig: kubeconfig}}, Once: once, InstallTimeout: timeout,
+			worker := nodecomponents.Worker{
+				Agent:          nodepb.NewNodeAgentClient(conn),
+				Components:     nodecomponents.Manager{Kubectl: nodecomponents.LocalKubectl{K3s: k3s, Kubeconfig: kubeconfig}},
+				Once:           once,
+				InstallTimeout: timeout,
 				OnStatus: func(results []*nodepb.ComponentStatus) {
 					if flagOutput == "json" {
 						_ = json.NewEncoder(cmd.OutOrStdout()).Encode(results)
 						return
 					}
 					for _, result := range results {
-						fmt.Fprintf(cmd.OutOrStdout(), "%s version=%s ready=%t: %s\n", result.GetName(), result.GetVersion(), result.GetReady(), result.GetDetail())
+						fmt.Fprintf(
+							cmd.OutOrStdout(),
+							"%s version=%s ready=%t: %s\n",
+							result.GetName(),
+							result.GetVersion(),
+							result.GetReady(),
+							result.GetDetail(),
+						)
 					}
-				}}
+				},
+			}
 			return worker.Run(cmd.Context())
 		}}
 	components.PersistentFlags().StringVar(&k3s, "k3s", "/usr/local/bin/k3s", "Installed k3s binary")
@@ -54,9 +71,14 @@ func newNodeCmd() *cobra.Command {
 	components.Flags().BoolVar(&once, "once", false, "Report one result and exit instead of observing continuously")
 	components.Flags().DurationVar(&timeout, "install-timeout", 5*time.Minute, "Maximum time for a component installation")
 	var drainNode string
-	drain := &cobra.Command{Use: "check-drain", Short: "Refuse a drain without Ready DNS on another node", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		return (nodecomponents.Manager{Kubectl: nodecomponents.LocalKubectl{K3s: k3s, Kubeconfig: kubeconfig}}).CheckDrain(cmd.Context(), drainNode)
-	}}
+	drain := &cobra.Command{
+		Use:   "check-drain",
+		Short: "Refuse a drain without Ready DNS on another node",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return (nodecomponents.Manager{Kubectl: nodecomponents.LocalKubectl{K3s: k3s, Kubeconfig: kubeconfig}}).CheckDrain(cmd.Context(), drainNode)
+		},
+	}
 	drain.Flags().StringVar(&drainNode, "node", "", "Node about to be drained")
 	components.AddCommand(drain)
 	node.AddCommand(components)

@@ -16,7 +16,11 @@ import (
 
 type reporterResponses []codes.Code
 
-func (a *reporterResponses) ReportLoadBalancerServices(_ context.Context, snapshot *nodepb.LoadBalancerServiceSnapshot, _ ...grpc.CallOption) (*nodepb.LoadBalancerServiceReceipt, error) {
+func (a *reporterResponses) ReportLoadBalancerServices(
+	_ context.Context,
+	snapshot *nodepb.LoadBalancerServiceSnapshot,
+	_ ...grpc.CallOption,
+) (*nodepb.LoadBalancerServiceReceipt, error) {
 	if len(*a) == 0 {
 		return nil, fmt.Errorf("unexpected inventory report")
 	}
@@ -76,7 +80,8 @@ func TestReadSnapshotFiltersAndFollowsContinuation(t *testing.T) {
 		t.Fatalf("snapshot=%v err=%v", snapshot, err)
 	}
 	service := snapshot.Services[0]
-	if service.GetUid() != "one" || service.GetGeneration() != 2 || service.GetExternalTrafficPolicy() != "Local" || service.GetPorts()[0].GetNodePort() != 30443 {
+	if service.GetUid() != "one" || service.GetGeneration() != 2 || service.GetExternalTrafficPolicy() != "Local" ||
+		service.GetPorts()[0].GetNodePort() != 30443 {
 		t.Fatalf("service fields lost: %v", service)
 	}
 	if service.GetCreatedUnix() != 1796119200 {

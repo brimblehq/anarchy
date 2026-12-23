@@ -56,7 +56,9 @@ func (k *networkSimulator) Run(_ context.Context, input []byte, args ...string) 
 		if k.mode == "single-node" {
 			return []byte(`{"items":[{"metadata":{"name":"worker-1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`), nil
 		}
-		return []byte(`{"items":[{"metadata":{"name":"worker-1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"cp-1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`), nil
+		return []byte(
+			`{"items":[{"metadata":{"name":"worker-1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"cp-1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`,
+		), nil
 	}
 	if strings.HasPrefix(key, "get pod server") {
 		return []byte(`{"status":{"podIP":"fd00::1"}}`), nil

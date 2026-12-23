@@ -76,7 +76,12 @@ func (i Installer) peerRuleDrops(ctx context.Context) ([]*nodepb.PeerRuleDrops, 
 func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	health := &nodepb.Health{Host: i.HostHealth(ctx), ReadinessUnknown: true, AgentVersion: nodeagent.ConfirmedVersion(i.AgentVersion), Capabilities: i.Capabilities}
+	health := &nodepb.Health{
+		Host:             i.HostHealth(ctx),
+		ReadinessUnknown: true,
+		AgentVersion:     nodeagent.ConfirmedVersion(i.AgentVersion),
+		Capabilities:     i.Capabilities,
+	}
 	var configHash string
 	if configData, e := os.ReadFile(i.Files.Path(ConfigPath)); e == nil {
 		var config map[string]any
@@ -156,7 +161,12 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 		health.CaCertificate = string(ca)
 	}
 	health.DeprecatedApis = deprecatedAPIs(func() ([]byte, error) { return kubectl("get", "--raw", "/metrics") }, time.Now())
-	base := []string{"--endpoints=https://127.0.0.1:2379", "--cacert=" + i.Files.Path("/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt"), "--cert=" + i.Files.Path("/var/lib/rancher/k3s/server/tls/etcd/client.crt"), "--key=" + i.Files.Path("/var/lib/rancher/k3s/server/tls/etcd/client.key")}
+	base := []string{
+		"--endpoints=https://127.0.0.1:2379",
+		"--cacert=" + i.Files.Path("/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt"),
+		"--cert=" + i.Files.Path("/var/lib/rancher/k3s/server/tls/etcd/client.crt"),
+		"--key=" + i.Files.Path("/var/lib/rancher/k3s/server/tls/etcd/client.key"),
+	}
 	membersData, err := i.Commands.Run(ctx, nil, i.Files.Path("/usr/local/bin/brimble-etcdctl"), append(base, "member", "list", "-w", "json")...)
 	if err != nil {
 		return health, nil

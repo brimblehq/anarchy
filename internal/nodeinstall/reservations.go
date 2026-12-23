@@ -48,7 +48,10 @@ func reservations(probe Probe, p *nodepb.InstallPlan) (*nodepb.NodeResources, er
 func reservationArgs(r *nodepb.NodeResources) []string {
 	return []string{fmt.Sprintf("kube-reserved=cpu=%dm,memory=%dMi", r.KubeCpuMillis, r.KubeMemoryMib),
 		fmt.Sprintf("system-reserved=cpu=%dm,memory=%dMi", r.SystemCpuMillis, r.SystemMemoryMib),
-		fmt.Sprintf("eviction-hard=memory.available<%dMi,nodefs.available<10%%,nodefs.inodesFree<5%%,imagefs.available<15%%,imagefs.inodesFree<5%%", r.EvictionMemoryMib),
+		fmt.Sprintf(
+			"eviction-hard=memory.available<%dMi,nodefs.available<10%%,nodefs.inodesFree<5%%,imagefs.available<15%%,imagefs.inodesFree<5%%",
+			r.EvictionMemoryMib,
+		),
 		"enforce-node-allocatable=pods"}
 }
 func observedResources(probe Probe, config map[string]any) *nodepb.NodeResources {
@@ -81,7 +84,9 @@ func (i Installer) ApplyReservations(ctx context.Context, p *nodepb.InstallPlan)
 		return err
 	}
 	var record installation
-	if json.Unmarshal(raw, &record) != nil || record.Owner != "brimble-node-installer-v1" || record.NodeName != p.GetNodeName() || record.ClusterID != p.GetClusterId() || record.Role != i.Options.Role {
+	if json.Unmarshal(raw, &record) != nil || record.Owner != "brimble-node-installer-v1" || record.NodeName != p.GetNodeName() ||
+		record.ClusterID != p.GetClusterId() ||
+		record.Role != i.Options.Role {
 		return fmt.Errorf("reservation assignment does not match installation")
 	}
 	r, err := reservations(i.Probe, p)
@@ -97,7 +102,8 @@ func (i Installer) ApplyReservations(ctx context.Context, p *nodepb.InstallPlan)
 		return fmt.Errorf("invalid installed config")
 	}
 	old := observedResources(i.Probe, config)
-	if old == nil || old.KubeCpuMillis+old.SystemCpuMillis > r.KubeCpuMillis+r.SystemCpuMillis || old.KubeMemoryMib+old.SystemMemoryMib > r.KubeMemoryMib+r.SystemMemoryMib {
+	if old == nil || old.KubeCpuMillis+old.SystemCpuMillis > r.KubeCpuMillis+r.SystemCpuMillis ||
+		old.KubeMemoryMib+old.SystemMemoryMib > r.KubeMemoryMib+r.SystemMemoryMib {
 		return fmt.Errorf("cannot reduce existing reservations")
 	}
 	args := reservationArgs(r)

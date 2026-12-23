@@ -370,7 +370,14 @@ func render(private *ecdh.PrivateKey, config *nodepb.NetworkConfig) []byte {
 	var out strings.Builder
 	fmt.Fprintf(&out, "[Interface]\nPrivateKey = %s\nListenPort = %d\n", base64.StdEncoding.EncodeToString(private.Bytes()), config.GetListenPort())
 	for _, peer := range config.GetPeers() {
-		fmt.Fprintf(&out, "\n[Peer]\nPublicKey = %s\nEndpoint = %s\nAllowedIPs = %s\nPersistentKeepalive = %d\n", peer.GetPublicKey(), peer.GetEndpoint(), strings.Join(peer.GetAllowedIps(), ", "), keepaliveSecs)
+		fmt.Fprintf(
+			&out,
+			"\n[Peer]\nPublicKey = %s\nEndpoint = %s\nAllowedIPs = %s\nPersistentKeepalive = %d\n",
+			peer.GetPublicKey(),
+			peer.GetEndpoint(),
+			strings.Join(peer.GetAllowedIps(), ", "),
+			keepaliveSecs,
+		)
 	}
 	return []byte(out.String())
 }

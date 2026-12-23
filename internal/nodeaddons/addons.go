@@ -89,7 +89,8 @@ func validate(plan *nodepb.InstallPlan) (selection, error) {
 			}
 		}
 	}
-	if s.has(Ingress) && strings.TrimPrefix(s.components[IngressCRDChart].GetVersion(), "v") != strings.TrimPrefix(s.components[IngressChart].GetVersion(), "v") {
+	if s.has(Ingress) &&
+		strings.TrimPrefix(s.components[IngressCRDChart].GetVersion(), "v") != strings.TrimPrefix(s.components[IngressChart].GetVersion(), "v") {
 		return selection{}, fmt.Errorf("ingress chart and CRD chart versions differ")
 	}
 	if s.has(CertManager) {
@@ -158,7 +159,12 @@ func ValidateRemoval(plan *nodepb.InstallPlan, names []string) (map[string]bool,
 }
 
 func ownership(cluster, addon string) map[string]string {
-	return map[string]string{"app.kubernetes.io/managed-by": "brimble", "brimble.app/cluster": cluster, "brimble.app/component": "addon", "brimble.app/addon": addon}
+	return map[string]string{
+		"app.kubernetes.io/managed-by": "brimble",
+		"brimble.app/cluster":          cluster,
+		"brimble.app/component":        "addon",
+		"brimble.app/addon":            addon,
+	}
 }
 
 func ownerSelector(cluster, addon string) string {

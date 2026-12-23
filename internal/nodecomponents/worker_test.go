@@ -41,7 +41,11 @@ func rpcClient(t *testing.T, server *agentSimulator) nodepb.NodeAgentClient {
 	rpc := grpc.NewServer()
 	nodepb.RegisterNodeAgentServer(rpc, server)
 	go func() { _ = rpc.Serve(listener) }()
-	connection, err := grpc.NewClient("passthrough:///memory", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }))
+	connection, err := grpc.NewClient(
+		"passthrough:///memory",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}

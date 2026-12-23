@@ -327,7 +327,8 @@ func (m Manager) ingressCRDs(ctx context.Context) (bool, string, error) {
 	if err := json.Unmarshal(data, &crd); err != nil {
 		return false, "", fmt.Errorf("invalid ingress CRD observation: %w", err)
 	}
-	if crd.Metadata.Annotations["meta.helm.sh/release-name"] != ingressCRDRelease || crd.Metadata.Annotations["meta.helm.sh/release-namespace"] != ingressNamespace {
+	if crd.Metadata.Annotations["meta.helm.sh/release-name"] != ingressCRDRelease ||
+		crd.Metadata.Annotations["meta.helm.sh/release-namespace"] != ingressNamespace {
 		return false, "Traefik CRDs exist but were installed by something else; remove them or keep your own ingress controller", nil
 	}
 	for _, c := range crd.Status.Conditions {
@@ -458,7 +459,18 @@ func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*node
 		}
 		image := s.components[IngressImage]
 		w, ok := byName[ingressName]
-		controller := crdsReady && workloadReady(w, ok, chartLabel("traefik", s.components[IngressChart].GetVersion()), image.GetImage(), ingressInstance, "app.kubernetes.io/name", ingressName, pods, nodes)
+		controller := crdsReady &&
+			workloadReady(
+				w,
+				ok,
+				chartLabel("traefik", s.components[IngressChart].GetVersion()),
+				image.GetImage(),
+				ingressInstance,
+				"app.kubernetes.io/name",
+				ingressName,
+				pods,
+				nodes,
+			)
 		running := "Traefik is ready"
 		if address := m.ingressAddress(ctx); address != "" {
 			running += " at " + address
@@ -484,13 +496,37 @@ func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*node
 		}
 		chartReady := state.ready() && issuers
 		if results[CertManagerChart] == nil {
-			results[CertManagerChart] = status(s.components[CertManagerChart], chartReady,
-				"cert-manager is ready with ClusterIssuers "+IssuerProduction+" and "+IssuerStaging, "cert-manager workloads or its ClusterIssuers are missing or not ready")
+			results[CertManagerChart] = status(
+				s.components[CertManagerChart],
+				chartReady,
+				"cert-manager is ready with ClusterIssuers "+IssuerProduction+" and "+IssuerStaging,
+				"cert-manager workloads or its ClusterIssuers are missing or not ready",
+			)
 		}
-		results[CertManagerController] = status(s.components[CertManagerController], state.controller, "the pinned controller is running", "the cert-manager controller is missing, stale or not ready")
-		results[CertManagerWebhook] = status(s.components[CertManagerWebhook], state.webhook, "the pinned webhook is running", "the cert-manager webhook is missing, stale or not ready")
-		results[CertManagerCAInjector] = status(s.components[CertManagerCAInjector], state.cainjector, "the pinned CA injector is running", "the cert-manager CA injector is missing, stale or not ready")
-		results[CertManagerACMESolver] = status(s.components[CertManagerACMESolver], state.solver, "the controller uses the pinned HTTP-01 solver image", "the controller is not configured with the pinned solver image")
+		results[CertManagerController] = status(
+			s.components[CertManagerController],
+			state.controller,
+			"the pinned controller is running",
+			"the cert-manager controller is missing, stale or not ready",
+		)
+		results[CertManagerWebhook] = status(
+			s.components[CertManagerWebhook],
+			state.webhook,
+			"the pinned webhook is running",
+			"the cert-manager webhook is missing, stale or not ready",
+		)
+		results[CertManagerCAInjector] = status(
+			s.components[CertManagerCAInjector],
+			state.cainjector,
+			"the pinned CA injector is running",
+			"the cert-manager CA injector is missing, stale or not ready",
+		)
+		results[CertManagerACMESolver] = status(
+			s.components[CertManagerACMESolver],
+			state.solver,
+			"the controller uses the pinned HTTP-01 solver image",
+			"the controller is not configured with the pinned solver image",
+		)
 	}
 	for _, addon := range sortedAddons(s.addons) {
 		if !optional(addon) {

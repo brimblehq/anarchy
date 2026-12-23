@@ -29,7 +29,16 @@ func Register(ctx context.Context, client Registrar, host Probe, options Options
 	_, arch, _, _ := host.Platform()
 	name, _ := host.Run(ctx, "hostname")
 	name = strings.ToLower(strings.TrimSpace(name))
-	request := &nodepb.RegisterRequest{PoolManagementSupported: true, NodeName: name, Arch: arch, CliVersion: cliVersion, Preflight: &nodepb.Preflight{Passed: result.Passed(), Failures: result.Failures()}, WireguardPublicKey: options.WireGuardPublicKey, WireguardEndpoint: options.WireGuardEndpoint, RotateToken: replaceToken != nil}
+	request := &nodepb.RegisterRequest{
+		PoolManagementSupported: true,
+		NodeName:                name,
+		Arch:                    arch,
+		CliVersion:              cliVersion,
+		Preflight:               &nodepb.Preflight{Passed: result.Passed(), Failures: result.Failures()},
+		WireguardPublicKey:      options.WireGuardPublicKey,
+		WireguardEndpoint:       options.WireGuardEndpoint,
+		RotateToken:             replaceToken != nil,
+	}
 	var retry nodebackoff.Policy
 	for {
 		callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)

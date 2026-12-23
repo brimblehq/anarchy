@@ -36,7 +36,8 @@ type workload struct {
 }
 
 func (w workload) ready(hash string, images map[string]string, names map[string]string) bool {
-	if w.Metadata.Generation < 1 || w.Status.ObservedGeneration < w.Metadata.Generation || w.Spec.Template.Metadata.Annotations["brimble.app/storage-config"] != hash {
+	if w.Metadata.Generation < 1 || w.Status.ObservedGeneration < w.Metadata.Generation ||
+		w.Spec.Template.Metadata.Annotations["brimble.app/storage-config"] != hash {
 		return false
 	}
 	if len(w.Spec.Template.Spec.Containers) != len(names) {
@@ -53,10 +54,17 @@ func (w workload) ready(hash string, images map[string]string, names map[string]
 	if w.Kind == "DaemonSet" {
 		return w.Status.Desired > 0 && w.Status.Updated == w.Status.Desired && w.Status.Ready == w.Status.Desired
 	}
-	return w.Kind == "Deployment" && w.Spec.Replicas > 0 && w.Status.UpdatedReplicas == w.Spec.Replicas && w.Status.AvailableReplicas == w.Spec.Replicas && w.Status.Replicas == w.Spec.Replicas
+	return w.Kind == "Deployment" && w.Spec.Replicas > 0 && w.Status.UpdatedReplicas == w.Spec.Replicas && w.Status.AvailableReplicas == w.Spec.Replicas &&
+		w.Status.Replicas == w.Spec.Replicas
 }
 
-var controllerContainers = map[string]string{"driver": "storage-controller", "provisioner": "storage-provisioner", "attacher": "storage-attacher", "resizer": "storage-resizer", "liveness": "storage-liveness"}
+var controllerContainers = map[string]string{
+	"driver":      "storage-controller",
+	"provisioner": "storage-provisioner",
+	"attacher":    "storage-attacher",
+	"resizer":     "storage-resizer",
+	"liveness":    "storage-liveness",
+}
 var nodeContainers = map[string]string{"driver": "storage-node", "registrar": "storage-registrar", "liveness": "storage-liveness"}
 
 func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb.ComponentStatus, error) {
@@ -131,7 +139,10 @@ func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*node
 				detail += "; PVC expansion enabled"
 			}
 		}
-		results = append(results, &nodepb.ComponentStatus{Name: component.GetName(), Version: component.GetVersion(), Image: component.GetImage(), Ready: ready, Detail: detail})
+		results = append(
+			results,
+			&nodepb.ComponentStatus{Name: component.GetName(), Version: component.GetVersion(), Image: component.GetImage(), Ready: ready, Detail: detail},
+		)
 	}
 	return results, nil
 }
@@ -156,7 +167,10 @@ func (m Manager) classReady(ctx context.Context, plan *nodepb.InstallPlan) (bool
 		if class.Metadata.Name != plan.GetStorage().GetStorageClass() {
 			continue
 		}
-		if class.Provisioner != plan.GetStorage().GetDriver() || class.AllowVolumeExpansion != plan.GetStorage().GetResizeEnabled() || class.VolumeBindingMode != "WaitForFirstConsumer" || class.Metadata.Labels["brimble.app/cluster"] != plan.GetClusterId() || class.Metadata.Annotations["storageclass.kubernetes.io/is-default-class"] != "true" {
+		if class.Provisioner != plan.GetStorage().GetDriver() || class.AllowVolumeExpansion != plan.GetStorage().GetResizeEnabled() ||
+			class.VolumeBindingMode != "WaitForFirstConsumer" ||
+			class.Metadata.Labels["brimble.app/cluster"] != plan.GetClusterId() ||
+			class.Metadata.Annotations["storageclass.kubernetes.io/is-default-class"] != "true" {
 			return false, nil
 		}
 		for key := range class.Parameters {
@@ -247,7 +261,8 @@ func (m Manager) driverReady(ctx context.Context, plan *nodepb.InstallPlan) (boo
 	}
 	for _, driver := range list.Items {
 		if driver.Metadata.Name == plan.GetStorage().GetDriver() {
-			return driver.Metadata.Labels["brimble.app/cluster"] == plan.GetClusterId() && driver.Spec.FSGroupPolicy == "File" && driver.Spec.AttachRequired && !driver.Spec.PodInfoOnMount, nil
+			return driver.Metadata.Labels["brimble.app/cluster"] == plan.GetClusterId() && driver.Spec.FSGroupPolicy == "File" && driver.Spec.AttachRequired &&
+				!driver.Spec.PodInfoOnMount, nil
 		}
 	}
 	return false, nil

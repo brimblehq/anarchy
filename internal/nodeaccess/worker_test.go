@@ -51,7 +51,9 @@ func (k *fakeKubectl) Run(_ context.Context, input []byte, args ...string) ([]by
 		return []byte("{\"metadata\":{\"generation\":1},\"status\":{\"observedGeneration\":1,\"typeChecking\":{\"expressionWarnings\":[]}}}"), nil
 	}
 	if args[0] == "get" && args[1] == "namespaces" {
-		return []byte("{\"items\":[{\"metadata\":{\"name\":\"default\"}},{\"metadata\":{\"name\":\"kube-system\"}},{\"metadata\":{\"name\":\"brimble-storage\"}},{\"metadata\":{\"name\":\"customer\"}}]}"), nil
+		return []byte(
+			"{\"items\":[{\"metadata\":{\"name\":\"default\"}},{\"metadata\":{\"name\":\"kube-system\"}},{\"metadata\":{\"name\":\"brimble-storage\"}},{\"metadata\":{\"name\":\"customer\"}}]}",
+		), nil
 	}
 	if args[0] == "get" && args[1] == "serviceaccounts" {
 		return []byte("{\"items\":[]}"), nil
@@ -65,7 +67,20 @@ func (k *fakeKubectl) Run(_ context.Context, input []byte, args ...string) ([]by
 func TestIssuanceIsNamespaceScopedAndNeverBindsAdministratorGlobally(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	account := "member-" + strings.Repeat("a", 32)
-	agent := &fakeAgent{task: &nodepb.ClusterAccessTask{Enabled: true, DedicatedControlPlanes: true, TaskId: strings.Repeat("b", 64), Claim: strings.Repeat("c", 64), PolicyClaim: strings.Repeat("d", 64), ServiceAccount: account, ExpiresAtUnix: now.Add(15 * time.Minute).Unix(), Leases: []*nodepb.ClusterAccessLease{{ServiceAccount: account, AccessLevel: "admin", ExpiresAtUnix: now.Add(15 * time.Minute).Unix()}}}}
+	agent := &fakeAgent{
+		task: &nodepb.ClusterAccessTask{
+			Enabled:                true,
+			DedicatedControlPlanes: true,
+			TaskId:                 strings.Repeat("b", 64),
+			Claim:                  strings.Repeat("c", 64),
+			PolicyClaim:            strings.Repeat("d", 64),
+			ServiceAccount:         account,
+			ExpiresAtUnix:          now.Add(15 * time.Minute).Unix(),
+			Leases: []*nodepb.ClusterAccessLease{
+				{ServiceAccount: account, AccessLevel: "admin", ExpiresAtUnix: now.Add(15 * time.Minute).Unix()},
+			},
+		},
+	}
 	k := &fakeKubectl{tokenExpiry: now.Add(14 * time.Minute)}
 	worker := Worker{Agent: agent, Kubectl: k, Now: func() time.Time { return now }}
 	if err := worker.Tick(context.Background()); err != nil {
@@ -93,7 +108,16 @@ func TestUnexpectedExpiryOrPolicyFailureNeverPublishesCredential(t *testing.T) {
 	now := time.Now()
 	account := "member-" + strings.Repeat("a", 32)
 	for _, fail := range []bool{false, true} {
-		agent := &fakeAgent{task: &nodepb.ClusterAccessTask{Enabled: true, TaskId: strings.Repeat("b", 64), Claim: strings.Repeat("c", 64), ServiceAccount: account, ExpiresAtUnix: now.Add(15 * time.Minute).Unix(), Leases: []*nodepb.ClusterAccessLease{{ServiceAccount: account, AccessLevel: "admin", ExpiresAtUnix: now.Add(15 * time.Minute).Unix()}}}}
+		agent := &fakeAgent{
+			task: &nodepb.ClusterAccessTask{
+				Enabled:        true,
+				TaskId:         strings.Repeat("b", 64),
+				Claim:          strings.Repeat("c", 64),
+				ServiceAccount: account,
+				ExpiresAtUnix:  now.Add(15 * time.Minute).Unix(),
+				Leases:         []*nodepb.ClusterAccessLease{{ServiceAccount: account, AccessLevel: "admin", ExpiresAtUnix: now.Add(15 * time.Minute).Unix()}},
+			},
+		}
 		k := &fakeKubectl{tokenExpiry: now.Add(time.Hour), fail: fail}
 		if err := (Worker{Agent: agent, Kubectl: k, Now: func() time.Time { return now }}).Tick(context.Background()); err == nil {
 			t.Fatal("unsafe issuance succeeded")
@@ -123,7 +147,7 @@ func TestDedicatedRulesCoverControllerCreatedPodsAndBindingBypass(t *testing.T) 
 	}
 }
 
-// D2 and CVE-2020-8554: the CRDs Brimble runs on, the built-in roles and Service externalIPs are closed to customers.
+// The CRDs Brimble runs on, the built-in roles and Service externalIPs (CVE-2020-8554) are closed to customers.
 func TestPoliciesProtectSharedCRDsBuiltInRolesAndExternalIPs(t *testing.T) {
 	for _, dedicated := range []bool{false, true} {
 		policies, err := Policies(dedicated)

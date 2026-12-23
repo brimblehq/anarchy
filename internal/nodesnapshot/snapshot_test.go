@@ -91,8 +91,20 @@ func newSetup(t *testing.T) setup {
 	}
 	commands := &fakeCommands{dir: filepath.Join(root, "snapshots")}
 	store := newStorage(t)
-	taker := Taker{Commands: commands, HTTP: store.server.Client(), K3s: "k3s", SnapshotDir: commands.dir, TokenPath: filepath.Join(root, "token"), WorkDir: filepath.Join(root, "work")}
-	task := &nodepb.SnapshotTask{SnapshotId: "snap-1", UploadUrl: store.server.URL + "/cluster-a/snap-1.age?X-Amz-Signature=secret-signature", Recipient: identity.Recipient().String(), MaxBytes: 1 << 20}
+	taker := Taker{
+		Commands:    commands,
+		HTTP:        store.server.Client(),
+		K3s:         "k3s",
+		SnapshotDir: commands.dir,
+		TokenPath:   filepath.Join(root, "token"),
+		WorkDir:     filepath.Join(root, "work"),
+	}
+	task := &nodepb.SnapshotTask{
+		SnapshotId: "snap-1",
+		UploadUrl:  store.server.URL + "/cluster-a/snap-1.age?X-Amz-Signature=secret-signature",
+		Recipient:  identity.Recipient().String(),
+		MaxBytes:   1 << 20,
+	}
 	return setup{taker: taker, commands: commands, storage: store, identity: identity, task: task}
 }
 
@@ -165,7 +177,8 @@ func TestTakeFailsOverLimitAndNeverLeaksTheURL(t *testing.T) {
 	s = newSetup(t)
 	s.taker.HTTP = &http.Client{Timeout: time.Second} // does not trust the test certificate
 	result = s.taker.Take(context.Background(), s.task)
-	if result.GetStatus() != "failed" || strings.Contains(result.GetDetail(), "secret-signature") || strings.Contains(result.GetDetail(), s.storage.server.URL) {
+	if result.GetStatus() != "failed" || strings.Contains(result.GetDetail(), "secret-signature") ||
+		strings.Contains(result.GetDetail(), s.storage.server.URL) {
 		t.Fatalf("detail leaks the upload URL: %q", result.GetDetail())
 	}
 	if left, _ := os.ReadDir(s.taker.WorkDir); len(left) != 0 {

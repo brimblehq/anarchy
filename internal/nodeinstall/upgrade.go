@@ -36,7 +36,8 @@ func (i Installer) Upgrade(ctx context.Context, plan *nodepb.InstallPlan) error 
 	if err := json.Unmarshal(data, &installed); err != nil {
 		return fmt.Errorf("installation record is unreadable: %w", err)
 	}
-	if installed.Owner != "brimble-node-installer-v1" || installed.Role != i.Options.Role || installed.ClusterID != plan.GetClusterId() || installed.NodeName != plan.GetNodeName() {
+	if installed.Owner != "brimble-node-installer-v1" || installed.Role != i.Options.Role || installed.ClusterID != plan.GetClusterId() ||
+		installed.NodeName != plan.GetNodeName() {
 		return fmt.Errorf("upgrade assignment does not match this node's installation")
 	}
 	if err := upgradeAllowed(installed.K3sVersion, plan.GetK3SVersion()); err != nil {
@@ -137,7 +138,20 @@ func (i Installer) runningVersion(ctx context.Context) string {
 	if record.Role == Worker {
 		kubeconfig = "/var/lib/rancher/k3s/agent/kubelet.kubeconfig"
 	}
-	out, err := i.Commands.Run(ctx, nil, i.Files.Path(BinaryPath), "kubectl", "--kubeconfig", i.Files.Path(kubeconfig), "--request-timeout=10s", "get", "node", record.NodeName, "-o", "jsonpath={.status.nodeInfo.kubeletVersion}")
+	out, err := i.Commands.Run(
+		ctx,
+		nil,
+		i.Files.Path(BinaryPath),
+		"kubectl",
+		"--kubeconfig",
+		i.Files.Path(kubeconfig),
+		"--request-timeout=10s",
+		"get",
+		"node",
+		record.NodeName,
+		"-o",
+		"jsonpath={.status.nodeInfo.kubeletVersion}",
+	)
 	if err != nil {
 		return ""
 	}

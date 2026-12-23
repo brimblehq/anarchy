@@ -110,7 +110,9 @@ func TestInstallerWritesStaticPoliciesBeforeStartingServer(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &config) != nil {
 		t.Fatalf("admission config: %v", err)
 	}
-	if len(config.Plugins) != 2 || config.Plugins[0].Name != "PodSecurity" || config.Plugins[1].Name != "ValidatingAdmissionPolicy" || config.Plugins[1].Configuration.Kind != "ValidatingAdmissionPolicyConfiguration" || config.Plugins[1].Configuration.StaticManifestsDir != StaticPolicyDir {
+	if len(config.Plugins) != 2 || config.Plugins[0].Name != "PodSecurity" || config.Plugins[1].Name != "ValidatingAdmissionPolicy" ||
+		config.Plugins[1].Configuration.Kind != "ValidatingAdmissionPolicyConfiguration" ||
+		config.Plugins[1].Configuration.StaticManifestsDir != StaticPolicyDir {
 		t.Fatalf("unexpected admission config %+v", config)
 	}
 	if filepath.Dir(AdmissionConfigPath) == StaticPolicyDir {
@@ -159,7 +161,8 @@ func TestPodSecurityDefaultsCannotExemptCustomerControllers(t *testing.T) {
 			t.Fatal(err)
 		}
 		security := config.Plugins[0]
-		if security.Name != "PodSecurity" || security.Configuration.Kind != "PodSecurityConfiguration" || security.Configuration.APIVersion != "pod-security.admission.config.k8s.io/v1" {
+		if security.Name != "PodSecurity" || security.Configuration.Kind != "PodSecurityConfiguration" ||
+			security.Configuration.APIVersion != "pod-security.admission.config.k8s.io/v1" {
 			t.Fatalf("invalid Pod Security configuration: %+v", security)
 		}
 		for _, mode := range []string{"enforce", "audit", "warn"} {
@@ -168,7 +171,11 @@ func TestPodSecurityDefaultsCannotExemptCustomerControllers(t *testing.T) {
 			}
 		}
 		exemptions := security.Configuration.Exemptions
-		if len(exemptions.Usernames) != 0 || len(exemptions.RuntimeClasses) != 0 || !slices.Equal(exemptions.Namespaces, []string{"brimble-access", "brimble-cert-manager", "brimble-system", "kube-node-lease", "kube-public", "kube-system"}) {
+		if len(exemptions.Usernames) != 0 || len(exemptions.RuntimeClasses) != 0 ||
+			!slices.Equal(
+				exemptions.Namespaces,
+				[]string{"brimble-access", "brimble-cert-manager", "brimble-system", "kube-node-lease", "kube-public", "kube-system"},
+			) {
 			t.Fatalf("unsafe exemptions: %+v", exemptions)
 		}
 		plan := &nodepb.InstallPlan{Role: "server-init", NodeIp: "10.0.0.1", KubernetesVersion: version}

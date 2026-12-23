@@ -67,7 +67,16 @@ func (m Manager) ObserveRemoved(ctx context.Context, plan *nodepb.InstallPlan) (
 	for _, release := range managedReleases {
 		queries := [][]string{
 			{"get", "helmcharts.helm.cattle.io", "-n", "kube-system", "-l", ownerSelector(plan.GetClusterId(), release), "-o", "json"},
-			{"get", "deployments,daemonsets,replicasets,pods,services,configmaps,secrets,serviceaccounts,roles,rolebindings", "-n", Namespace, "-l", "app.kubernetes.io/instance=" + release, "-o", "json"},
+			{
+				"get",
+				"deployments,daemonsets,replicasets,pods,services,configmaps,secrets,serviceaccounts,roles,rolebindings",
+				"-n",
+				Namespace,
+				"-l",
+				"app.kubernetes.io/instance=" + release,
+				"-o",
+				"json",
+			},
 			{"get", "clusterroles,clusterrolebindings", "-l", "app.kubernetes.io/instance=" + release, "-o", "json"},
 		}
 		for _, args := range queries {

@@ -49,7 +49,8 @@ func MaintainNode(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) erro
 	if err := json.Unmarshal(data, &node); err != nil {
 		return fmt.Errorf("decode node: %w", err)
 	}
-	if node.Metadata.UID == "" || node.Metadata.Name != name || node.Metadata.Labels["brimble.app/cluster"] != plan.GetClusterId() || action.GetProviderId() != "" && node.Spec.ProviderID != action.GetProviderId() {
+	if node.Metadata.UID == "" || node.Metadata.Name != name || node.Metadata.Labels["brimble.app/cluster"] != plan.GetClusterId() ||
+		action.GetProviderId() != "" && node.Spec.ProviderID != action.GetProviderId() {
 		return fmt.Errorf("node Kubernetes identity does not match the assignment")
 	}
 	if phase == PhaseMaintenanceUncordon {
@@ -98,7 +99,14 @@ func cordonMaintenance(ctx context.Context, k Kubectl, node poolNode) error {
 		annotations[key] = value
 	}
 	annotations[maintenanceCordonAnnotation] = "true"
-	patch, _ := json.Marshal([]map[string]any{{"op": "test", "path": "/metadata/uid", "value": node.Metadata.UID}, {"op": "test", "path": "/metadata/resourceVersion", "value": node.Metadata.ResourceVersion}, {"op": "add", "path": "/metadata/annotations", "value": annotations}, {"op": "add", "path": "/spec/unschedulable", "value": true}})
+	patch, _ := json.Marshal(
+		[]map[string]any{
+			{"op": "test", "path": "/metadata/uid", "value": node.Metadata.UID},
+			{"op": "test", "path": "/metadata/resourceVersion", "value": node.Metadata.ResourceVersion},
+			{"op": "add", "path": "/metadata/annotations", "value": annotations},
+			{"op": "add", "path": "/spec/unschedulable", "value": true},
+		},
+	)
 	_, err := k.Run(ctx, patch, "patch", "node", node.Metadata.Name, "--type=json", "--patch-file=/dev/stdin")
 	return err
 }
@@ -113,7 +121,14 @@ func uncordonMaintenance(ctx context.Context, k Kubectl, node poolNode) error {
 			annotations[key] = value
 		}
 	}
-	patch, _ := json.Marshal([]map[string]any{{"op": "test", "path": "/metadata/uid", "value": node.Metadata.UID}, {"op": "test", "path": "/metadata/resourceVersion", "value": node.Metadata.ResourceVersion}, {"op": "add", "path": "/metadata/annotations", "value": annotations}, {"op": "add", "path": "/spec/unschedulable", "value": false}})
+	patch, _ := json.Marshal(
+		[]map[string]any{
+			{"op": "test", "path": "/metadata/uid", "value": node.Metadata.UID},
+			{"op": "test", "path": "/metadata/resourceVersion", "value": node.Metadata.ResourceVersion},
+			{"op": "add", "path": "/metadata/annotations", "value": annotations},
+			{"op": "add", "path": "/spec/unschedulable", "value": false},
+		},
+	)
 	_, err := k.Run(ctx, patch, "patch", "node", node.Metadata.Name, "--type=json", "--patch-file=/dev/stdin")
 	return err
 }

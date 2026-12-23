@@ -86,7 +86,9 @@ func (s FileStore) Load() (*State, error) {
 	if state.Pending && state.Desired != nil && state.Desired.Version == 2 {
 		quotaBound = 2 * MaxQuotas
 	}
-	if len(state.Topology) != 64 || len(state.Digest) != 64 || state.Epoch == 0 || state.Revision == 0 || len(state.Quotas) > quotaBound || len(state.Sources) > MaxSources || len(state.Attempted) > MaxSources {
+	if len(state.Topology) != 64 || len(state.Digest) != 64 || state.Epoch == 0 || state.Revision == 0 || len(state.Quotas) > quotaBound ||
+		len(state.Sources) > MaxSources ||
+		len(state.Attempted) > MaxSources {
 		return nil, errors.New("invalid gateway durable high-water mark")
 	}
 	// Never permit a corrupt local file to turn into conntrack command input.

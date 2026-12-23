@@ -10,7 +10,14 @@ import (
 )
 
 func TestRenderAssignedNetworkConfig(t *testing.T) {
-	plan := &nodepb.InstallPlan{Role: "server-init", NodeIp: "10.0.0.1", PodCidr: "10.44.0.0/16", ServiceCidr: "10.45.0.0/16", CiliumMtu: 1450, TlsSans: []string{"api.cluster.example", "10.0.0.1"}}
+	plan := &nodepb.InstallPlan{
+		Role:        "server-init",
+		NodeIp:      "10.0.0.1",
+		PodCidr:     "10.44.0.0/16",
+		ServiceCidr: "10.45.0.0/16",
+		CiliumMtu:   1450,
+		TlsSans:     []string{"api.cluster.example", "10.0.0.1"},
+	}
 	if err := validateNetworkConfig(plan); err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +49,8 @@ func TestRenderAssignedNetworkConfig(t *testing.T) {
 	if err := json.Unmarshal(manifest, &chart); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(chart.Spec.ValuesContent, `"MTU":1450`) || !strings.Contains(chart.Spec.ValuesContent, `"mode":"kubernetes"`) || !strings.Contains(chart.Spec.ValuesContent, `"k8sServiceHost":"127.0.0.1"`) {
+	if !strings.Contains(chart.Spec.ValuesContent, `"MTU":1450`) || !strings.Contains(chart.Spec.ValuesContent, `"mode":"kubernetes"`) ||
+		!strings.Contains(chart.Spec.ValuesContent, `"k8sServiceHost":"127.0.0.1"`) {
 		t.Fatalf("unexpected Cilium values: %s", chart.Spec.ValuesContent)
 	}
 	plan.Role = "agent"

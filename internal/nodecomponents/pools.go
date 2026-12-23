@@ -53,7 +53,8 @@ type poolTaint struct {
 // MaintainWorkers runs on an existing control plane. It never changes control-plane
 // membership, bypasses an eviction budget or opts into deleting local application data.
 func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) error {
-	if plan.GetRole() != "server-init" || plan.GetClusterId() == "" || len(plan.GetWorkerActions()) > 1000 || plan.GetPhase() != "pool-drain" && plan.GetPhase() != "pool-configure" && plan.GetPhase() != "pool-rollback" {
+	if plan.GetRole() != "server-init" || plan.GetClusterId() == "" || len(plan.GetWorkerActions()) > 1000 ||
+		plan.GetPhase() != "pool-drain" && plan.GetPhase() != "pool-configure" && plan.GetPhase() != "pool-rollback" {
 		return fmt.Errorf("invalid worker maintenance assignment")
 	}
 	removing := map[string]bool{}
@@ -91,7 +92,10 @@ func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) e
 		// still require an exact match on every identity field.
 		pool := node.Metadata.Labels["brimble.app/pool"]
 		repair := pool == "" && !action.GetRemove() && plan.GetPhase() == "pool-configure"
-		if node.Metadata.UID == "" || node.Metadata.Name != action.GetNodeName() || node.Metadata.Labels["brimble.app/cluster"] != plan.GetClusterId() || node.Metadata.Labels["brimble.app/role"] != "worker" || (!repair && pool != action.GetPool()) || node.Spec.ProviderID != action.GetProviderId() {
+		if node.Metadata.UID == "" || node.Metadata.Name != action.GetNodeName() || node.Metadata.Labels["brimble.app/cluster"] != plan.GetClusterId() ||
+			node.Metadata.Labels["brimble.app/role"] != "worker" ||
+			(!repair && pool != action.GetPool()) ||
+			node.Spec.ProviderID != action.GetProviderId() {
 			return fmt.Errorf("worker Kubernetes identity does not match the assignment")
 		}
 		if !action.GetRemove() {
@@ -149,7 +153,9 @@ func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) e
 			}
 		}
 		if action.GetFinalizeRemoval() {
-			options, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": map[string]string{"uid": node.Metadata.UID}})
+			options, _ := json.Marshal(
+				map[string]any{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": map[string]string{"uid": node.Metadata.UID}},
+			)
 			if _, err := k.Run(ctx, options, "delete", "--raw", "/api/v1/nodes/"+url.PathEscape(action.GetNodeName()), "-f", "-"); err != nil {
 				return err
 			}
@@ -167,7 +173,14 @@ func cordonPoolNode(ctx context.Context, k Kubectl, node poolNode) error {
 		annotations[key] = value
 	}
 	annotations[poolCordonAnnotation] = "true"
-	patch, _ := json.Marshal([]map[string]any{{"op": "test", "path": "/metadata/uid", "value": node.Metadata.UID}, {"op": "test", "path": "/metadata/resourceVersion", "value": node.Metadata.ResourceVersion}, {"op": "add", "path": "/metadata/annotations", "value": annotations}, {"op": "add", "path": "/spec/unschedulable", "value": true}})
+	patch, _ := json.Marshal(
+		[]map[string]any{
+			{"op": "test", "path": "/metadata/uid", "value": node.Metadata.UID},
+			{"op": "test", "path": "/metadata/resourceVersion", "value": node.Metadata.ResourceVersion},
+			{"op": "add", "path": "/metadata/annotations", "value": annotations},
+			{"op": "add", "path": "/spec/unschedulable", "value": true},
+		},
+	)
 	_, err := k.Run(ctx, patch, "patch", "node", node.Metadata.Name, "--type=json", "--patch-file=/dev/stdin")
 	return err
 }
@@ -184,7 +197,10 @@ func uncordonPoolNode(ctx context.Context, k Kubectl, node poolNode) error {
 	if !cordoned && !tainted {
 		return nil
 	}
-	patches := []map[string]any{{"op": "test", "path": "/metadata/uid", "value": node.Metadata.UID}, {"op": "test", "path": "/metadata/resourceVersion", "value": node.Metadata.ResourceVersion}}
+	patches := []map[string]any{
+		{"op": "test", "path": "/metadata/uid", "value": node.Metadata.UID},
+		{"op": "test", "path": "/metadata/resourceVersion", "value": node.Metadata.ResourceVersion},
+	}
 	if tainted {
 		patches = append(patches, map[string]any{"op": "add", "path": "/spec/taints", "value": taints})
 	}
@@ -196,7 +212,11 @@ func uncordonPoolNode(ctx context.Context, k Kubectl, node poolNode) error {
 				annotations[key] = value
 			}
 		}
-		patches = append(patches, map[string]any{"op": "add", "path": "/metadata/annotations", "value": annotations}, map[string]any{"op": "add", "path": "/spec/unschedulable", "value": false})
+		patches = append(
+			patches,
+			map[string]any{"op": "add", "path": "/metadata/annotations", "value": annotations},
+			map[string]any{"op": "add", "path": "/spec/unschedulable", "value": false},
+		)
 	}
 	patch, _ := json.Marshal(patches)
 	_, err := k.Run(ctx, patch, "patch", "node", node.Metadata.Name, "--type=json", "--patch-file=/dev/stdin")

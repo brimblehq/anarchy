@@ -39,209 +39,249 @@ func newNodeInstallCmd() *cobra.Command {
 	var role, address, tokenFile, joinTokenFile, caFile, observabilityFile, scalingFile, wireguardEndpoint string
 	var byo, dedicated, reportLoadBalancers, appEgress bool
 	var timeout time.Duration
-	cmd := &cobra.Command{Use: "install", Short: "Register and install an assigned k3s node", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		if _, err := os.Lstat("/var/lib/rancher/brimble/recovery/hold.json"); !os.IsNotExist(err) {
-			return fmt.Errorf("normal node work is held for recovery; use the separate recovery service")
-		}
-		if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-			return fmt.Errorf("node install must run as root on Linux")
-		}
-		if os.Getenv(nodeagent.Child) != "1" {
-			args := []string{"node", "install"}
-			cmd.Flags().Visit(func(f *pflag.Flag) { args = append(args, "--"+f.Name+"="+f.Value.String()) })
-			return nodeagent.Run(cmd.Context(), args)
-		}
-		var heartbeatAccepted atomic.Bool
-		// A bring-your-own machine may leave --role out: its join token decides it.
-		if (role != "" || !byo) && role != "server" && role != "worker" {
-			return fmt.Errorf("--role must be server or worker, from this machine's role label")
-		}
-		if tokenFile == "" {
-			return fmt.Errorf("--token-file is required")
-		}
-		if timeout <= 0 {
-			return fmt.Errorf("--install-timeout must be positive")
-		}
-		if err := (nodebaseline.Engine{}).Startup(cmd.Context(), byo, role); err != nil {
-			return fmt.Errorf("node OS baseline: %w", err)
-		}
-		var telemetry *nodetelemetry.Config
-		if observabilityFile != "" {
-			var err error
-			telemetry, err = nodetelemetry.ReadConfig(observabilityFile)
-			if err != nil {
-				return err
+	cmd := &cobra.Command{
+		Use:   "install",
+		Short: "Register and install an assigned k3s node",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if _, err := os.Lstat("/var/lib/rancher/brimble/recovery/hold.json"); !os.IsNotExist(err) {
+				return fmt.Errorf("normal node work is held for recovery; use the separate recovery service")
 			}
-		}
-		var scaling *nodescaling.Config
-		if scalingFile != "" {
-			var err error
-			scaling, err = nodescaling.ReadConfig(scalingFile)
-			if err != nil {
-				return err
+			if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+				return fmt.Errorf("node install must run as root on Linux")
 			}
-		}
-		logf := func(format string, args ...any) { fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...) }
-		options := nodeinstall.Options{ServiceAddress: address, RequireInstanceData: !byo, RequireVirtualization: dedicated, ClockWait: nodeinstall.DefaultClockWait}
-		network := nodenetwork.Manager{Commands: nodenetwork.LocalCommands{}, Logf: logf}
-		identity, err := networkIdentity(network, byo, wireguardEndpoint)
-		if err != nil {
-			return err
-		}
-		options.WireGuardPublicKey, options.WireGuardEndpoint = identity.PublicKey, identity.Endpoint
-		if role, err = enrollIfNeeded(cmd.Context(), byo, role, tokenFile, joinTokenFile, address, caFile, options, logf); err != nil {
-			return err
-		}
-		options.Role = nodeinstall.Role(role)
-		// Every call reads the token file again if it changed, so the token Register swaps in is used at once.
-		conn, err := nodecomponents.ConnectFile(address, tokenFile, caFile, logf)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = conn.Close() }()
-		client := nodepb.NewNodeAgentClient(conn)
-		network.Agent = client
-		registrationCtx, cancel := context.WithTimeout(cmd.Context(), 15*time.Minute)
-		replace := func(token string) error { return nodeenroll.ReplaceToken(tokenFile, token) }
-		warnings, err := nodeinstall.Register(registrationCtx, client, nodeinstall.LocalProbe{}, options, version, replace)
-		cancel()
-		if err != nil {
-			return err
-		}
-		for _, warning := range warnings {
-			fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", warning)
-		}
-		kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
-		var egressOnce sync.Once
-		if !byo {
-			egressOnce.Do(func() {
-				go func() {
-					for cmd.Context().Err() == nil {
-						name, err := os.Hostname()
-						if err == nil {
-							err = clusteregress.RunControl(cmd.Context(), egresspb.NewEgressNodeClient(conn), strings.ToLower(strings.TrimSpace(name)), kubectl, logf)
-						}
-						if err != nil && cmd.Context().Err() == nil {
-							logf("cluster egress reconciliation failed; node installation continues: %v", err)
-						}
-						timer := time.NewTimer(30 * time.Second)
-						select {
-						case <-cmd.Context().Done():
-							timer.Stop()
-							return
-						case <-timer.C:
-						}
-					}
-				}()
-			})
-		}
-		// Maintenance jobs this machine can run; the cluster service only assigns the phases listed in its health.
-		jobs := map[string]func(context.Context, *nodepb.InstallPlan) error{}
-		jobs["agent-update"] = func(ctx context.Context, plan *nodepb.InstallPlan) error {
-			update := plan.GetAgentUpdate()
-			if update == nil || update.GetRollback() && (update.GetArchive() != nil || update.GetVersion() != "") {
-				return fmt.Errorf("invalid agent update assignment")
+			if os.Getenv(nodeagent.Child) != "1" {
+				args := []string{"node", "install"}
+				cmd.Flags().Visit(func(f *pflag.Flag) { args = append(args, "--"+f.Name+"="+f.Value.String()) })
+				return nodeagent.Run(cmd.Context(), args)
 			}
-			if !update.GetRollback() && strings.TrimPrefix(update.GetVersion(), "v") == strings.TrimPrefix(version, "v") {
-				return nil
+			var heartbeatAccepted atomic.Bool
+			// A bring-your-own machine may leave --role out: its join token decides it.
+			if (role != "" || !byo) && role != "server" && role != "worker" {
+				return fmt.Errorf("--role must be server or worker, from this machine's role label")
 			}
-			archive := update.GetArchive()
-			return nodeagent.Stage(ctx, archive.GetUrl(), archive.GetSha256(), update.GetVersion(), update.GetRollback())
-		}
-		capabilities := []string{"agent-update"}
-		if patcher := (nodepatch.Patcher{}); patcher.Supported(cmd.Context()) {
-			jobs[nodepatch.Phase] = patcher.Apply
-			capabilities = append(capabilities, nodepatch.Phase)
-		}
-		if rebooter := (nodereboot.Rebooter{}); rebooter.Supported() {
-			jobs[nodereboot.Phase] = rebooter.Apply
-			capabilities = append(capabilities, nodereboot.Phase)
-		}
-		if role == "server" {
-			// Control planes drain and uncordon other nodes for maintenance, with their own kubectl.
-			maintain := func(ctx context.Context, plan *nodepb.InstallPlan) error {
-				return nodecomponents.MaintainNode(ctx, kubectl, plan)
+			if tokenFile == "" {
+				return fmt.Errorf("--token-file is required")
 			}
-			jobs[nodecomponents.PhaseMaintenanceDrain], jobs[nodecomponents.PhaseMaintenanceUncordon] = maintain, maintain
-			capabilities = append(capabilities, nodecomponents.CapabilityDrain, "force-drain")
-		}
-		// Upgrades swap k3s in place, on any systemd host this agent installed.
-		capabilities = append(capabilities, nodeinstall.PhaseUpgrade, nodeinstall.PhaseReservations)
-		if role == "server" {
-			capabilities = append(capabilities, nodeinstall.PhaseCiliumUpgrade)
-		}
-		installer := nodeinstall.Installer{Probe: nodeinstall.LocalProbe{}, Commands: nodeinstall.LocalRunner{}, Options: options, Peers: network, AppEgress: appEgress, AgentVersion: version, Capabilities: capabilities}
-		jobs[nodeinstall.PhaseUpgrade] = installer.Upgrade
-		jobs[nodeinstall.PhaseReservations] = installer.ApplyReservations
-		if role == "server" {
-			jobs[nodeinstall.PhaseCiliumUpgrade] = installer.UpgradeCilium
-		}
-		var issuer *nodescaling.Issuer
-		if role == "server" && !byo && scaling == nil {
-			issuer = &nodescaling.Issuer{Agent: client}
-		}
-		manager := nodecomponents.RuntimeComponents{DNS: nodecomponents.Manager{Kubectl: kubectl}, Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry}, Scaling: nodescaling.Manager{Kubectl: kubectl, Config: scaling, Issuer: issuer}, Storage: nodestorage.Manager{Kubectl: kubectl}, Addons: nodeaddons.Manager{Kubectl: kubectl}}
-		// Control planes also take the encrypted etcd snapshots the cluster service schedules (BRI-792).
-		snapshots, stopSnapshots := context.WithCancel(cmd.Context())
-		defer stopSnapshots()
-		prepare := func(ctx context.Context) error {
-			if err := joinNetwork(ctx, network); err != nil {
-				return err
+			if timeout <= 0 {
+				return fmt.Errorf("--install-timeout must be positive")
 			}
-			// Bring-your-own clusters keep k3s's servicelb, so no edge ever connects to them.
-			if reportLoadBalancers && !byo {
-				proxy := &nodeloadbalancer.Proxy{
-					Agent: client, Commands: nodenetwork.LocalCommands{}, Fetch: nodeinstall.Fetcher{}.Fetch,
-					Wanted: network.ReachableByEdges, Routes: conn, Arch: runtime.GOARCH, Now: time.Now, Logf: logf,
+			if err := (nodebaseline.Engine{}).Startup(cmd.Context(), byo, role); err != nil {
+				return fmt.Errorf("node OS baseline: %w", err)
+			}
+			var telemetry *nodetelemetry.Config
+			if observabilityFile != "" {
+				var err error
+				telemetry, err = nodetelemetry.ReadConfig(observabilityFile)
+				if err != nil {
+					return err
 				}
-				go proxy.Run(snapshots)
+			}
+			var scaling *nodescaling.Config
+			if scalingFile != "" {
+				var err error
+				scaling, err = nodescaling.ReadConfig(scalingFile)
+				if err != nil {
+					return err
+				}
+			}
+			logf := func(format string, args ...any) { fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...) }
+			options := nodeinstall.Options{
+				ServiceAddress:        address,
+				RequireInstanceData:   !byo,
+				RequireVirtualization: dedicated,
+				ClockWait:             nodeinstall.DefaultClockWait,
+			}
+			network := nodenetwork.Manager{Commands: nodenetwork.LocalCommands{}, Logf: logf}
+			identity, err := networkIdentity(network, byo, wireguardEndpoint)
+			if err != nil {
+				return err
+			}
+			options.WireGuardPublicKey, options.WireGuardEndpoint = identity.PublicKey, identity.Endpoint
+			if role, err = enrollIfNeeded(cmd.Context(), byo, role, tokenFile, joinTokenFile, address, caFile, options, logf); err != nil {
+				return err
+			}
+			options.Role = nodeinstall.Role(role)
+			// Every call reads the token file again if it changed, so the token Register swaps in is used at once.
+			conn, err := nodecomponents.ConnectFile(address, tokenFile, caFile, logf)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = conn.Close() }()
+			client := nodepb.NewNodeAgentClient(conn)
+			network.Agent = client
+			registrationCtx, cancel := context.WithTimeout(cmd.Context(), 15*time.Minute)
+			replace := func(token string) error { return nodeenroll.ReplaceToken(tokenFile, token) }
+			warnings, err := nodeinstall.Register(registrationCtx, client, nodeinstall.LocalProbe{}, options, version, replace)
+			cancel()
+			if err != nil {
+				return err
+			}
+			for _, warning := range warnings {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", warning)
+			}
+			kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
+			var egressOnce sync.Once
+			if !byo {
+				egressOnce.Do(func() {
+					go func() {
+						for cmd.Context().Err() == nil {
+							name, err := os.Hostname()
+							if err == nil {
+								err = clusteregress.RunControl(
+									cmd.Context(),
+									egresspb.NewEgressNodeClient(conn),
+									strings.ToLower(strings.TrimSpace(name)),
+									kubectl,
+									logf,
+								)
+							}
+							if err != nil && cmd.Context().Err() == nil {
+								logf("cluster egress reconciliation failed; node installation continues: %v", err)
+							}
+							timer := time.NewTimer(30 * time.Second)
+							select {
+							case <-cmd.Context().Done():
+								timer.Stop()
+								return
+							case <-timer.C:
+							}
+						}
+					}()
+				})
+			}
+			// Maintenance jobs this machine can run; the cluster service only assigns the phases listed in its health.
+			jobs := map[string]func(context.Context, *nodepb.InstallPlan) error{}
+			jobs["agent-update"] = func(ctx context.Context, plan *nodepb.InstallPlan) error {
+				update := plan.GetAgentUpdate()
+				if update == nil || update.GetRollback() && (update.GetArchive() != nil || update.GetVersion() != "") {
+					return fmt.Errorf("invalid agent update assignment")
+				}
+				if !update.GetRollback() && strings.TrimPrefix(update.GetVersion(), "v") == strings.TrimPrefix(version, "v") {
+					return nil
+				}
+				archive := update.GetArchive()
+				return nodeagent.Stage(ctx, archive.GetUrl(), archive.GetSha256(), update.GetVersion(), update.GetRollback())
+			}
+			capabilities := []string{"agent-update"}
+			if patcher := (nodepatch.Patcher{}); patcher.Supported(cmd.Context()) {
+				jobs[nodepatch.Phase] = patcher.Apply
+				capabilities = append(capabilities, nodepatch.Phase)
+			}
+			if rebooter := (nodereboot.Rebooter{}); rebooter.Supported() {
+				jobs[nodereboot.Phase] = rebooter.Apply
+				capabilities = append(capabilities, nodereboot.Phase)
 			}
 			if role == "server" {
-				if issuer != nil {
-					go issuer.Run(snapshots, kubectl, logf)
+				// Control planes drain and uncordon other nodes for maintenance, with their own kubectl.
+				maintain := func(ctx context.Context, plan *nodepb.InstallPlan) error {
+					return nodecomponents.MaintainNode(ctx, kubectl, plan)
 				}
-				memberAccess := nodeaccess.Worker{Agent: client, Kubectl: kubectl, Logf: logf}
-				go memberAccess.Run(snapshots)
-				if !byo {
-					go (nodeaudit.Reader{Agent: client, Logf: logf}).Run(snapshots)
+				jobs[nodecomponents.PhaseMaintenanceDrain], jobs[nodecomponents.PhaseMaintenanceUncordon] = maintain, maintain
+				capabilities = append(capabilities, nodecomponents.CapabilityDrain, "force-drain")
+			}
+			// Upgrades swap k3s in place, on any systemd host this agent installed.
+			capabilities = append(capabilities, nodeinstall.PhaseUpgrade, nodeinstall.PhaseReservations)
+			if role == "server" {
+				capabilities = append(capabilities, nodeinstall.PhaseCiliumUpgrade)
+			}
+			installer := nodeinstall.Installer{
+				Probe:        nodeinstall.LocalProbe{},
+				Commands:     nodeinstall.LocalRunner{},
+				Options:      options,
+				Peers:        network,
+				AppEgress:    appEgress,
+				AgentVersion: version,
+				Capabilities: capabilities,
+			}
+			jobs[nodeinstall.PhaseUpgrade] = installer.Upgrade
+			jobs[nodeinstall.PhaseReservations] = installer.ApplyReservations
+			if role == "server" {
+				jobs[nodeinstall.PhaseCiliumUpgrade] = installer.UpgradeCilium
+			}
+			var issuer *nodescaling.Issuer
+			if role == "server" && !byo && scaling == nil {
+				issuer = &nodescaling.Issuer{Agent: client}
+			}
+			manager := nodecomponents.RuntimeComponents{
+				DNS:       nodecomponents.Manager{Kubectl: kubectl},
+				Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry},
+				Scaling:   nodescaling.Manager{Kubectl: kubectl, Config: scaling, Issuer: issuer},
+				Storage:   nodestorage.Manager{Kubectl: kubectl},
+				Addons:    nodeaddons.Manager{Kubectl: kubectl},
+			}
+			// Control planes also take the encrypted etcd snapshots the cluster service schedules.
+			snapshots, stopSnapshots := context.WithCancel(cmd.Context())
+			defer stopSnapshots()
+			prepare := func(ctx context.Context) error {
+				if err := joinNetwork(ctx, network); err != nil {
+					return err
 				}
-				taker := nodesnapshot.Taker{Agent: client, Commands: nodesnapshot.LocalCommands{}, K3s: nodeinstall.BinaryPath, Logf: logf}
-				go func() { _ = taker.Run(snapshots) }()
-				maintainer := nodeetcd.Maintainer{Agent: client, Commands: nodeetcd.LocalCommands{}, Logf: logf}
-				go func() { _ = maintainer.Run(snapshots) }()
-				if reportLoadBalancers {
-					reporter := nodeloadbalancer.Reporter{Kubectl: kubectl, Agent: client, Logf: logf}
-					go reporter.Run(snapshots)
-					// Bring-your-own clusters keep k3s's servicelb, which already writes status.loadBalancer.
+				// Bring-your-own clusters keep k3s's servicelb, so no edge ever connects to them.
+				if reportLoadBalancers && !byo {
+					proxy := &nodeloadbalancer.Proxy{
+						Agent: client, Commands: nodenetwork.LocalCommands{}, Fetch: nodeinstall.Fetcher{}.Fetch,
+						Wanted: network.ReachableByEdges, Routes: conn, Arch: runtime.GOARCH, Now: time.Now, Logf: logf,
+					}
+					go proxy.Run(snapshots)
+				}
+				if role == "server" {
+					if issuer != nil {
+						go issuer.Run(snapshots, kubectl, logf)
+					}
+					memberAccess := nodeaccess.Worker{Agent: client, Kubectl: kubectl, Logf: logf}
+					go memberAccess.Run(snapshots)
 					if !byo {
-						publisher := nodeloadbalancer.Publisher{Kubectl: kubectl, Agent: client, Logf: logf}
-						go publisher.Run(snapshots)
+						go (nodeaudit.Reader{Agent: client, Logf: logf}).Run(snapshots)
+					}
+					taker := nodesnapshot.Taker{Agent: client, Commands: nodesnapshot.LocalCommands{}, K3s: nodeinstall.BinaryPath, Logf: logf}
+					go func() { _ = taker.Run(snapshots) }()
+					maintainer := nodeetcd.Maintainer{Agent: client, Commands: nodeetcd.LocalCommands{}, Logf: logf}
+					go func() { _ = maintainer.Run(snapshots) }()
+					if reportLoadBalancers {
+						reporter := nodeloadbalancer.Reporter{Kubectl: kubectl, Agent: client, Logf: logf}
+						go reporter.Run(snapshots)
+						// Bring-your-own clusters keep k3s's servicelb, which already writes status.loadBalancer.
+						if !byo {
+							publisher := nodeloadbalancer.Publisher{Kubectl: kubectl, Agent: client, Logf: logf}
+							go publisher.Run(snapshots)
+						}
 					}
 				}
+				return nil
 			}
-			return nil
-		}
-		worker := nodecomponents.Worker{
-			Jobs: jobs,
-			MaintainWorkers: func(ctx context.Context, plan *nodepb.InstallPlan) error {
-				return nodecomponents.MaintainWorkers(ctx, kubectl, plan)
-			}, OnHeartbeat: func() { heartbeatAccepted.Store(true) }, OnIdle: func() error { return nodeagent.Idle(heartbeatAccepted.Load()) }, Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, Logf: logf, Prepare: prepare, OnStatus: func(results []*nodepb.ComponentStatus) {
-				for _, result := range results {
-					fmt.Fprintf(cmd.OutOrStdout(), "%s version=%s ready=%t: %s\n", result.GetName(), result.GetVersion(), result.GetReady(), result.GetDetail())
-				}
-			}}
-		return worker.Run(cmd.Context())
-	}}
+			worker := nodecomponents.Worker{
+				Jobs: jobs,
+				MaintainWorkers: func(ctx context.Context, plan *nodepb.InstallPlan) error {
+					return nodecomponents.MaintainWorkers(ctx, kubectl, plan)
+				}, OnHeartbeat: func() { heartbeatAccepted.Store(true) }, OnIdle: func() error { return nodeagent.Idle(heartbeatAccepted.Load()) }, Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, Logf: logf, Prepare: prepare, OnStatus: func(results []*nodepb.ComponentStatus) {
+					for _, result := range results {
+						fmt.Fprintf(
+							cmd.OutOrStdout(),
+							"%s version=%s ready=%t: %s\n",
+							result.GetName(),
+							result.GetVersion(),
+							result.GetReady(),
+							result.GetDetail(),
+						)
+					}
+				}}
+			return worker.Run(cmd.Context())
+		},
+	}
 	cmd.Flags().StringVar(&role, "role", "", "Machine role label: server or worker (bring-your-own: optional, the join token decides)")
 	cmd.Flags().StringVar(&address, "service-address", "", "TLS NodeAgent API address (host:port)")
 	cmd.Flags().StringVar(&tokenFile, "token-file", "", "Private file containing the one-time machine token (bring-your-own: written on first enrollment)")
-	cmd.Flags().StringVar(&joinTokenFile, "join-token-file", "", "Bring-your-own: private file with the cluster join token (or set "+nodeenroll.EnvJoinToken+")")
+	cmd.Flags().
+		StringVar(&joinTokenFile, "join-token-file", "", "Bring-your-own: private file with the cluster join token (or set "+nodeenroll.EnvJoinToken+")")
 	cmd.Flags().StringVar(&caFile, "ca-file", "", "Optional PEM CA for the node API")
 	cmd.Flags().BoolVar(&byo, "bring-your-own", false, "Own machine: do not require cloud-init/provider identity (node token still required)")
 	cmd.Flags().BoolVar(&dedicated, "require-virtualization", false, "Check virtualization support on dedicated hosts")
-	cmd.Flags().BoolVar(&reportLoadBalancers, "report-load-balancer-services", false, "Serve Kubernetes LoadBalancer services: run the load balancer listener, and report the services from control planes")
+	cmd.Flags().
+		BoolVar(&reportLoadBalancers, "report-load-balancer-services", false, "Serve Kubernetes LoadBalancer services: run the load balancer listener, and report the services from control planes")
 	cmd.Flags().BoolVar(&appEgress, "application-egress", false, "Explicitly enable the qualified Cilium application egress profile")
-	cmd.Flags().StringVar(&wireguardEndpoint, "wireguard-endpoint", "", "Bring-your-own: host:port other nodes reach this machine's WireGuard on (UDP); default this machine's primary address and port 51820")
+	cmd.Flags().
+		StringVar(&wireguardEndpoint, "wireguard-endpoint", "", "Bring-your-own: host:port other nodes reach this machine's WireGuard on (UDP); default this machine's primary address and port 51820")
 	cmd.Flags().DurationVar(&timeout, "install-timeout", 15*time.Minute, "Time limit for an assigned installation")
 	cmd.Flags().StringVar(&observabilityFile, "observability-config", "", "Private file with external telemetry endpoints and credential file paths")
 	cmd.Flags().StringVar(&scalingFile, "autoscaler-config", "", "Private per-cluster externalgrpc address and mTLS credential-file paths")
@@ -250,7 +290,13 @@ func newNodeInstallCmd() *cobra.Command {
 
 // enrollIfNeeded trades a join token for this machine's token the first time a bring-your-own machine runs the
 // install command. Later runs find the token file and skip it. It returns the role the machine joins as.
-func enrollIfNeeded(ctx context.Context, byo bool, role, tokenFile, joinTokenFile, address, caFile string, options nodeinstall.Options, logf func(string, ...any)) (string, error) {
+func enrollIfNeeded(
+	ctx context.Context,
+	byo bool,
+	role, tokenFile, joinTokenFile, address, caFile string,
+	options nodeinstall.Options,
+	logf func(string, ...any),
+) (string, error) {
 	// An enrolled machine never reads the join token: its file is deleted after enrollment, so a restart must not need it.
 	if _, err := os.Lstat(tokenFile); !errors.Is(err, os.ErrNotExist) {
 		if role == "" {
@@ -264,7 +310,11 @@ func enrollIfNeeded(ctx context.Context, byo bool, role, tokenFile, joinTokenFil
 	}
 	if joinToken == "" {
 		if byo {
-			return "", fmt.Errorf("no machine token at %s: give the join token from the install command in %s or --join-token-file", tokenFile, nodeenroll.EnvJoinToken)
+			return "", fmt.Errorf(
+				"no machine token at %s: give the join token from the install command in %s or --join-token-file",
+				tokenFile,
+				nodeenroll.EnvJoinToken,
+			)
 		}
 		return role, nil // ReadToken reports the missing file
 	}
@@ -282,7 +332,11 @@ func enrollIfNeeded(ctx context.Context, byo bool, role, tokenFile, joinTokenFil
 	defer func() { _ = conn.Close() }()
 	enrollCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	request := &nodepb.EnrollRequest{NodeName: strings.ToLower(strings.TrimSpace(name)), WireguardPublicKey: options.WireGuardPublicKey, WireguardEndpoint: options.WireGuardEndpoint}
+	request := &nodepb.EnrollRequest{
+		NodeName:           strings.ToLower(strings.TrimSpace(name)),
+		WireguardPublicKey: options.WireGuardPublicKey,
+		WireguardEndpoint:  options.WireGuardEndpoint,
+	}
 	enrolled, err := nodeenroll.Enroll(enrollCtx, nodepb.NewNodeAgentClient(conn), request, logf)
 	if err != nil {
 		return "", err

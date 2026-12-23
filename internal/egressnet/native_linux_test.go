@@ -70,7 +70,12 @@ func TestNativeDelayedLeaseApplyCannotReopenTraffic(t *testing.T) {
 	mustRun("", "ip", "link", "set", "be_peer", "up")
 	// Jump through the unchanged production lease chain from a test-only hook
 	// to observe its verdict without needing conntrack, routing or a remote VM.
-	mustRun("add counter "+tableRef+" after_lease\nadd chain "+tableRef+" test_output { type filter hook output priority -1; policy accept; }\nadd rule "+tableRef+" test_output ip daddr 198.18.0.2 meta l4proto udp jump lease\nadd rule "+tableRef+" test_output ip daddr 198.18.0.2 meta l4proto udp counter name after_lease\n", "nft", "-f", "-")
+	mustRun(
+		"add counter "+tableRef+" after_lease\nadd chain "+tableRef+" test_output { type filter hook output priority -1; policy accept; }\nadd rule "+tableRef+" test_output ip daddr 198.18.0.2 meta l4proto udp jump lease\nadd rule "+tableRef+" test_output ip daddr 198.18.0.2 meta l4proto udp counter name after_lease\n",
+		"nft",
+		"-f",
+		"-",
+	)
 	now := time.Now()
 	p := fixture(now)
 	rules, err := p.Renew(now)
@@ -80,7 +85,12 @@ func TestNativeDelayedLeaseApplyCannotReopenTraffic(t *testing.T) {
 	mustRun(rules, "nft", "-f", "-")
 	send := func(expectDrop bool) {
 		t.Helper()
-		out, err := run("", "python3", "-c", "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.sendto(b'lease',('198.18.0.2',9000)); s.close()")
+		out, err := run(
+			"",
+			"python3",
+			"-c",
+			"import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.sendto(b'lease',('198.18.0.2',9000)); s.close()",
+		)
 		if err != nil && (!expectDrop || !strings.Contains(string(out), "PermissionError")) {
 			t.Fatalf("isolated UDP sender failed unexpectedly: %v: %s", err, out)
 		}

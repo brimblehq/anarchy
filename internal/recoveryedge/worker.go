@@ -21,7 +21,10 @@ type Worker struct {
 
 func (w Worker) Cycle(ctx context.Context) error {
 	u, err := url.Parse(w.Coordinator)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || w.HTTP == nil || w.Cluster == "" || w.Edge == "" || w.Token == "" {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || w.HTTP == nil ||
+		w.Cluster == "" ||
+		w.Edge == "" ||
+		w.Token == "" {
 		return errors.New("verified HTTPS recovery coordinator and edge identity are required")
 	}
 	u.Path = "/v1/recovery-edge"

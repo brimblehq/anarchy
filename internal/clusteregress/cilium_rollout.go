@@ -22,7 +22,8 @@ func ciliumConfigRevision(data []byte, apps bool) (string, error) {
 	if config.Data["enable-host-legacy-routing"] != "true" {
 		return "", nil
 	}
-	if apps && (config.Data["enable-egress-gateway"] != "true" || config.Data["enable-bpf-masquerade"] != "true" || config.Data["enable-cilium-endpoint-slice"] == "true") {
+	if apps &&
+		(config.Data["enable-egress-gateway"] != "true" || config.Data["enable-bpf-masquerade"] != "true" || config.Data["enable-cilium-endpoint-slice"] == "true") {
 		return "", nil
 	}
 	return config.Metadata.ResourceVersion, nil

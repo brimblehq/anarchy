@@ -16,7 +16,8 @@ func TestCiliumRestartWaitsForHelmConfigurationGeneration(t *testing.T) {
 	if revision, err := ciliumConfigRevision([]byte(data), true); err != nil || revision != "new" {
 		t.Fatal("new app config did not qualify", revision, err)
 	}
-	if revision, err := ciliumConfigRevision([]byte(`{"metadata":{"resourceVersion":"shared"},"data":{"enable-host-legacy-routing":"true"}}`), false); err != nil || revision != "shared" {
+	if revision, err := ciliumConfigRevision([]byte(`{"metadata":{"resourceVersion":"shared"},"data":{"enable-host-legacy-routing":"true"}}`), false); err != nil ||
+		revision != "shared" {
 		t.Fatal("shared path required app chart flags", revision, err)
 	}
 }

@@ -10,7 +10,16 @@ import (
 )
 
 func config() Config {
-	return Config{Version: Version, Role: "server", Image: "ubuntu-24.04", AdminUser: Admin, AdminPublicKey: "ssh-ed25519 AAAA", Management: []string{"192.0.2.10/32", "2001:db8::10/128"}, API: []string{"198.51.100.1/32"}, Edges: []string{"198.51.100.2/32"}}
+	return Config{
+		Version:        Version,
+		Role:           "server",
+		Image:          "ubuntu-24.04",
+		AdminUser:      Admin,
+		AdminPublicKey: "ssh-ed25519 AAAA",
+		Management:     []string{"192.0.2.10/32", "2001:db8::10/128"},
+		API:            []string{"198.51.100.1/32"},
+		Edges:          []string{"198.51.100.2/32"},
+	}
 }
 func TestFirewallKeepsClusterChainsAndSeparatesRoleAccess(t *testing.T) {
 	c := config()

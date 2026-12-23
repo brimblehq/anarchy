@@ -27,7 +27,9 @@ func (k *restartClient) Run(_ context.Context, body []byte, args ...string) ([]b
 	return nil, nil
 }
 func TestAppActivationRestartsOnlyUnboundControllerOwnedPodsByUID(t *testing.T) {
-	k := &restartClient{inventory: `{"items":[{"metadata":{"name":"payments-1","uid":"old-uid","labels":{"app":"payments"},"ownerReferences":[{"controller":true}]},"status":{"phase":"Running"}},{"metadata":{"name":"payments-2","uid":"new-uid","labels":{"egress.brimble.io/assignment":"payments"}},"status":{"phase":"Pending"}}]}`}
+	k := &restartClient{
+		inventory: `{"items":[{"metadata":{"name":"payments-1","uid":"old-uid","labels":{"app":"payments"},"ownerReferences":[{"controller":true}]},"status":{"phase":"Running"}},{"metadata":{"name":"payments-2","uid":"new-uid","labels":{"egress.brimble.io/assignment":"payments"}},"status":{"phase":"Pending"}}]}`,
+	}
 	s := Snapshot{Assignments: []Assignment{{ID: "payments", Namespace: "apps", MatchLabels: map[string]string{"app": "payments"}}}}
 	if err := RestartUnboundPods(context.Background(), k, s); err != nil {
 		t.Fatal(err)

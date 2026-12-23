@@ -106,7 +106,8 @@ func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) e
 					TypeChecking       *struct{ ExpressionWarnings []json.RawMessage }
 				}
 			}
-			if json.Unmarshal(raw, &observed) != nil || observed.Status.TypeChecking == nil || len(observed.Status.TypeChecking.ExpressionWarnings) != 0 || observed.Status.ObservedGeneration != observed.Metadata.Generation {
+			if json.Unmarshal(raw, &observed) != nil || observed.Status.TypeChecking == nil || len(observed.Status.TypeChecking.ExpressionWarnings) != 0 ||
+				observed.Status.ObservedGeneration != observed.Metadata.Generation {
 				return fmt.Errorf("managed policy has not passed API-server type checking")
 			}
 		}
@@ -119,9 +120,26 @@ func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) e
 	role["rules"] = []manifest{
 		{"apiGroups": []string{""}, "resources": []string{"nodes", "persistentvolumes"}, "verbs": []string{"get", "list", "watch"}},
 		{"apiGroups": []string{""}, "resources": []string{"namespaces"}, "verbs": []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
-		{"apiGroups": []string{"apiextensions.k8s.io"}, "resources": []string{"customresourcedefinitions"}, "verbs": []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
-		{"apiGroups": []string{"admissionregistration.k8s.io"}, "resources": []string{"validatingadmissionpolicies", "validatingadmissionpolicybindings", "validatingwebhookconfigurations", "mutatingwebhookconfigurations"}, "verbs": []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
-		{"apiGroups": []string{"rbac.authorization.k8s.io"}, "resources": []string{"clusterroles", "clusterrolebindings"}, "verbs": []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
+		{
+			"apiGroups": []string{"apiextensions.k8s.io"},
+			"resources": []string{"customresourcedefinitions"},
+			"verbs":     []string{"get", "list", "watch", "create", "update", "patch", "delete"},
+		},
+		{
+			"apiGroups": []string{"admissionregistration.k8s.io"},
+			"resources": []string{
+				"validatingadmissionpolicies",
+				"validatingadmissionpolicybindings",
+				"validatingwebhookconfigurations",
+				"mutatingwebhookconfigurations",
+			},
+			"verbs": []string{"get", "list", "watch", "create", "update", "patch", "delete"},
+		},
+		{
+			"apiGroups": []string{"rbac.authorization.k8s.io"},
+			"resources": []string{"clusterroles", "clusterrolebindings"},
+			"verbs":     []string{"get", "list", "watch", "create", "update", "patch", "delete"},
+		},
 		{"apiGroups": []string{"storage.k8s.io"}, "resources": []string{"storageclasses"}, "verbs": []string{"get", "list", "watch"}},
 	}
 	objects = append(objects, role)
@@ -146,7 +164,9 @@ func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) e
 	}
 	now := w.Now()
 	for _, lease := range task.GetLeases() {
-		if (lease.GetAccessLevel() != "admin" && lease.GetAccessLevel() != "deploy" && lease.GetAccessLevel() != "view") || !accountPattern.MatchString(lease.GetServiceAccount()) || !time.Unix(lease.GetExpiresAtUnix(), 0).After(now) {
+		if (lease.GetAccessLevel() != "admin" && lease.GetAccessLevel() != "deploy" && lease.GetAccessLevel() != "view") ||
+			!accountPattern.MatchString(lease.GetServiceAccount()) ||
+			!time.Unix(lease.GetExpiresAtUnix(), 0).After(now) {
 			continue
 		}
 		name := lease.GetServiceAccount()
@@ -245,7 +265,18 @@ func (w Worker) Tick(ctx context.Context) (resultErr error) {
 	if remaining < time.Minute {
 		return fmt.Errorf("member access task expires too soon")
 	}
-	raw, err := w.Kubectl.Run(ctx, nil, "create", "token", task.GetServiceAccount(), "-n", Namespace, "--duration="+strconv.Itoa(int(remaining.Seconds()))+"s", "-o", "json")
+	raw, err := w.Kubectl.Run(
+		ctx,
+		nil,
+		"create",
+		"token",
+		task.GetServiceAccount(),
+		"-n",
+		Namespace,
+		"--duration="+strconv.Itoa(int(remaining.Seconds()))+"s",
+		"-o",
+		"json",
+	)
 	if err != nil {
 		return fmt.Errorf("member credential issuance failed")
 	}
@@ -255,10 +286,21 @@ func (w Worker) Tick(ctx context.Context) (resultErr error) {
 			ExpirationTimestamp time.Time
 		}
 	}
-	if len(raw) > 65536 || json.Unmarshal(raw, &result) != nil || result.Status.Token == "" || result.Status.ExpirationTimestamp.After(time.Unix(task.GetExpiresAtUnix(), 0)) || !result.Status.ExpirationTimestamp.After(w.Now().Add(time.Minute)) {
+	if len(raw) > 65536 || json.Unmarshal(raw, &result) != nil || result.Status.Token == "" ||
+		result.Status.ExpirationTimestamp.After(time.Unix(task.GetExpiresAtUnix(), 0)) ||
+		!result.Status.ExpirationTimestamp.After(w.Now().Add(time.Minute)) {
 		return fmt.Errorf("member token has an unexpected validity interval")
 	}
-	receipt, err := w.Agent.ReportClusterAccessTask(ctx, &nodepb.ClusterAccessReport{TaskId: task.GetTaskId(), Claim: task.GetClaim(), Token: result.Status.Token, ExpiresAtUnix: result.Status.ExpirationTimestamp.Unix(), PolicyClaim: task.GetPolicyClaim()})
+	receipt, err := w.Agent.ReportClusterAccessTask(
+		ctx,
+		&nodepb.ClusterAccessReport{
+			TaskId:        task.GetTaskId(),
+			Claim:         task.GetClaim(),
+			Token:         result.Status.Token,
+			ExpiresAtUnix: result.Status.ExpirationTimestamp.Unix(),
+			PolicyClaim:   task.GetPolicyClaim(),
+		},
+	)
 	if err != nil || !receipt.GetAccepted() {
 		return fmt.Errorf("member credential result was not accepted")
 	}

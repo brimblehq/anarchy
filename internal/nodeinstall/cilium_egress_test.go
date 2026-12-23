@@ -44,7 +44,8 @@ func TestCiliumOptOutPreservesBaselineAndOptInRoutesThroughHost(t *testing.T) {
 		if bpf["masquerade"] != true || bpf["hostLegacyRouting"] != true || len(bpf) != 2 {
 			t.Fatal("unqualified BPF changes", bpf)
 		}
-		if values["egressGateway"].(map[string]any)["enabled"] != true || values["identityAllocationMode"] != "crd" || values["ciliumEndpointSlice"].(map[string]any)["enabled"] != false {
+		if values["egressGateway"].(map[string]any)["enabled"] != true || values["identityAllocationMode"] != "crd" ||
+			values["ciliumEndpointSlice"].(map[string]any)["enabled"] != false {
 			t.Fatal("missing Cilium prerequisites")
 		}
 	}

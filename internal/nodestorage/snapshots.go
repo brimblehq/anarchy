@@ -64,13 +64,42 @@ func snapshotResources(plan *nodepb.InstallPlan, images map[string]string, hash 
 	class["annotations"] = map[string]string{"snapshot.storage.kubernetes.io/is-default-class": "true"}
 	parameters := map[string]string{}
 
-	t := template(plan, "controller", hash, []object{container("snapshot-controller", images["storage-snapshot-controller"], []string{"--leader-election=true", "--leader-election-namespace=" + Namespace}, nil)}, nil)
+	t := template(
+		plan,
+		"controller",
+		hash,
+		[]object{
+			container(
+				"snapshot-controller",
+				images["storage-snapshot-controller"],
+				[]string{"--leader-election=true", "--leader-election-namespace=" + Namespace},
+				nil,
+			),
+		},
+		nil,
+	)
 	podLabels := t["metadata"].(object)["labels"].(map[string]string)
 	podLabels["app.kubernetes.io/component"] = "snapshot-controller"
 	t["spec"].(object)["nodeSelector"] = map[string]string{"node-role.kubernetes.io/control-plane": "true"}
 	return []object{
-		{"apiVersion": "snapshot.storage.k8s.io/v1", "kind": "VolumeSnapshotClass", "metadata": class, "driver": plan.GetStorage().GetDriver(), "deletionPolicy": "Delete", "parameters": parameters},
-		{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": metadata(Release+"-snapshot-controller", clusterID, true), "spec": object{"replicas": 2, "selector": object{"matchLabels": object{"app.kubernetes.io/instance": Release, "app.kubernetes.io/component": "snapshot-controller"}}, "template": t}},
+		{
+			"apiVersion":     "snapshot.storage.k8s.io/v1",
+			"kind":           "VolumeSnapshotClass",
+			"metadata":       class,
+			"driver":         plan.GetStorage().GetDriver(),
+			"deletionPolicy": "Delete",
+			"parameters":     parameters,
+		},
+		{
+			"apiVersion": "apps/v1",
+			"kind":       "Deployment",
+			"metadata":   metadata(Release+"-snapshot-controller", clusterID, true),
+			"spec": object{
+				"replicas": 2,
+				"selector": object{"matchLabels": object{"app.kubernetes.io/instance": Release, "app.kubernetes.io/component": "snapshot-controller"}},
+				"template": t,
+			},
+		},
 	}
 }
 
@@ -91,7 +120,8 @@ func (m Manager) checkSnapshotDefault(ctx context.Context, plan *nodepb.InstallP
 		if class.Metadata.Name == plan.GetStorage().GetStorageClass() && class.Metadata.Labels["brimble.app/cluster"] != plan.GetClusterId() {
 			return fmt.Errorf("the requested VolumeSnapshotClass is not owned by this cluster")
 		}
-		if class.Driver == plan.GetStorage().GetDriver() && class.Metadata.Name != plan.GetStorage().GetStorageClass() && class.Metadata.Annotations["snapshot.storage.kubernetes.io/is-default-class"] == "true" {
+		if class.Driver == plan.GetStorage().GetDriver() && class.Metadata.Name != plan.GetStorage().GetStorageClass() &&
+			class.Metadata.Annotations["snapshot.storage.kubernetes.io/is-default-class"] == "true" {
 			return fmt.Errorf("another default VolumeSnapshotClass exists for this driver")
 		}
 	}
@@ -114,11 +144,15 @@ func (m Manager) snapshotClassReady(ctx context.Context, plan *nodepb.InstallPla
 	}
 	ready := false
 	for _, class := range list.Items {
-		if class.Metadata.Annotations["snapshot.storage.kubernetes.io/is-default-class"] == "true" && class.Driver == plan.GetStorage().GetDriver() && class.Metadata.Name != plan.GetStorage().GetStorageClass() {
+		if class.Metadata.Annotations["snapshot.storage.kubernetes.io/is-default-class"] == "true" && class.Driver == plan.GetStorage().GetDriver() &&
+			class.Metadata.Name != plan.GetStorage().GetStorageClass() {
 			return false, nil
 		}
 		if class.Metadata.Name == plan.GetStorage().GetStorageClass() {
-			ready = class.Driver == plan.GetStorage().GetDriver() && class.DeletionPolicy == "Delete" && class.Metadata.Labels["brimble.app/cluster"] == plan.GetClusterId() && class.Metadata.Annotations["snapshot.storage.kubernetes.io/is-default-class"] == "true" && len(class.Parameters) == 0
+			ready = class.Driver == plan.GetStorage().GetDriver() && class.DeletionPolicy == "Delete" &&
+				class.Metadata.Labels["brimble.app/cluster"] == plan.GetClusterId() &&
+				class.Metadata.Annotations["snapshot.storage.kubernetes.io/is-default-class"] == "true" &&
+				len(class.Parameters) == 0
 		}
 	}
 	return ready, nil

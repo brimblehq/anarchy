@@ -14,13 +14,13 @@ type object = map[string]any
 // Names follow k3s's own Traefik install, so k3s docs keep working: Deployment and Service kube-system/traefik,
 // IngressClass traefik. The HelmCharts carry a brimble- prefix so k3s's "disable: traefik" cleanup never owns them.
 const (
-	helmNamespace       = "kube-system"
-	ingressCRDRelease   = "brimble-traefik-crd"
-	ingressRelease      = "brimble-traefik"
-	ingressNamespace    = "kube-system"
-	ingressName         = "traefik"
-	ingressClass        = "traefik"
-	certManagerRelease  = "brimble-cert-manager"
+	helmNamespace      = "kube-system"
+	ingressCRDRelease  = "brimble-traefik-crd"
+	ingressRelease     = "brimble-traefik"
+	ingressNamespace   = "kube-system"
+	ingressName        = "traefik"
+	ingressClass       = "traefik"
+	certManagerRelease = "brimble-cert-manager"
 	// Brimble-owned: cert-manager can read every Secret, so nobody but Brimble may run pods or issue tokens as it.
 	CertManagerNS       = "brimble-cert-manager"
 	certManagerName     = "cert-manager"
@@ -150,5 +150,7 @@ func renderIssuers(cluster string) ([]byte, error) {
 			"spec": object{"acme": object{"server": server, "privateKeySecretRef": object{"name": name + "-account-key"},
 				"solvers": []any{object{"http01": object{"ingress": object{"ingressClassName": ingressClass}}}}}}}
 	}
-	return json.Marshal(object{"apiVersion": "v1", "kind": "List", "items": []any{issuer(IssuerProduction, letsEncryptURL), issuer(IssuerStaging, letsEncryptStageURL)}})
+	return json.Marshal(
+		object{"apiVersion": "v1", "kind": "List", "items": []any{issuer(IssuerProduction, letsEncryptURL), issuer(IssuerStaging, letsEncryptStageURL)}},
+	)
 }

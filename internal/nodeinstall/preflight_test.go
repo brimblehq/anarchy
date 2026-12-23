@@ -20,8 +20,21 @@ type probeSimulator struct {
 
 func healthyProbe() *probeSimulator {
 	return &probeSimulator{osName: "linux", arch: "amd64", uid: 0, cpus: 2,
-		files:    map[string]string{"/etc/os-release": "ID=ubuntu\nVERSION_ID=\"24.04\"", "/proc/meminfo": "MemTotal: 4194304 kB", "/run/cloud-init/instance-data.json": `{"v1":{"instance_id":"machine-1"}}`, "/proc/cpuinfo": "flags: vmx svm "},
-		commands: map[string]string{"uname -r": "6.8.0-generic", "systemctl --version": "systemd 255", "hostname": "node-1", "df --output=avail -B1 /var/lib": "Avail\n21474836480", "timedatectl show --property=NTPSynchronized --value": "yes", "ss -Hltn": "", "test -c /dev/kvm": ""}}
+		files: map[string]string{
+			"/etc/os-release":                    "ID=ubuntu\nVERSION_ID=\"24.04\"",
+			"/proc/meminfo":                      "MemTotal: 4194304 kB",
+			"/run/cloud-init/instance-data.json": `{"v1":{"instance_id":"machine-1"}}`,
+			"/proc/cpuinfo":                      "flags: vmx svm ",
+		},
+		commands: map[string]string{
+			"uname -r":                       "6.8.0-generic",
+			"systemctl --version":            "systemd 255",
+			"hostname":                       "node-1",
+			"df --output=avail -B1 /var/lib": "Avail\n21474836480",
+			"timedatectl show --property=NTPSynchronized --value": "yes",
+			"ss -Hltn":         "",
+			"test -c /dev/kvm": "",
+		}}
 }
 func (p *probeSimulator) ReadFile(path string) ([]byte, error) {
 	value, ok := p.files[path]

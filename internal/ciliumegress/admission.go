@@ -302,7 +302,10 @@ func (a Admission) evaluate(r AdmissionRequest, mutate bool) (*admissionResponse
 		}
 	}
 	labels[AssignmentLabel] = selected.ID
-	patch := []patchOperation{{Op: "add", Path: "/metadata/labels", Value: labels}, {Op: "add", Path: "/spec/initContainers", Value: append([]any{guard}, init...)}}
+	patch := []patchOperation{
+		{Op: "add", Path: "/metadata/labels", Value: labels},
+		{Op: "add", Path: "/spec/initContainers", Value: append([]any{guard}, init...)},
+	}
 	encoded, err := json.Marshal(patch)
 	if err != nil {
 		return nil, err
@@ -320,7 +323,8 @@ func (a Admission) Handler(mutate bool) http.HandlerFunc {
 		}
 		var review admissionReview
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20))
-		if decoder.Decode(&review) != nil || review.Request == nil || review.Request.UID == "" || review.APIVersion != "admission.k8s.io/v1" || review.Kind != "AdmissionReview" {
+		if decoder.Decode(&review) != nil || review.Request == nil || review.Request.UID == "" || review.APIVersion != "admission.k8s.io/v1" ||
+			review.Kind != "AdmissionReview" {
 			http.Error(w, "invalid admission review", 400)
 			return
 		}

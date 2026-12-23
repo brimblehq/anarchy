@@ -13,11 +13,28 @@ type configDoer func(*http.Request) (*http.Response, error)
 
 func (f configDoer) Do(r *http.Request) (*http.Response, error) { return f(r) }
 func runtimeOptions() map[string]any {
-	return map[string]any{"UnsafeDaemonConfigOption": map[string]bool{"EnableHostLegacyRouting": true}, "EnableIPv4": true, "EnableIPv6": false, "EnableEgressGateway": true, "EnableBPFMasquerade": true, "EnableCiliumEndpointSlice": false, "IdentityAllocationMode": "crd", "Devices": []string{"eth0", "wg0", Interface}}
+	return map[string]any{
+		"UnsafeDaemonConfigOption":  map[string]bool{"EnableHostLegacyRouting": true},
+		"EnableIPv4":                true,
+		"EnableIPv6":                false,
+		"EnableEgressGateway":       true,
+		"EnableBPFMasquerade":       true,
+		"EnableCiliumEndpointSlice": false,
+		"IdentityAllocationMode":    "crd",
+		"Devices":                   []string{"eth0", "wg0", Interface},
+	}
 }
 func inspectOptions(t *testing.T, options map[string]any, apps bool, checkDevice ...bool) error {
 	t.Helper()
-	data, _ := json.Marshal(map[string]any{"status": map[string]any{"datapathMode": "veth", "daemonConfigurationMap": options, "realized": map[string]any{"options": map[string]bool{"EnableHostLegacyRouting": true}}}})
+	data, _ := json.Marshal(
+		map[string]any{
+			"status": map[string]any{
+				"datapathMode":           "veth",
+				"daemonConfigurationMap": options,
+				"realized":               map[string]any{"options": map[string]bool{"EnableHostLegacyRouting": true}},
+			},
+		},
+	)
 	requireDevice := apps
 	if len(checkDevice) > 0 {
 		requireDevice = checkDevice[0]

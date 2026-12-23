@@ -103,7 +103,8 @@ type Manager struct {
 }
 
 func (c Config) Validate() error {
-	if c.Version != 2 || c.ClusterID == "" || c.NodeID == "" || c.Node == "" || c.Epoch == 0 || c.Revision == 0 || c.Sequence == 0 || c.MTU < 1280 || c.MTU > 1420 {
+	if c.Version != 2 || c.ClusterID == "" || c.NodeID == "" || c.Node == "" || c.Epoch == 0 || c.Revision == 0 || c.Sequence == 0 || c.MTU < 1280 ||
+		c.MTU > 1420 {
 		return errors.New("invalid worker configuration identity/revision/MTU")
 	}
 	key, err := base64.StdEncoding.DecodeString(c.GatewayKey)
@@ -257,7 +258,13 @@ func (c Config) Rules(existing, route bool) string {
 		fmt.Fprintf(&out, "delete table %s\n", ref)
 	}
 	fmt.Fprintf(&out, "add table %s { comment \"%s\"; }\n", ref, Owner)
-	fmt.Fprintf(&out, "add chain %s output { type route hook output priority -140; policy accept; }\nadd chain %s pre { type filter hook prerouting priority -140; policy accept; }\nadd chain %s nat { type nat hook postrouting priority 100; policy accept; }\n", ref, ref, ref)
+	fmt.Fprintf(
+		&out,
+		"add chain %s output { type route hook output priority -140; policy accept; }\nadd chain %s pre { type filter hook prerouting priority -140; policy accept; }\nadd chain %s nat { type nat hook postrouting priority 100; policy accept; }\n",
+		ref,
+		ref,
+		ref,
+	)
 	endpoint, _ := netip.ParseAddrPort(c.GatewayEndpoint)
 	for _, chain := range []string{"output", "pre"} {
 		fmt.Fprintf(&out, "add rule %s %s ct direction reply return\n", ref, chain)
@@ -325,7 +332,8 @@ func (m Manager) Apply(ctx context.Context, c Config, route bool) error {
 		if previous.Disabled && (c.Epoch < old.Epoch || c.Epoch == old.Epoch && c.Revision <= old.Revision) {
 			return errors.New("withdrawn worker configuration cannot be replayed")
 		}
-		if old.ClusterID != c.ClusterID || old.NodeID != c.NodeID || c.Epoch < old.Epoch || c.Epoch == old.Epoch && c.Revision < old.Revision || c.Epoch == old.Epoch && c.Revision == old.Revision && previous.Digest != c.Digest() {
+		if old.ClusterID != c.ClusterID || old.NodeID != c.NodeID || c.Epoch < old.Epoch || c.Epoch == old.Epoch && c.Revision < old.Revision ||
+			c.Epoch == old.Epoch && c.Revision == old.Revision && previous.Digest != c.Digest() {
 			return errors.New("stale or conflicting worker routing revision")
 		}
 	}
@@ -374,7 +382,12 @@ func (m Manager) Apply(ctx context.Context, c Config, route bool) error {
 		if len(m.PrivateKey) != 44 {
 			return errors.New("worker WireGuard private key is required")
 		}
-		wg := fmt.Sprintf("[Interface]\nPrivateKey = %s\n[Peer]\nPublicKey = %s\nEndpoint = %s\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 15\n", m.PrivateKey, c.GatewayKey, c.GatewayEndpoint)
+		wg := fmt.Sprintf(
+			"[Interface]\nPrivateKey = %s\n[Peer]\nPublicKey = %s\nEndpoint = %s\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 15\n",
+			m.PrivateKey,
+			c.GatewayKey,
+			c.GatewayEndpoint,
+		)
 		if err = m.run(ctx, []byte(wg), "wg", "syncconf", Interface, "/dev/stdin"); err != nil {
 			return err
 		}

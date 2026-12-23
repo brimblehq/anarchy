@@ -54,7 +54,8 @@ func TestEnrollRetriesOnlyWhileTheServiceIsUnreachable(t *testing.T) {
 		codes.InvalidArgument:    "enrollment failed",
 	} {
 		service := &fakeService{errs: []error{status.Error(code, "no")}}
-		if _, err := Enroll(context.Background(), service, &nodepb.EnrollRequest{}, noLog); err == nil || !strings.Contains(err.Error(), want) || service.calls != 1 {
+		if _, err := Enroll(context.Background(), service, &nodepb.EnrollRequest{}, noLog); err == nil || !strings.Contains(err.Error(), want) ||
+			service.calls != 1 {
 			t.Fatalf("%s: %v after %d calls", code, err, service.calls)
 		}
 	}

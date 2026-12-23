@@ -13,7 +13,21 @@ import (
 )
 
 func storagePlan() *nodepb.InstallPlan {
-	p := &nodepb.InstallPlan{Phase: "components", ClusterId: "cluster-a", Storage: &nodepb.StorageConfig{Driver: "csi.nobus.io", StorageClass: "nobus", SecretData: map[string]string{"NOBUS_API_KEY": "private-test-key-never-in-chart", "NOBUS_API_URL": "https://cloud-api.nobus.io", "NOBUS_PROJECT_ID": "project-a", "NOBUS_AVAILABILITY_ZONE": "ng1"}, Parameters: map[string]string{"project_id": "project-a", "availability_zone": "ng1"}}}
+	p := &nodepb.InstallPlan{
+		Phase:     "components",
+		ClusterId: "cluster-a",
+		Storage: &nodepb.StorageConfig{
+			Driver:       "csi.nobus.io",
+			StorageClass: "nobus",
+			SecretData: map[string]string{
+				"NOBUS_API_KEY":           "private-test-key-never-in-chart",
+				"NOBUS_API_URL":           "https://cloud-api.nobus.io",
+				"NOBUS_PROJECT_ID":        "project-a",
+				"NOBUS_AVAILABILITY_ZONE": "ng1",
+			},
+			Parameters: map[string]string{"project_id": "project-a", "availability_zone": "ng1"},
+		},
+	}
 	p.Storage.ResizeEnabled = true
 	p.Storage.NodeSecretData = map[string]string{}
 	for key, value := range p.Storage.SecretData {
@@ -23,7 +37,10 @@ func storagePlan() *nodepb.InstallPlan {
 	// Synthetic fixture only; the production limit must come from Nobus.
 	p.Storage.NodeSecretData["NOBUS_MAX_VOLUMES_PER_NODE"] = "32"
 	for _, name := range componentNames {
-		p.Components = append(p.Components, &nodepb.Component{Name: name, Version: "0.1.0", Image: "ghcr.io/example/" + name + ":v0.1.0@sha256:" + strings.Repeat("a", 64)})
+		p.Components = append(
+			p.Components,
+			&nodepb.Component{Name: name, Version: "0.1.0", Image: "ghcr.io/example/" + name + ":v0.1.0@sha256:" + strings.Repeat("a", 64)},
+		)
 	}
 	return p
 }
@@ -51,7 +68,15 @@ func fixture(t *testing.T, plan *nodepb.InstallPlan) *kube {
 			continue
 		}
 		item["metadata"].(object)["generation"] = 2
-		item["status"] = object{"observedGeneration": 2, "desiredNumberScheduled": 1, "updatedNumberScheduled": 1, "numberReady": 1, "updatedReplicas": 2, "availableReplicas": 2, "replicas": 2}
+		item["status"] = object{
+			"observedGeneration":     2,
+			"desiredNumberScheduled": 1,
+			"updatedNumberScheduled": 1,
+			"numberReady":            1,
+			"updatedReplicas":        2,
+			"availableReplicas":      2,
+			"replicas":               2,
+		}
 	}
 	return &kube{resources: items, providerID: "nobus://vm-a"}
 }
@@ -98,7 +123,13 @@ func (k *kube) Run(_ context.Context, data []byte, args ...string) ([]byte, erro
 			}
 		}
 	case "nodes":
-		items = []object{{"metadata": object{"name": "node-a"}, "spec": object{"providerID": k.providerID}, "status": object{"conditions": []object{{"type": "Ready", "status": "True"}}}}}
+		items = []object{
+			{
+				"metadata": object{"name": "node-a"},
+				"spec":     object{"providerID": k.providerID},
+				"status":   object{"conditions": []object{{"type": "Ready", "status": "True"}}},
+			},
+		}
 	case "csinodes":
 		items = []object{{"metadata": object{"name": "node-a"}, "spec": object{"drivers": []object{{"name": "csi.nobus.io", "nodeID": "vm-a"}}}}}
 	default:
@@ -122,7 +153,8 @@ func TestManagedInstallAndResizeWiring(t *testing.T) {
 	if len(k.applied) != 2 {
 		t.Fatal("credentials and chart were not applied separately")
 	}
-	if !strings.Contains(string(k.applied[0]), base64.StdEncoding.EncodeToString([]byte(p.Storage.SecretData["NOBUS_API_KEY"]))) || strings.Contains(string(k.applied[1]), p.Storage.SecretData["NOBUS_API_KEY"]) {
+	if !strings.Contains(string(k.applied[0]), base64.StdEncoding.EncodeToString([]byte(p.Storage.SecretData["NOBUS_API_KEY"]))) ||
+		strings.Contains(string(k.applied[1]), p.Storage.SecretData["NOBUS_API_KEY"]) {
 		t.Fatal("credential leaked into Helm values")
 	}
 	resources, err := Resources(p)

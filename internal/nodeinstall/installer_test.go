@@ -56,7 +56,10 @@ func (r *runnerSimulator) Run(_ context.Context, _ []byte, name string, args ...
 	if r.notReady {
 		ready = "False"
 	}
-	node := fmt.Sprintf(`{"metadata":{"name":"node-1"},"status":{"conditions":[{"type":"Ready","status":%q}],"addresses":[{"type":"InternalIP","address":"10.0.0.1"}]}}`, ready)
+	node := fmt.Sprintf(
+		`{"metadata":{"name":"node-1"},"status":{"conditions":[{"type":"Ready","status":%q}],"addresses":[{"type":"InternalIP","address":"10.0.0.1"}]}}`,
+		ready,
+	)
 	switch {
 	case strings.Contains(key, "--version"):
 		return []byte("k3s version v1.36.1+k3s1"), nil
@@ -65,7 +68,11 @@ func (r *runnerSimulator) Run(_ context.Context, _ []byte, name string, args ...
 	case strings.Contains(key, "get nodes"):
 		return []byte(`{"items":[` + node + `]}`), nil
 	case strings.Contains(key, "member list"):
-		return fmt.Appendf(nil, `{"members":[{"ID":18446744073709551610,"name":"node-1-random-suffix","clientURLs":["https://10.0.0.1:2379"],"isLearner":%t}]}`, r.learner), nil
+		return fmt.Appendf(
+			nil,
+			`{"members":[{"ID":18446744073709551610,"name":"node-1-random-suffix","clientURLs":["https://10.0.0.1:2379"],"isLearner":%t}]}`,
+			r.learner,
+		), nil
 	case strings.Contains(key, "endpoint health"):
 		data := fmt.Appendf(nil, `[{"endpoint":"https://10.0.0.1:2379","health":%t}]`, !r.unhealthy)
 		if r.unhealthy {
@@ -77,9 +84,15 @@ func (r *runnerSimulator) Run(_ context.Context, _ []byte, name string, args ...
 		if r.oldCilium {
 			generation = 0
 		}
-		return fmt.Appendf(nil, `{"items":[{"metadata":{"generation":1,"labels":{"helm.sh/chart":"cilium-1.20.5"}},"status":{"observedGeneration":%d,"desiredNumberScheduled":1,"updatedNumberScheduled":1,"numberReady":1}}]}`, generation), nil
+		return fmt.Appendf(
+			nil,
+			`{"items":[{"metadata":{"generation":1,"labels":{"helm.sh/chart":"cilium-1.20.5"}},"status":{"observedGeneration":%d,"desiredNumberScheduled":1,"updatedNumberScheduled":1,"numberReady":1}}]}`,
+			generation,
+		), nil
 	case strings.Contains(key, "get deployments"):
-		return []byte(`{"items":[{"metadata":{"generation":1,"labels":{"helm.sh/chart":"cilium-1.20.5"}},"status":{"observedGeneration":1,"availableReplicas":1}}]}`), nil
+		return []byte(
+			`{"items":[{"metadata":{"generation":1,"labels":{"helm.sh/chart":"cilium-1.20.5"}},"status":{"observedGeneration":1,"availableReplicas":1}}]}`,
+		), nil
 	case strings.HasPrefix(key, "systemctl "):
 		return nil, nil
 	}
@@ -87,7 +100,12 @@ func (r *runnerSimulator) Run(_ context.Context, _ []byte, name string, args ...
 }
 func installerFixture(t *testing.T) (Installer, *nodepb.InstallPlan, *runnerSimulator, *probeSimulator) {
 	t.Helper()
-	data := map[string][]byte{"/binary": []byte("test binary"), "/images": []byte("test images"), "/etcd": archiveBytes(t, map[string]string{"etcd/etcdctl": "ctl", "etcd/etcdutl": "utl"}), "/cilium": archiveBytes(t, map[string]string{"cilium/Chart.yaml": "name: cilium\nversion: 1.20.5\n"})}
+	data := map[string][]byte{
+		"/binary": []byte("test binary"),
+		"/images": []byte("test images"),
+		"/etcd":   archiveBytes(t, map[string]string{"etcd/etcdctl": "ctl", "etcd/etcdutl": "utl"}),
+		"/cilium": archiveBytes(t, map[string]string{"cilium/Chart.yaml": "name: cilium\nversion: 1.20.5\n"}),
+	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		value, ok := data[r.URL.Path]
 		if !ok {
@@ -100,10 +118,36 @@ func installerFixture(t *testing.T) (Installer, *nodepb.InstallPlan, *runnerSimu
 	artifact := func(path string) *nodepb.Artifact {
 		return &nodepb.Artifact{Url: server.URL + path, Sha256: fmt.Sprintf("%x", sha256.Sum256(data[path]))}
 	}
-	plan := &nodepb.InstallPlan{Phase: "install", AssignmentId: "a-1", ClusterId: "c-1", NodeName: "node-1", NodeIp: "10.0.0.1", Role: "server-init", K3SVersion: "v1.36.1+k3s1", KubernetesVersion: "1.36.1", JoinToken: strings.Repeat("a", 64), Labels: map[string]string{"brimble.app/role": "server", "brimble.app/cluster": "c-1"}, K3SBinary: artifact("/binary"), K3SAirgapImages: artifact("/images"), EtcdArchive: artifact("/etcd"), CiliumChart: artifact("/cilium"), CiliumVersion: "1.20.5", ControlPlanes: 3, ProviderId: "test://machine-1", DedicatedControlPlane: true}
+	plan := &nodepb.InstallPlan{
+		Phase:                 "install",
+		AssignmentId:          "a-1",
+		ClusterId:             "c-1",
+		NodeName:              "node-1",
+		NodeIp:                "10.0.0.1",
+		Role:                  "server-init",
+		K3SVersion:            "v1.36.1+k3s1",
+		KubernetesVersion:     "1.36.1",
+		JoinToken:             strings.Repeat("a", 64),
+		Labels:                map[string]string{"brimble.app/role": "server", "brimble.app/cluster": "c-1"},
+		K3SBinary:             artifact("/binary"),
+		K3SAirgapImages:       artifact("/images"),
+		EtcdArchive:           artifact("/etcd"),
+		CiliumChart:           artifact("/cilium"),
+		CiliumVersion:         "1.20.5",
+		ControlPlanes:         3,
+		ProviderId:            "test://machine-1",
+		DedicatedControlPlane: true,
+	}
 	runner := &runnerSimulator{}
 	host := healthyProbe()
-	installer := Installer{Files: Files{Root: t.TempDir()}, Probe: host, Commands: runner, Fetcher: Fetcher{Client: server.Client(), RetryDelay: time.Millisecond}, Options: checkOptions(), Poll: time.Millisecond}
+	installer := Installer{
+		Files:    Files{Root: t.TempDir()},
+		Probe:    host,
+		Commands: runner,
+		Fetcher:  Fetcher{Client: server.Client(), RetryDelay: time.Millisecond},
+		Options:  checkOptions(),
+		Poll:     time.Millisecond,
+	}
 	if _, err := installer.Files.Write("/var/lib/rancher/k3s/server/tls/server-ca.crt", []byte("CA fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -287,6 +331,7 @@ func TestHealthReportsWireGuardPeersBestEffort(t *testing.T) {
 		t.Fatalf("an unreadable WireGuard spoiled the rest of the report: %+v %v", health, err)
 	}
 }
+
 // Unreadable drop counters are reported as unknown, not as a quiet node, and don't spoil the rest of the report.
 func TestHealthReportsUnreadableDropCountersAsUnknown(t *testing.T) {
 	i, p, _, _ := installerFixture(t)
