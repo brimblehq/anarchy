@@ -208,12 +208,13 @@ func (c *Core) SetMaintenance(ctx context.Context, projectID string, enabled boo
 	}{enabled}, teamID)
 }
 
-func (c *Core) SetPasswordProtection(ctx context.Context, projectID string, enabled bool, password, teamID string) error {
+func (c *Core) SetPasswordProtection(ctx context.Context, projectID string, enabled bool, password string, sessionHours int, teamID string) error {
 	body := struct {
 		PasswordEnabled bool   `json:"passwordEnabled"`
 		Password        string `json:"password,omitempty"`
+		SessionHours    int    `json:"sessionHours,omitempty"`
 		TeamID          string `json:"teamId,omitempty"`
-	}{PasswordEnabled: enabled, Password: password, TeamID: teamID}
+	}{PasswordEnabled: enabled, Password: password, SessionHours: sessionHours, TeamID: teamID}
 	return c.putProjectSetting(ctx, "password-protect", projectID, body, teamID)
 }
 

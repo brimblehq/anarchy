@@ -34,7 +34,8 @@ func newProjectCmd() *cobra.Command {
 	cmd.AddCommand(newProjectToggleCmd("maintenance", "Turn maintenance mode on or off",
 		"Visitors see a maintenance page instead of the app while it is on."))
 	cmd.AddCommand(newProjectToggleCmd("password", "Turn password protection on or off",
-		"Visitors must enter a password to view the project while it is on."))
+		"Visitors must enter a password to view the project while it is on.\n"+
+			"--session-hours sets how long a visitor stays signed in. Run it with `on` and no --password to change only that."))
 	cmd.AddCommand(newProjectToggleCmd("previews", "Turn preview deployments on or off",
 		"Pull requests and non-production branches get their own deployments while it is on."))
 	cmd.AddCommand(newProjectCronCmd())
@@ -368,8 +369,11 @@ func newProjectStartStopCmd(action string) *cobra.Command {
 }
 
 // newProjectToggleCmd builds `project <setting> [project] on|off`.
+const maxPasswordSessionHours = 720
+
 func newProjectToggleCmd(setting, short, long string) *cobra.Command {
 	var password string
+	var sessionHours int
 	cmd := &cobra.Command{
 		Use:       setting + " [project] on|off",
 		Short:     short,
@@ -396,7 +400,14 @@ func newProjectToggleCmd(setting, short, long string) *cobra.Command {
 					return err
 				}
 
-				if setting == "password" && enabled && password == "" {
+				if sessionHours < 0 || sessionHours > maxPasswordSessionHours {
+					return fmt.Errorf("--session-hours must be from 1 to %d", maxPasswordSessionHours)
+				}
+				if sessionHours > 0 && !enabled {
+					return fmt.Errorf("--session-hours only applies when turning password protection on")
+				}
+
+				if setting == "password" && enabled && password == "" && sessionHours == 0 {
 					if !ui.IsInteractive() {
 						return fmt.Errorf("--password is required to turn password protection on")
 					}
@@ -413,7 +424,7 @@ func newProjectToggleCmd(setting, short, long string) *cobra.Command {
 					case "maintenance":
 						return coreClient.SetMaintenance(ctx, ref.ID, enabled, cfg.TeamID)
 					case "password":
-						return coreClient.SetPasswordProtection(ctx, ref.ID, enabled, password, cfg.TeamID)
+						return coreClient.SetPasswordProtection(ctx, ref.ID, enabled, password, sessionHours, cfg.TeamID)
 					case "previews":
 						return coreClient.SetPreviewDeployments(ctx, ref.ID, enabled, cfg.TeamID)
 					}
@@ -434,6 +445,7 @@ func newProjectToggleCmd(setting, short, long string) *cobra.Command {
 	}
 	if setting == "password" {
 		cmd.Flags().StringVar(&password, "password", "", "Password to require (prompted when omitted)")
+		cmd.Flags().IntVar(&sessionHours, "session-hours", 0, "Hours a visitor stays signed in before the password is asked again, 1 to 720 (default 12). On its own it keeps the current password")
 	}
 	return cmd
 }
