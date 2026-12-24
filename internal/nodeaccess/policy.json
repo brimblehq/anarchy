@@ -253,6 +253,60 @@
       "apiVersion": "admissionregistration.k8s.io/v1",
       "kind": "ValidatingAdmissionPolicy",
       "metadata": {
+        "name": "brimble-load-balancer-services"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE"
+              ],
+              "resources": [
+                "services"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "member-identity",
+            "expression": "request.userInfo.username.startsWith('system:serviceaccount:brimble-access:member-') || (request.userInfo.username.startsWith('system:serviceaccount:') && !request.userInfo.username.startsWith('system:serviceaccount:brimble-') && !request.userInfo.username.startsWith('system:serviceaccount:kube-'))"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "object.spec.type != 'LoadBalancer' || (has(object.spec.loadBalancerClass) && object.spec.loadBalancerClass != '') || !has(object.spec.externalTrafficPolicy) || object.spec.externalTrafficPolicy != 'Local'",
+            "message": "Brimble load balancers don't support externalTrafficPolicy: Local yet. Set it to Cluster or leave it out"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-load-balancer-services"
+      },
+      "spec": {
+        "policyName": "brimble-load-balancer-services",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
         "name": "brimble-pod-security-namespaces"
       },
       "spec": {

@@ -76,6 +76,8 @@ The refusal message says what to add. These rules exist only as file-loaded poli
 
 `brimble-service-external-ips` refuses Services that set `spec.externalIPs` (CVE-2020-8554: any IP, including another tenant's, could be hijacked inside the cluster). Use a LoadBalancer Service instead.
 
+`brimble-load-balancer-services` refuses a LoadBalancer Service with `externalTrafficPolicy: Local`. Only the nodes that run its pods would answer, and the load balancer doesn't know which ones they are, so it would get an address that never answers.
+
 Customers hold no rights to create CertificateSigningRequests or to impersonate users outside their own namespaces, so GKE Autopilot's rules for those have nothing to block here. Revisit if the customer role ever gains them.
 
 ## Remaining isolation limits
