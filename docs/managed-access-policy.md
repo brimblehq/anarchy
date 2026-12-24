@@ -23,7 +23,7 @@ On BYO the customer has root on the machine and can change the files, as they co
 
 Kubernetes RBAC cannot subtract namespaces from a global grant. The member identity therefore receives:
 
-- A limited global ClusterRole: node/PV reads, namespace management, CRD/admission-object management and RBAC object management subject to Kubernetes' built-in bind/escalation checks. No impersonate, bind or escalate verbs are granted.
+- A limited global ClusterRole: reads of workloads, Services, events, nodes and volumes in every namespace (never Secrets, ConfigMaps, logs or exec), namespace management, CRD/admission-object management and RBAC object management subject to Kubernetes' built-in bind/escalation checks. No impersonate, bind or escalate verbs are granted.
 - A namespace-scoped binding to the built-in admin role in existing customer namespaces. Newly created namespaces receive bindings on the next reconciliation tick.
 - No namespace grant in any `kube-*` or `brimble-*` namespace, or `brimble` itself. This prevents ordinary reads of Brimble's Secrets as well as writes. Admission rejects member namespace mutations that would target these reserved names.
 
@@ -117,4 +117,4 @@ the previously documented removal window on older Kubernetes versions.
 
 ## Member access levels
 
-The agent advertises scoped_roles and only binds valid admin, deploy and view leases. Admin receives the managed customer ClusterRole and namespace admin; deploy receives namespace edit; view receives namespace view. Protected namespaces are omitted. Each request receives an individual ServiceAccount. Expired and revoked account identities are removed before applying new bindings, which invalidates bound tokens once Kubernetes processes the deletion. The native token expiry remains the fallback when reconciliation is unavailable.
+The agent advertises scoped_roles and only binds valid admin, deploy and view leases. Admin receives the managed customer ClusterRole and namespace admin; deploy receives namespace edit; view receives namespace view. Deploy and view also get `brimble-customer-read`: list namespaces, storage classes, ingress classes and priority classes. Protected namespaces are omitted. Each request receives an individual ServiceAccount. Expired and revoked account identities are removed before applying new bindings, which invalidates bound tokens once Kubernetes processes the deletion. The native token expiry remains the fallback when reconciliation is unavailable.

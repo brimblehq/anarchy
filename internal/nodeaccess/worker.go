@@ -115,34 +115,7 @@ func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) e
 	if err := w.apply(ctx, []manifest{resource("v1", "Namespace", Namespace, "")}); err != nil {
 		return fmt.Errorf("prepare member access namespace failed")
 	}
-	objects := []manifest{}
-	role := resource("rbac.authorization.k8s.io/v1", "ClusterRole", "brimble-customer-access", "")
-	role["rules"] = []manifest{
-		{"apiGroups": []string{""}, "resources": []string{"nodes", "persistentvolumes"}, "verbs": []string{"get", "list", "watch"}},
-		{"apiGroups": []string{""}, "resources": []string{"namespaces"}, "verbs": []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
-		{
-			"apiGroups": []string{"apiextensions.k8s.io"},
-			"resources": []string{"customresourcedefinitions"},
-			"verbs":     []string{"get", "list", "watch", "create", "update", "patch", "delete"},
-		},
-		{
-			"apiGroups": []string{"admissionregistration.k8s.io"},
-			"resources": []string{
-				"validatingadmissionpolicies",
-				"validatingadmissionpolicybindings",
-				"validatingwebhookconfigurations",
-				"mutatingwebhookconfigurations",
-			},
-			"verbs": []string{"get", "list", "watch", "create", "update", "patch", "delete"},
-		},
-		{
-			"apiGroups": []string{"rbac.authorization.k8s.io"},
-			"resources": []string{"clusterroles", "clusterrolebindings"},
-			"verbs":     []string{"get", "list", "watch", "create", "update", "patch", "delete"},
-		},
-		{"apiGroups": []string{"storage.k8s.io"}, "resources": []string{"storageclasses"}, "verbs": []string{"get", "list", "watch"}},
-	}
-	objects = append(objects, role)
+	objects := customerRoles()
 	raw, err := w.Kubectl.Run(ctx, nil, "get", "namespaces", "-o", "json")
 	if err != nil {
 		return fmt.Errorf("list customer namespaces failed")
@@ -177,10 +150,12 @@ func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) e
 		subject := []manifest{{"kind": "ServiceAccount", "name": name, "namespace": Namespace}}
 		binding := resource("rbac.authorization.k8s.io/v1", "ClusterRoleBinding", "brimble-access-"+name, "")
 		binding["subjects"] = subject
+		clusterRole := readRole
 		if lease.GetAccessLevel() == "admin" {
-			binding["roleRef"] = manifest{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "brimble-customer-access"}
-			objects = append(objects, binding)
+			clusterRole = adminRole
 		}
+		binding["roleRef"] = manifest{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": clusterRole}
+		objects = append(objects, binding)
 		for _, ns := range namespaces.Items {
 			if Protected(ns.Metadata.Name) || ns.Metadata.DeletionTimestamp != nil {
 				continue
