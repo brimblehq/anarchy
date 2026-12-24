@@ -100,6 +100,26 @@ func TestStaticPoliciesKeepTheSameRulesAsTheFallback(t *testing.T) {
 	}
 }
 
+// A refusal is all a customer sees, so each one must say what was refused and what to do about it.
+func TestRefusalsSayWhatToChange(t *testing.T) {
+	seen := map[string]string{}
+	for _, item := range renderStatic(t, true) {
+		if item.Kind != "ValidatingAdmissionPolicy" {
+			continue
+		}
+		for _, v := range item.Spec["validations"].([]interface{}) {
+			message, _ := v.(map[string]interface{})["message"].(string)
+			if len(message) < 40 || strings.Contains(message, "denied this request") {
+				t.Errorf("%s: %q doesn't say what to change", item.Metadata.Name, message)
+			}
+			if other, taken := seen[message]; taken && message != ScopeMessage {
+				t.Errorf("%s and %s refuse with the same message", item.Metadata.Name, other)
+			}
+			seen[message] = item.Metadata.Name
+		}
+	}
+}
+
 func TestAdmissionObjectPolicyOnlyGuardsBrimbleNamesFromCustomers(t *testing.T) {
 	policy := admissionObjectPolicy()[0]["spec"].(manifest)
 	conditions := policy["matchConditions"].([]manifest)

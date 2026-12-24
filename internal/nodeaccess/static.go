@@ -59,7 +59,7 @@ func admissionObjectPolicy() []manifest {
 			"matchConditions": []manifest{{"name": "customer-identity", "expression": customerIdentity}},
 			"validations": []manifest{{
 				"expression": "!(request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name).startsWith('brimble-')",
-				"message":    "Brimble managed-cluster access policy denied this request",
+				"message":    "Webhooks and admission policies named brimble-* are reserved for Brimble. Use another name",
 			}},
 		},
 	}
@@ -94,7 +94,7 @@ var SensitiveGroups = []string{
 }
 
 // ScopeMessage tells a customer what their webhook or policy needs.
-var ScopeMessage = "Brimble managed-cluster access policy denied this request: admission webhooks and policies must not reach Brimble's namespaces. Add a namespaceSelector matchExpression {key: kubernetes.io/metadata.name, operator: NotIn, values: [" + strings.Join(
+var ScopeMessage = "Admission webhooks and policies can't reach Brimble's namespaces. Add a namespaceSelector matchExpression {key: kubernetes.io/metadata.name, operator: NotIn, values: [" + strings.Join(
 	nodenetguard.ExemptNamespaces,
 	", ",
 ) + "]}, and set scope: Namespaced on rules for the core, RBAC, CRD, admission, certificate, authentication, authorization, storage, Cilium or k3s API groups (or \"*\")."
