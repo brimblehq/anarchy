@@ -94,6 +94,10 @@ func (i Installer) StageRecovery(ctx context.Context, p *nodepb.InstallPlan) err
 		if err = os.MkdirAll(i.Files.Path("/var/lib/rancher/k3s/server/logs"), 0700); err != nil {
 			return err
 		}
+		// A replacement machine never ran Install, and the config below points the API server at these files.
+		if _, err = i.installAdmission(p); err != nil {
+			return err
+		}
 	}
 	if _, err = i.Files.Write(ConfigPath, config, 0600); err != nil {
 		return err

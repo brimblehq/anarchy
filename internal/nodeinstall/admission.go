@@ -7,6 +7,7 @@ import (
 
 	"github.com/brimblehq/anarchy/internal/nodeaccess"
 	"github.com/brimblehq/anarchy/internal/nodenetguard"
+	"github.com/brimblehq/anarchy/internal/nodepb"
 )
 
 // Manifest-based admission control (KEP-5793) is the default way Brimble's policies are enforced.
@@ -70,4 +71,20 @@ func admissionConfig(version string) []byte {
 
 func staticPolicies(dedicated bool) ([]byte, error) {
 	return nodeaccess.StaticPolicies(dedicated)
+}
+
+// installAdmission writes the admission rules and the config that loads them. It must come before the k3s config:
+// an API server pointed at a missing or invalid file will not start.
+func (i Installer) installAdmission(plan *nodepb.InstallPlan) (changed bool, err error) {
+	if supported, _ := staticAdmission(plan.GetKubernetesVersion()); supported {
+		policies, err := staticPolicies(plan.GetDedicatedControlPlane())
+		if err != nil {
+			return false, err
+		}
+		// The API server reloads changed policies by itself; only the config file needs a restart.
+		if _, err := i.Files.Write(StaticPolicyPath, policies, 0o600); err != nil {
+			return false, err
+		}
+	}
+	return i.Files.Write(AdmissionConfigPath, admissionConfig(plan.GetKubernetesVersion()), 0o600)
 }
