@@ -70,6 +70,11 @@ func (i Installer) Upgrade(ctx context.Context, plan *nodepb.InstallPlan) error 
 	if i.Options.Role == Server {
 		next.EtcdHash = plan.GetEtcdArchive().GetSha256()
 	}
+	// The gate needs a k3s restart, which a real upgrade does anyway with the other control planes still serving.
+	if i.wantsGate(plan) && i.runningVersion(ctx) != plan.GetK3SVersion() {
+		admission, err := os.ReadFile(i.Files.Path(AdmissionConfigPath))
+		next.Gate = next.Gate || err == nil && strings.Contains(string(admission), StaticPolicyDir)
+	}
 	// The record moves first, so a restart part way through still knows which release the node is going to.
 	if next != installed {
 		encoded, _ := json.MarshalIndent(next, "", "  ")
@@ -86,6 +91,21 @@ func (i Installer) Upgrade(ctx context.Context, plan *nodepb.InstallPlan) error 
 	if i.Options.Role == Server {
 		if err := i.installEtcd(cache(plan.GetEtcdArchive())); err != nil {
 			return err
+		}
+	}
+	if next.Gate {
+		// Nodes installed by an older agent also lack the automatic webhook fixes, which need the same restart.
+		if _, err := i.installAdmission(plan); err != nil {
+			return err
+		}
+		service, _, err := i.installGate()
+		if err != nil {
+			return err
+		}
+		if service {
+			if err := i.restartGate(ctx); err != nil {
+				return err
+			}
 		}
 	}
 	unit := "k3s"

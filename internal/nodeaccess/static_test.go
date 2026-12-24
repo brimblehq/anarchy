@@ -103,7 +103,7 @@ func TestStaticPoliciesKeepTheSameRulesAsTheFallback(t *testing.T) {
 func TestAdmissionObjectPolicyOnlyGuardsBrimbleNamesFromCustomers(t *testing.T) {
 	policy := admissionObjectPolicy()[0]["spec"].(manifest)
 	conditions := policy["matchConditions"].([]manifest)
-	if len(conditions) != 1 || !strings.Contains(conditions[0]["expression"].(string), "system:serviceaccount:brimble-access:member-") {
+	if len(conditions) != 1 || conditions[0]["expression"] != customerIdentity {
 		t.Fatal("the guard must only match customer identities, so Brimble's own repairs still work")
 	}
 	expression := policy["validations"].([]manifest)[0]["expression"].(string)
@@ -134,9 +134,12 @@ func TestNetworkGuardrailsCannotBeRemovedByCustomers(t *testing.T) {
 		if guard == nil || !bound {
 			t.Fatalf("dedicated=%v: the network rules guard and its binding must be in the common set", dedicated)
 		}
+		if condition := guard["spec"].(map[string]interface{})["matchConditions"].([]interface{})[0].(map[string]interface{}); condition["expression"] != customerIdentity {
+			t.Fatal("the guard must match every customer identity")
+		}
 		raw, _ := json.Marshal(guard["spec"])
 		spec := string(raw)
-		for _, want := range []string{`"cilium.io"`, `"ciliumclusterwidenetworkpolicies"`, `"customresourcedefinitions"`, `"DELETE"`, `"UPDATE"`, "endsWith('.cilium.io')", "startsWith('brimble-')", "oldObject.metadata.name", "system:serviceaccount:brimble-access:member-"} {
+		for _, want := range []string{`"cilium.io"`, `"ciliumclusterwidenetworkpolicies"`, `"customresourcedefinitions"`, `"DELETE"`, `"UPDATE"`, "endsWith('.cilium.io')", "startsWith('brimble-')", "oldObject.metadata.name"} {
 			if !strings.Contains(spec, want) {
 				t.Fatalf("guard is missing %s", want)
 			}

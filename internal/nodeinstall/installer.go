@@ -51,6 +51,8 @@ type PeerReporter interface {
 
 type installation struct {
 	AppEgress bool `json:"appEgress,omitempty"`
+	// Gate is set where the deny gate is installed. Nodes installed before it existed get it at their next upgrade.
+	Gate bool `json:"gate,omitempty"`
 	InstallRecord
 	ConfigHash  string `json:"configHash"`
 	BinaryHash  string `json:"binaryHash"`
@@ -91,10 +93,12 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		ServiceCIDR: plan.GetServiceCidr(),
 		CiliumMTU:   plan.GetCiliumMtu(),
 	}
-	intent.AppEgress = i.AppEgress
+	intent.AppEgress, intent.Gate = i.AppEgress, i.wantsGate(plan)
 	if old, err := os.ReadFile(i.Files.Path(IntentPath)); err == nil {
 		var existing installation
-		if json.Unmarshal(old, &existing) != nil || existing != intent {
+		decodeErr := json.Unmarshal(old, &existing)
+		intent.Gate = existing.Gate
+		if decodeErr != nil || existing != intent {
 			return nil, fmt.Errorf("UNIMPLEMENTED: changing an installed node's identity, version or configuration requires a lifecycle operation")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -195,23 +199,24 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		return nil, err
 	}
 	changed = changed || imagesChanged
-	// Policy files go first: an API server pointed at a missing or invalid file will not start.
 	if i.Options.Role == Server {
-		if supported, _ := staticAdmission(plan.GetKubernetesVersion()); supported {
-			policies, err := staticPolicies(plan.GetDedicatedControlPlane())
-			if err != nil {
-				return nil, err
-			}
-			// The API server reloads changed policies by itself; only the config file needs a restart.
-			if _, err := i.Files.Write(StaticPolicyPath, policies, 0o600); err != nil {
-				return nil, err
-			}
-		}
-		admissionChanged, err := i.Files.Write(AdmissionConfigPath, admissionConfig(plan.GetKubernetesVersion()), 0o600)
+		admissionChanged, err := i.installAdmission(plan)
 		if err != nil {
 			return nil, err
 		}
 		changed = changed || admissionChanged
+	}
+	if intent.Gate {
+		service, server, err := i.installGate()
+		if err != nil {
+			return nil, err
+		}
+		if service {
+			if err := i.restartGate(ctx); err != nil {
+				return nil, err
+			}
+		}
+		changed = changed || server
 	}
 	configChanged, err := i.Files.Write(ConfigPath, config, 0o600)
 	if err != nil {

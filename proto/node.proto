@@ -81,6 +81,8 @@ message ClusterAccessTask {
   int64 expires_at_unix = 6;
   repeated ClusterAccessLease leases = 7;
   string policy_claim = 8;
+  // Give cluster admins the wide role operators need, once every control plane proves it refuses what it must.
+  bool customer_operators = 9;
 }
 message ClusterAccessReport {
   string task_id = 1;
@@ -90,6 +92,8 @@ message ClusterAccessReport {
   int64 expires_at_unix = 4;
   string policy_claim = 5;
   string error_code = 6;
+  // The wide role is in place.
+  bool customer_operators = 7;
 }
 message ClusterAccessReceipt { bool accepted = 1; }
 
