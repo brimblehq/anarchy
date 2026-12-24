@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -64,6 +65,45 @@ func TestDoJSONAPIError(t *testing.T) {
 	}
 	if apiErr.Status != 401 || apiErr.Message != "Invalid API key" {
 		t.Fatalf("got %+v", apiErr)
+	}
+}
+
+// Older Core versions send the text as error; some answers only set error to true.
+func TestAPIErrorReadsEitherField(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"error":"Your cluster is being updated."}`:          "Your cluster is being updated.",
+		`{"message":"Your cluster is busy.","error":"other"}`: "Your cluster is busy.",
+		`{"message":"Not found","error":true}`:                "Not found",
+		`{"error":true}`:                                      "",
+	} {
+		var apiErr *APIError
+		if err := parseAPIError(http.StatusConflict, []byte(body)); !errors.As(err, &apiErr) || apiErr.Message != want {
+			t.Errorf("%s: got %v, want message %q", body, err, want)
+		}
+	}
+}
+
+func TestDownloadKubeconfigSaysWhatItWaitsFor(t *testing.T) {
+	ready := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ready {
+			_, _ = w.Write([]byte("kind: Config"))
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"data":{"state":"pending","reason":"Waiting for your cluster."}}`))
+	}))
+	defer srv.Close()
+
+	c := &Core{http: NewHTTP(HTTPOptions{BaseURL: srv.URL})}
+	waiting, err := c.DownloadKubeconfig(context.Background(), "cluster", "request", "")
+	if err != nil || waiting.Ready || waiting.Reason != "Waiting for your cluster." {
+		t.Fatalf("got %+v, %v", waiting, err)
+	}
+	ready = true
+	done, err := c.DownloadKubeconfig(context.Background(), "cluster", "request", "")
+	if err != nil || !done.Ready || string(done.Data) != "kind: Config" {
+		t.Fatalf("got %+v, %v", done, err)
 	}
 }
 

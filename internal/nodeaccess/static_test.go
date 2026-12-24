@@ -120,6 +120,24 @@ func TestRefusalsSayWhatToChange(t *testing.T) {
 	}
 }
 
+// The load balancer can't honour these, so a Service must not look accepted and then ignore them.
+func TestLoadBalancerSettingsBrimbleIgnoresAreRefused(t *testing.T) {
+	refused := ""
+	for _, item := range renderStatic(t, false) {
+		if item.Kind != "ValidatingAdmissionPolicy" {
+			continue
+		}
+		for _, v := range item.Spec["validations"].([]interface{}) {
+			refused += v.(map[string]interface{})["expression"].(string) + "\n"
+		}
+	}
+	for _, field := range []string{"object.spec.loadBalancerIP == ''", "object.spec.sessionAffinity != 'ClientIP'", "object.spec.externalTrafficPolicy != 'Local'"} {
+		if !strings.Contains(refused, field) {
+			t.Errorf("no policy checks %s", field)
+		}
+	}
+}
+
 func TestAdmissionObjectPolicyOnlyGuardsBrimbleNamesFromCustomers(t *testing.T) {
 	policy := admissionObjectPolicy()[0]["spec"].(manifest)
 	conditions := policy["matchConditions"].([]manifest)

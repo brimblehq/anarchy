@@ -22,14 +22,15 @@ func newClusterCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "cluster",
 		Aliases: []string{"clusters", "k8s"},
-		Short:   "Reach your Kubernetes clusters",
-		Long: `Reach your Brimble Kubernetes clusters from this machine.
+		Short:   "Reach your Kubernetes clusters and follow their changes",
+		Long: `Reach your Brimble Kubernetes clusters from this machine, and see how your
+changes to them are doing.
 
 A cluster in private mode has no public Kubernetes API: kubectl reaches it only
 through "brimble cluster proxy", which opens a short-lived, encrypted tunnel to
 Brimble's access hubs with your Brimble login or API key.`,
 	}
-	cmd.AddCommand(newClusterProxyCmd(), newClusterKubectlCmd(), newClusterKubeconfigCmd())
+	cmd.AddCommand(newClusterProxyCmd(), newClusterKubectlCmd(), newClusterKubeconfigCmd(), newClusterChangesCmd())
 	return cmd
 }
 
@@ -133,6 +134,13 @@ func newClusterKubectlCmd() *cobra.Command {
 	return cmd
 }
 
+func kubeconfigTimeout(reason string) error {
+	if reason == "" {
+		return errors.New("your cluster didn't prepare the kubeconfig in time. Try again")
+	}
+	return fmt.Errorf("your cluster didn't prepare the kubeconfig in time. %s", reason)
+}
+
 func newClusterKubeconfigCmd() *cobra.Command {
 	var file string
 	cmd := &cobra.Command{
@@ -158,16 +166,16 @@ it already sends kubectl through "brimble cluster proxy".`,
 				}
 				deadline := time.Now().Add(2 * time.Minute)
 				for {
-					body, ready, err := coreClient.DownloadKubeconfig(ctx, args[0], request.RequestID, cfg.TeamID)
+					download, err := coreClient.DownloadKubeconfig(ctx, args[0], request.RequestID, cfg.TeamID)
 					if err != nil {
 						return err
 					}
-					if ready {
-						data = body
+					if download.Ready {
+						data = download.Data
 						return nil
 					}
 					if time.Now().After(deadline) {
-						return errors.New("the cluster did not issue the kubeconfig in time; retry")
+						return kubeconfigTimeout(download.Reason)
 					}
 					select {
 					case <-ctx.Done():

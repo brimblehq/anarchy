@@ -154,6 +154,9 @@ message LoadBalancerService {
   int64 created_unix = 7;
   // The only client addresses the customer lets in (spec.loadBalancerSourceRanges), as CIDRs. Empty lets everyone in.
   repeated string source_ranges = 8;
+  // The agent's own fingerprint of the settings above. It comes back with the Service's state, so the agent never shows
+  // a result that belongs to older settings. Kubernetes gives Services no generation to compare.
+  string spec_hash = 9;
 }
 
 message LoadBalancerServicePort {
@@ -173,11 +176,24 @@ message LoadBalancerAddressRequest {
 // Only Services holding a reservation are listed; any other Service has no address yet.
 message LoadBalancerAddressList {
   repeated LoadBalancerServiceAddress addresses = 1;
+  // Where each Service's load balancer stands. Empty when the cluster service doesn't work it out.
+  repeated LoadBalancerServiceState states = 2;
 }
 
 message LoadBalancerServiceAddress {
   string uid = 1;
   string ip = 2;
+}
+
+message LoadBalancerServiceState {
+  string uid = 1;
+  // spec_hash of the settings this state is about.
+  string spec_hash = 2;
+  // pending, ready or failed.
+  string state = 3;
+  // One CamelCase word for programs, and the same for people, with what to do about it.
+  string reason = 4;
+  string message = 5;
 }
 
 message EnrollRequest {

@@ -286,6 +286,14 @@
           {
             "expression": "object.spec.type != 'LoadBalancer' || (has(object.spec.loadBalancerClass) && object.spec.loadBalancerClass != '') || !has(object.spec.externalTrafficPolicy) || object.spec.externalTrafficPolicy != 'Local'",
             "message": "Brimble load balancers don't support externalTrafficPolicy: Local yet. Set it to Cluster or leave it out"
+          },
+          {
+            "expression": "object.spec.type != 'LoadBalancer' || (has(object.spec.loadBalancerClass) && object.spec.loadBalancerClass != '') || !has(object.spec.loadBalancerIP) || object.spec.loadBalancerIP == ''",
+            "message": "Brimble chooses the public IP of a load balancer. Leave out loadBalancerIP"
+          },
+          {
+            "expression": "object.spec.type != 'LoadBalancer' || (has(object.spec.loadBalancerClass) && object.spec.loadBalancerClass != '') || !has(object.spec.sessionAffinity) || object.spec.sessionAffinity != 'ClientIP'",
+            "message": "Brimble load balancers don't support sessionAffinity: ClientIP. Set it to None or leave it out"
           }
         ]
       }
