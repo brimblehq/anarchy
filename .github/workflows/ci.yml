@@ -28,6 +28,10 @@ jobs:
       - name: Test
         run: go test -race -count=1 ./...
 
+      - name: Test access rules
+        working-directory: internal/ruletest
+        run: go test -count=1 ./...
+
       - name: Build
         run: make build
 

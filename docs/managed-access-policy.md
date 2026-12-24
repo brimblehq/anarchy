@@ -27,6 +27,8 @@ Kubernetes RBAC cannot subtract namespaces from a global grant. The member ident
 - A namespace-scoped binding to the built-in admin role in existing customer namespaces. Newly created namespaces receive bindings on the next reconciliation tick.
 - No namespace grant in any `kube-*` or `brimble-*` namespace, or `brimble` itself. This prevents ordinary reads of Brimble's Secrets as well as writes. Admission rejects member namespace mutations that would target these reserved names.
 
+This narrow role applies where the customer-operators switch is off or a control plane has not proven its protection. Everywhere else admins hold the wide role described under "Customer operators".
+
 Node objects are read-only in this first version, including workers. It is not a blanket cluster-admin replacement: Helm charts requiring global privileges the member does not hold can require a reviewed managed add-on. Customers can manage their own admission objects; controllers must be installed in customer namespaces.
 
 ## Dedicated control planes
@@ -64,9 +66,11 @@ Limit: pods with `hostNetwork` are the node and are not covered; customers who r
 
 Customers keep admission webhooks and admission policies for their own tools (cert-manager, Istio, Kyverno), but those may not reach Brimble. Without this, a customer mutating webhook on Pods in all namespaces could add a privileged container to Cilium's pods in `kube-system`; those pods are exempt from Brimble's rules and run on control planes, so the customer would be root on every control plane. A webhook on Secrets would also read every Secret Brimble's components write.
 
+Most charts leave these fields out, so on control planes installed or upgraded by this version the API server first adds them itself: a file-loaded `MutatingAdmissionPolicy` appends the missing `NotIn` expression and sets the scope, keeping what the customer wrote. The two rules below then check the result, so nothing depends on the automatic step being right. Older control planes only refuse.
+
 Two file-loaded rules check every customer create or update of a webhook configuration (`brimble-webhook-scope`) or admission policy (`brimble-admission-policy-scope`). Every webhook, and every policy, must:
 - have a `namespaceSelector` that keeps out every Brimble namespace (`kube-system`, `kube-public`, `kube-node-lease`, `brimble-system`, `brimble-access`): a `kubernetes.io/metadata.name` `NotIn` listing all of them, or `In` / `matchLabels` naming none of them;
-- set `scope: Namespaced` on any rule for the core, RBAC, CRD, admission, certificate, authentication, authorization, storage, Cilium or k3s API groups, or `*`. Cluster-scoped objects (Nodes, PersistentVolumes, CSRs, TokenReviews, cluster roles) have no namespace, so the selector alone does not keep webhooks away from them. Rules for other groups, such as `cert-manager.io`, are unchanged.
+- set `scope: Namespaced` on any rule for the core, RBAC, CRD, admission, certificate, authentication, authorization, storage, scheduling, flow control, API registration, Cilium or k3s API groups, or `*`. Cluster-scoped objects (Nodes, PersistentVolumes, CSRs, TokenReviews, cluster roles) have no namespace, so the selector alone does not keep webhooks away from them. Rules for other groups, such as `cert-manager.io`, are unchanged.
 
 The refusal message says what to add. These rules exist only as file-loaded policies: the API server never runs API-created policies on admission objects. Deletes are not checked. Rules for webhooks that already exist apply at their next update; until then an existing broad webhook still reaches Brimble's namespaces (see limits below).
 
@@ -76,7 +80,40 @@ The refusal message says what to add. These rules exist only as file-loaded poli
 
 `brimble-service-external-ips` refuses Services that set `spec.externalIPs` (CVE-2020-8554: any IP, including another tenant's, could be hijacked inside the cluster). Use a LoadBalancer Service instead.
 
-Customers hold no rights to create CertificateSigningRequests or to impersonate users outside their own namespaces, so GKE Autopilot's rules for those have nothing to block here. Revisit if the customer role ever gains them.
+With the narrow role, customers hold no rights to create CertificateSigningRequests or to impersonate users outside their own namespaces. The wide role grants both, and the deny gate refuses the dangerous part: approving or signing for `kubernetes.io/*` signers, and impersonating platform identities.
+
+## Customer operators
+
+Installing Argo CD, KEDA or External Secrets means creating cluster roles with permissions the narrow role does not hold, and Kubernetes lets nobody grant what they do not hold. So the wide role allows everything, and two layers on every control plane take the platform's part back:
+
+- **The deny gate** (`internal/nodegate`) judges who does what to which object. It is an authorization webhook the API server asks before RBAC. The rules are CEL conditions in the API server's own authorization file; a request that matches one is sent to `brimble-gate`, a small service on the same machine that always answers "denied" with a reason. Everything else never leaves the API server. If the service is down, matching requests are still denied.
+- **The file-loaded admission rules** judge what is inside an object, which the gate cannot see.
+
+A customer is anyone who is not a Kubernetes or Brimble component, including users reached by impersonation.
+
+The gate refuses customers: changes, exec, logs, tokens and Secret reads in protected namespaces; changes to nodes; approving or signing certificates for `kubernetes.io/*` signers; impersonating platform identities; changes to k3s, Helm controller, flow control and Cilium objects (except `CiliumNetworkPolicy`); volume attachments; Service status; Pod bindings; and the API server's debug and log paths.
+
+The added admission rules refuse: changing or deleting cluster objects that Brimble, k3s or Helm installed from a protected namespace; PersistentVolumes that are not CSI or NFS; `local-path` StorageClasses with parameters; APIServices for Kubernetes or Brimble groups; RoleBindings in `kube-system` other than to `extension-apiserver-authentication-reader`; and any change to the `kubernetes` Service, Endpoints or EndpointSlices in `default`.
+
+### When the wide role is given
+
+Heracle's `CLUSTER_CUSTOMER_OPERATORS_ENABLED` is on by default. While it is on, the caretaker asks every control plane, by its own address, two questions as a customer that does not exist: may I read a Secret in `kube-system`, and may I take over a `k8s.io` API group (a dry run). Only when all of them refuse both does it write the wide role. One that answers without refusing means the narrow role. One that is down leaves the role as it is. The report tells heracle which role is in place.
+
+- New managed clusters on Kubernetes 1.36 or later get the gate even while the switch is off. Existing ones get it at their next Kubernetes upgrade, because it needs an API server restart. Bring-your-own clusters never do.
+- Turning the switch off stops new grants. It does not remove operators already installed or the roles they hold, so keep the gate on any cluster that ever had the wide role, and do not add control planes to it with an older CLI.
+- The rules are refreshed when a newer agent starts. The API server reloads them, and keeps the old ones if the new file is invalid.
+
+### What still does not work
+
+- Charts that use `kube-system`, such as cert-manager's leader election and kube-prometheus-stack's control-plane Services, need those values changed.
+- Tools that label or taint nodes, need the host (privileged, `hostPath`, host network), or read system pod logs are refused.
+
+### What it does not protect
+
+- Operators may list Secrets in all namespaces at once, and that list includes `brimble-system`, `brimble-cert-manager` and `kube-system`. Kubernetes cannot filter a list, and External Secrets and cert-manager need it. The cloud provider's own key is never in the cluster. What the list exposes belongs to this one cluster: the autoscaler key (limited to this cluster's own pools), the storage key (checked per cluster), telemetry write tokens, the egress webhook key, cert-manager's account key, node password hashes, and k3s' serving key. That last one could imitate the API server, which is why nobody may change the addresses behind the `kubernetes` Service.
+- The API server's Service proxy can be pointed at addresses inside the cluster network through a customer's own EndpointSlice.
+
+`internal/ruletest` runs every rule through CEL, as customer and as platform. None of this has run on a real API server yet.
 
 ## Remaining isolation limits
 

@@ -18,7 +18,10 @@ const (
 	// only the policy file. Files.Write's temporary files have no extension and are not loaded.
 	StaticPolicyDir  = "/var/lib/rancher/k3s/server/brimble-admission-policies"
 	StaticPolicyPath = StaticPolicyDir + "/brimble-policies.json"
-	staticGate       = "ManifestBasedAdmissionControlConfig"
+	// Mutations have a directory of their own: each plugin refuses files holding the other's kinds.
+	StaticMutationDir  = "/var/lib/rancher/k3s/server/brimble-admission-mutations"
+	StaticMutationPath = StaticMutationDir + "/brimble-mutations.json"
+	staticGate         = "ManifestBasedAdmissionControlConfig"
 )
 
 // staticAdmission reports whether this Kubernetes version can load admission policies from files,
@@ -52,14 +55,19 @@ func admissionConfig(version string) []byte {
 		},
 	}}
 	if supported, _ := staticAdmission(version); supported {
-		plugins = append(plugins, map[string]any{
-			"name": "ValidatingAdmissionPolicy",
-			"configuration": map[string]any{
-				"apiVersion":         "apiserver.config.k8s.io/v1",
-				"kind":               "ValidatingAdmissionPolicyConfiguration",
-				"staticManifestsDir": StaticPolicyDir,
-			},
-		})
+		for _, plugin := range []struct{ name, dir string }{
+			{"ValidatingAdmissionPolicy", StaticPolicyDir},
+			{"MutatingAdmissionPolicy", StaticMutationDir},
+		} {
+			plugins = append(plugins, map[string]any{
+				"name": plugin.name,
+				"configuration": map[string]any{
+					"apiVersion":         "apiserver.config.k8s.io/v1",
+					"kind":               plugin.name + "Configuration",
+					"staticManifestsDir": plugin.dir,
+				},
+			})
+		}
 	}
 	data, _ := json.MarshalIndent(map[string]any{
 		"apiVersion": "apiserver.config.k8s.io/v1",
@@ -69,20 +77,28 @@ func admissionConfig(version string) []byte {
 	return data
 }
 
-func staticPolicies(dedicated bool) ([]byte, error) {
-	return nodeaccess.StaticPolicies(dedicated)
+// writeStaticRules writes the files the API server loads. It reloads changed ones without a restart.
+func (i Installer) writeStaticRules(dedicated bool) error {
+	policies, err := nodeaccess.StaticPolicies(dedicated)
+	if err != nil {
+		return err
+	}
+	mutations, err := nodeaccess.StaticMutations()
+	if err != nil {
+		return err
+	}
+	if _, err := i.Files.Write(StaticPolicyPath, policies, 0o600); err != nil {
+		return err
+	}
+	_, err = i.Files.Write(StaticMutationPath, mutations, 0o600)
+	return err
 }
 
 // installAdmission writes the admission rules and the config that loads them. It must come before the k3s config:
 // an API server pointed at a missing or invalid file will not start.
 func (i Installer) installAdmission(plan *nodepb.InstallPlan) (changed bool, err error) {
 	if supported, _ := staticAdmission(plan.GetKubernetesVersion()); supported {
-		policies, err := staticPolicies(plan.GetDedicatedControlPlane())
-		if err != nil {
-			return false, err
-		}
-		// The API server reloads changed policies by itself; only the config file needs a restart.
-		if _, err := i.Files.Write(StaticPolicyPath, policies, 0o600); err != nil {
+		if err := i.writeStaticRules(plan.GetDedicatedControlPlane()); err != nil {
 			return false, err
 		}
 	}

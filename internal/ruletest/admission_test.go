@@ -1,0 +1,385 @@
+package ruletest
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/brimblehq/anarchy/internal/nodeaccess"
+	"github.com/google/cel-go/cel"
+	"github.com/google/cel-go/common/types"
+	"github.com/google/cel-go/ext"
+	"google.golang.org/protobuf/types/known/structpb"
+)
+
+type object = map[string]any
+
+type policy struct {
+	Kind     string
+	Metadata struct{ Name string }
+	Spec     struct {
+		MatchConstraints struct {
+			ResourceRules []struct{ APIGroups, Operations, Resources []string }
+		}
+		MatchConditions, Variables []struct{ Name, Expression string }
+		Validations                []struct{ Expression, Message string }
+		Mutations                  []struct{ JSONPatch struct{ Expression string } }
+	}
+}
+
+type request struct {
+	user, operation, group, resource, namespace string
+	object, old                                 object
+}
+
+func policies(t *testing.T, data []byte, err error, kind string) []policy {
+	t.Helper()
+	var list struct{ Items []policy }
+	if err != nil || json.Unmarshal(data, &list) != nil {
+		t.Fatalf("policies: %v", err)
+	}
+	return slices.DeleteFunc(list.Items, func(p policy) bool { return p.Kind != kind })
+}
+
+// standIn replaces JSONPatch, a type only the API server has, with a map holding the same fields, between open and end.
+func standIn(expression, open, end string) string {
+	const start = "JSONPatch{op: 'add', path: "
+	for {
+		before, rest, found := strings.Cut(expression, start)
+		if !found {
+			return expression
+		}
+		depth, length := 1, 0
+		for ; depth > 0; length++ {
+			switch rest[length] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+			}
+		}
+		path, value, _ := strings.Cut(rest[:length-1], ", value: ")
+		expression = before + open + "{'path': dyn(" + path + "), 'value': dyn(" + value + ")}" + end + rest[length:]
+	}
+}
+
+// evaluate runs one expression the way the API server does: objects are dynamic, literals may not mix types.
+func evaluate(t *testing.T, expression string, input map[string]any) any {
+	t.Helper()
+	expression = standIn(expression, "", "")
+	env, err := cel.NewEnv(
+		cel.HomogeneousAggregateLiterals(), ext.Strings(ext.StringsVersion(2)), ext.TwoVarComprehensions(), ext.Lists(ext.ListsVersion(3)),
+		cel.Variable("object", cel.DynType), cel.Variable("oldObject", cel.DynType), cel.Variable("request", cel.DynType), cel.Variable("variables", cel.DynType),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ast, issues := env.Compile(expression)
+	if issues.Err() != nil {
+		t.Fatalf("%v", issues.Err())
+	}
+	program, err := env.Program(ast, cel.CostLimit(1000000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := program.Eval(input)
+	if err != nil {
+		t.Fatalf("%s: %v", expression, err)
+	}
+	if out.Type() == types.BoolType || out.Type() == types.StringType {
+		return out.Value()
+	}
+	native, err := out.ConvertToNative(reflect.TypeFor[*structpb.Value]())
+	if err != nil {
+		t.Fatalf("%s: %v", expression, err)
+	}
+	return native.(*structpb.Value).AsInterface()
+}
+
+func (r request) input() map[string]any {
+	var current, old any = types.NullValue, types.NullValue
+	if r.object != nil {
+		current = r.object
+	}
+	if r.old != nil {
+		old = r.old
+	}
+	return map[string]any{
+		"object": current, "oldObject": old, "variables": object{},
+		"request": object{
+			"operation": r.operation, "namespace": r.namespace, "userInfo": object{"username": r.user},
+			"resource": object{"group": r.group, "resource": r.resource},
+		},
+	}
+}
+
+func (r request) matches(t *testing.T, p policy) (map[string]any, bool) {
+	has := func(list []string, value string) bool {
+		return slices.Contains(list, "*") || slices.Contains(list, value)
+	}
+	input := r.input()
+	if !slices.ContainsFunc(p.Spec.MatchConstraints.ResourceRules, func(m struct{ APIGroups, Operations, Resources []string }) bool {
+		return has(m.APIGroups, r.group) && has(m.Operations, r.operation) && has(m.Resources, r.resource)
+	}) {
+		return nil, false
+	}
+	for _, c := range p.Spec.MatchConditions {
+		if evaluate(t, c.Expression, input) != true {
+			return nil, false
+		}
+	}
+	for _, v := range p.Spec.Variables {
+		input["variables"].(object)[v.Name] = evaluate(t, v.Expression, input)
+	}
+	return input, true
+}
+
+// add applies one JSON Patch "add".
+func add(t *testing.T, target any, path []string, value any) any {
+	t.Helper()
+	if len(path) == 0 {
+		return value
+	}
+	switch node := target.(type) {
+	case object:
+		if len(path) > 1 && node[path[0]] == nil {
+			t.Fatalf("patch path %v has no parent", path)
+		}
+		node[path[0]] = add(t, node[path[0]], path[1:], value)
+		return node
+	case []any:
+		if path[0] == "-" {
+			return append(node, value)
+		}
+		index, err := strconv.Atoi(path[0])
+		if err != nil || index >= len(node) || len(path) == 1 {
+			t.Fatalf("unexpected list path %v", path)
+		}
+		node[index] = add(t, node[index], path[1:], value)
+		return node
+	}
+	t.Fatalf("patch path %v reaches a %T", path, target)
+	return nil
+}
+
+func clone(o object) object {
+	data, _ := json.Marshal(o)
+	var result object
+	_ = json.Unmarshal(data, &result)
+	return result
+}
+
+// admit applies the automatic fixes and returns the stored object and the refusal, if any.
+func admit(t *testing.T, r request) (object, string) {
+	t.Helper()
+	if r.object != nil {
+		r.object = clone(r.object)
+	}
+	mutations, err := nodeaccess.StaticMutations()
+	for _, p := range policies(t, mutations, err, "MutatingAdmissionPolicy") {
+		for _, m := range p.Spec.Mutations {
+			input, ok := r.matches(t, p)
+			if !ok {
+				break
+			}
+			for _, step := range evaluate(t, m.JSONPatch.Expression, input).([]any) {
+				operation := step.(object)
+				path := strings.Split(strings.TrimPrefix(operation["path"].(string), "/"), "/")
+				r.object = add(t, r.object, path, operation["value"]).(object)
+			}
+		}
+	}
+	rules, err := nodeaccess.StaticPolicies(true)
+	for _, p := range policies(t, rules, err, "ValidatingAdmissionPolicy") {
+		input, ok := r.matches(t, p)
+		if !ok {
+			continue
+		}
+		for _, v := range p.Spec.Validations {
+			if evaluate(t, v.Expression, input) != true {
+				return r.object, p.Metadata.Name + ": " + v.Message
+			}
+		}
+	}
+	return r.object, ""
+}
+
+const operator = "system:serviceaccount:argocd:argocd-controller"
+
+func named(name string, fields object) object {
+	result := object{"metadata": object{"name": name}}
+	for key, value := range fields {
+		result[key] = value
+	}
+	return result
+}
+
+func labelled(o object, field, key, value string) object {
+	o["metadata"].(object)[field] = object{key: value}
+	return o
+}
+
+func TestAdmissionRules(t *testing.T) {
+	const (
+		rbac = "rbac.authorization.k8s.io"
+		apis = "apiregistration.k8s.io"
+	)
+	reader := object{"roleRef": object{"kind": "Role", "name": "extension-apiserver-authentication-reader"}}
+	cilium := labelled(named("cilium", nil), "annotations", "meta.helm.sh/release-namespace", "kube-system")
+	theirs := labelled(named("argocd", nil), "annotations", "meta.helm.sh/release-namespace", "argocd")
+	brimbleClass := labelled(named("fast", object{"provisioner": "csi.example.com"}), "labels", "app.kubernetes.io/managed-by", "brimble")
+	for name, c := range map[string]struct {
+		request
+		rule string // part of the policy name that must refuse; empty when allowed
+	}{
+		"hostPath volume":             {request{operation: "CREATE", resource: "persistentvolumes", object: named("x", object{"spec": object{"hostPath": object{"path": "/"}}})}, "volume-sources"},
+		"local volume":                {request{operation: "CREATE", resource: "persistentvolumes", object: named("x", object{"spec": object{"local": object{"path": "/"}}})}, "volume-sources"},
+		"CSI volume":                  {request{operation: "CREATE", resource: "persistentvolumes", object: named("x", object{"spec": object{"csi": object{"driver": "x"}}})}, ""},
+		"local-path with a pattern":   {request{operation: "CREATE", group: "storage.k8s.io", resource: "storageclasses", object: named("x", object{"provisioner": "rancher.io/local-path", "parameters": object{"pathPattern": "../../etc"}})}, "local-path-classes"},
+		"their storage class":         {request{operation: "CREATE", group: "storage.k8s.io", resource: "storageclasses", object: named("x", object{"provisioner": "csi.example.com", "parameters": object{"a": "b"}})}, ""},
+		"delete Brimble's class":      {request{operation: "DELETE", group: "storage.k8s.io", resource: "storageclasses", old: brimbleClass}, "managed-objects"},
+		"strip Brimble's label":       {request{operation: "UPDATE", group: "storage.k8s.io", resource: "storageclasses", old: brimbleClass, object: named("fast", object{"provisioner": "csi.example.com"})}, "managed-objects"},
+		"delete a system priority":    {request{operation: "DELETE", group: "scheduling.k8s.io", resource: "priorityclasses", old: named("system-node-critical", nil)}, "managed-objects"},
+		"their priority":              {request{operation: "CREATE", group: "scheduling.k8s.io", resource: "priorityclasses", object: named("web", nil)}, ""},
+		"delete Cilium's role":        {request{operation: "DELETE", group: rbac, resource: "clusterroles", old: cilium}, "managed-rbac"},
+		"delete cluster-admin":        {request{operation: "DELETE", group: rbac, resource: "clusterroles", old: labelled(named("cluster-admin", nil), "labels", "kubernetes.io/bootstrapping", "rbac-defaults")}, "managed-rbac"},
+		"their own cluster role":      {request{operation: "UPDATE", group: rbac, resource: "clusterroles", old: theirs, object: theirs}, ""},
+		"KEDA's kube-system binding":  {request{operation: "CREATE", group: rbac, resource: "rolebindings", namespace: "kube-system", object: named("keda-auth-reader", reader)}, ""},
+		"other kube-system binding":   {request{operation: "CREATE", group: rbac, resource: "rolebindings", namespace: "kube-system", object: named("x", object{"roleRef": object{"kind": "ClusterRole", "name": "cluster-admin"}})}, "system-bindings"},
+		"reader in another namespace": {request{operation: "CREATE", group: rbac, resource: "rolebindings", namespace: "brimble-system", object: named("x", reader)}, "system-bindings"},
+		"their namespace's binding":   {request{operation: "CREATE", group: rbac, resource: "rolebindings", namespace: "shop", object: named("x", object{"roleRef": object{"kind": "ClusterRole", "name": "cluster-admin"}})}, ""},
+		"metrics API":                 {request{operation: "CREATE", group: apis, resource: "apiservices", object: named("v1beta1.external.metrics.k8s.io", object{"spec": object{"group": "external.metrics.k8s.io"}})}, ""},
+		"their API group":             {request{operation: "CREATE", group: apis, resource: "apiservices", object: named("v1.kubevirt.io", object{"spec": object{"group": "subresources.kubevirt.io"}})}, ""},
+		"take over core":              {request{operation: "UPDATE", group: apis, resource: "apiservices", old: named("v1.", object{"spec": object{}}), object: named("v1.", object{"spec": object{}})}, "api-groups"},
+		"take over apps":              {request{operation: "UPDATE", group: apis, resource: "apiservices", old: named("v1.apps", object{"spec": object{"group": "apps"}}), object: named("v1.apps", object{"spec": object{"group": "apps"}})}, "api-groups"},
+		"take over rbac":              {request{operation: "DELETE", group: apis, resource: "apiservices", old: named("v1."+rbac, object{"spec": object{"group": rbac}})}, "api-groups"},
+		"take over Cilium":            {request{operation: "CREATE", group: apis, resource: "apiservices", object: named("v2.cilium.io", object{"spec": object{"group": "cilium.io"}})}, "api-groups"},
+		"delete the API address":      {request{operation: "DELETE", group: "discovery.k8s.io", resource: "endpointslices", namespace: "default", old: named("kubernetes", nil)}, "api-address"},
+		"add an API address":          {request{operation: "CREATE", group: "discovery.k8s.io", resource: "endpointslices", namespace: "default", object: labelled(named("mine", nil), "labels", "kubernetes.io/service-name", "kubernetes")}, "api-address"},
+		"relabel onto the API":        {request{operation: "UPDATE", group: "discovery.k8s.io", resource: "endpointslices", namespace: "default", old: named("mine", nil), object: labelled(named("mine", nil), "labels", "kubernetes.io/service-name", "kubernetes")}, "api-address"},
+		"their service in default":    {request{operation: "CREATE", resource: "services", namespace: "default", object: named("web", object{"spec": object{}})}, ""},
+		"make a system namespace":     {request{operation: "CREATE", resource: "namespaces", object: named("kube-mine", nil)}, "customer-namespaces"},
+		"delete Brimble's mutation":   {request{operation: "DELETE", group: "admissionregistration.k8s.io", resource: "mutatingadmissionpolicybindings", old: named("brimble-x", nil)}, "admission-objects"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// A plain user name (reached by impersonation) must be judged like an operator's service account.
+			for _, user := range []string{operator, "alice", "system:serviceaccount:brimble-access:member-0123"} {
+				c.user = user
+				if _, refusal := admit(t, c.request); (refusal == "") != (c.rule == "") || !strings.Contains(refusal, c.rule) {
+					t.Errorf("%s: got %q, want %q", user, refusal, c.rule)
+				}
+			}
+			for _, user := range []string{"system:admin", "system:serviceaccount:kube-system:helm-brimble-cilium"} {
+				c.user = user
+				if _, refusal := admit(t, c.request); refusal != "" {
+					t.Errorf("platform user %s is refused: %s", user, refusal)
+				}
+			}
+		})
+	}
+}
+
+func webhook(selector, rules any) object {
+	hook := object{"name": "a.example.com"}
+	if selector != nil {
+		hook["namespaceSelector"] = selector
+	}
+	if rules != nil {
+		hook["rules"] = rules
+	}
+	return named("theirs", object{"webhooks": []any{hook, object{"name": "b.example.com"}}})
+}
+
+func TestChartsInstallWithoutEditingTheirWebhooks(t *testing.T) {
+	pods := object{"apiGroups": []any{""}, "resources": []any{"pods"}, "scope": "*"}
+	certificates := object{"apiGroups": []any{"cert-manager.io"}, "resources": []any{"*"}, "scope": "*"}
+	optOut := object{"key": "example.com/skip", "operator": "DoesNotExist"}
+	for name, selector := range map[string]any{
+		"none":          nil,
+		"empty":         object{},
+		"labels only":   object{"matchLabels": object{"team": "a"}},
+		"an expression": object{"matchExpressions": []any{optOut}},
+		"part of ours":  object{"matchExpressions": []any{object{"key": "kubernetes.io/metadata.name", "operator": "NotIn", "values": []any{"kube-system"}}}},
+	} {
+		for _, resource := range []string{"validatingwebhookconfigurations", "mutatingwebhookconfigurations"} {
+			r := request{user: operator, operation: "CREATE", group: "admissionregistration.k8s.io", resource: resource, object: webhook(selector, []any{certificates, pods})}
+			stored, refusal := admit(t, r)
+			if refusal != "" {
+				t.Fatalf("%s: %s", name, refusal)
+			}
+			hooks := stored["webhooks"].([]any)
+			rules := hooks[0].(object)["rules"].([]any)
+			if rules[0].(object)["scope"] != "*" || rules[1].(object)["scope"] != "Namespaced" {
+				t.Errorf("%s: only rules on sensitive groups may change: %v", name, rules)
+			}
+			if name == "labels only" && !reflect.DeepEqual(hooks[0].(object)["namespaceSelector"].(object)["matchLabels"], object{"team": "a"}) {
+				t.Error("the customer's own selector was lost")
+			}
+			if expressions := hooks[0].(object)["namespaceSelector"].(object)["matchExpressions"].([]any); name == "an expression" && !reflect.DeepEqual(expressions[0], optOut) {
+				t.Error("the customer's own expression was lost")
+			}
+			// Controllers keep rewriting their webhooks, so a second pass must change nothing.
+			r.object, r.old, r.operation = stored, stored, "UPDATE"
+			if again, refusal := admit(t, r); refusal != "" || !reflect.DeepEqual(again, stored) {
+				t.Errorf("%s: second pass changed %v into %v (%s)", name, stored, again, refusal)
+			}
+		}
+	}
+	// Brimble's own webhooks are left alone.
+	own := webhook(nil, []any{pods})
+	if stored, refusal := admit(t, request{user: "system:admin", operation: "CREATE", group: "admissionregistration.k8s.io", resource: "mutatingwebhookconfigurations", object: own}); refusal != "" || fmt.Sprint(stored) != fmt.Sprint(clone(own)) {
+		t.Errorf("platform webhook changed: %v %s", stored, refusal)
+	}
+}
+
+func TestCustomerPoliciesAreKeptOffThePlatform(t *testing.T) {
+	for name, constraints := range map[string]object{
+		"no selector": {"resourceRules": []any{object{"apiGroups": []any{"*"}, "resources": []any{"*"}}}},
+		"no rules":    {},
+	} {
+		stored, refusal := admit(t, request{
+			user: operator, operation: "CREATE", group: "admissionregistration.k8s.io", resource: "validatingadmissionpolicies",
+			object: named("theirs", object{"spec": object{"matchConstraints": constraints}}),
+		})
+		if refusal != "" {
+			t.Errorf("%s: %s", name, refusal)
+		}
+		if name == "no selector" && stored["spec"].(object)["matchConstraints"].(object)["resourceRules"].([]any)[0].(object)["scope"] != "Namespaced" {
+			t.Errorf("%s: a rule on every group must be limited to namespaced objects", name)
+		}
+	}
+}
+
+// The API server refuses a policy file whose patch expression is not exactly a list of JSONPatch.
+func TestPatchesReturnTheTypeKubernetesRequires(t *testing.T) {
+	patch := cel.ObjectType("JSONPatch")
+	env, err := cel.NewEnv(
+		ext.Strings(ext.StringsVersion(2)), ext.TwoVarComprehensions(), ext.Lists(ext.ListsVersion(3)),
+		cel.Variable("object", cel.DynType), cel.Variable("variables", cel.DynType),
+		cel.Function("patch", cel.Overload("patch_map", []*cel.Type{cel.MapType(cel.StringType, cel.DynType)}, patch)),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutations, err := nodeaccess.StaticMutations()
+	count := 0
+	for _, p := range policies(t, mutations, err, "MutatingAdmissionPolicy") {
+		for _, m := range p.Spec.Mutations {
+			count++
+			ast, issues := env.Compile(standIn(m.JSONPatch.Expression, "patch(", ")"))
+			if issues.Err() != nil {
+				t.Fatal(issues.Err())
+			}
+			if !ast.OutputType().IsExactType(cel.ListType(patch)) {
+				t.Errorf("%s returns %s", p.Metadata.Name, ast.OutputType())
+			}
+		}
+	}
+	if count != 4 {
+		t.Fatalf("checked %d patches", count)
+	}
+}

@@ -62,13 +62,17 @@ func (w Worker) apply(ctx context.Context, items []manifest) error {
 	return err
 }
 func Policies(dedicated bool) ([]manifest, error) {
+	// The files name these expressions, so every rule judges the same people and objects.
+	fill := func(data []byte) []byte {
+		return []byte(strings.NewReplacer("CUSTOMER_IDENTITY", customerIdentity, "OWNED_TARGET", owned("variables.target")).Replace(string(data)))
+	}
 	var p struct{ Common, Dedicated []manifest }
-	if err := json.Unmarshal(policyJSON, &p); err != nil {
+	if err := json.Unmarshal(fill(policyJSON), &p); err != nil {
 		return nil, err
 	}
 	result := p.Common
 	var rbac []manifest
-	if err := json.Unmarshal(rbacPolicyJSON, &rbac); err != nil {
+	if err := json.Unmarshal(fill(rbacPolicyJSON), &rbac); err != nil {
 		return nil, err
 	}
 	result = append(result, rbac...)
@@ -77,13 +81,15 @@ func Policies(dedicated bool) ([]manifest, error) {
 	}
 	return result, nil
 }
-func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) error {
+
+// reconcile applies the managed rules, roles and leases. It reports whether customers now hold the wide role.
+func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) (wide bool, err error) {
 	policies, err := Policies(task.GetDedicatedControlPlanes())
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := w.apply(ctx, policies); err != nil {
-		return fmt.Errorf("apply managed access policies failed")
+		return false, fmt.Errorf("apply managed access policies failed")
 	}
 	// Replace whole specs: SSA alone retains an attacker's unowned matchConditions/paramKind.
 	for _, p := range policies {
@@ -92,12 +98,12 @@ func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) e
 		name := meta["name"].(string)
 		patch, _ := json.Marshal([]manifest{{"op": "replace", "path": "/spec", "value": p["spec"]}})
 		if _, err := w.Kubectl.Run(ctx, patch, "patch", strings.ToLower(kind), name, "--type=json", "--patch-file=/dev/stdin"); err != nil {
-			return fmt.Errorf("restore managed policy spec failed")
+			return false, fmt.Errorf("restore managed policy spec failed")
 		}
 		if kind == "ValidatingAdmissionPolicy" {
 			raw, err := w.Kubectl.Run(ctx, nil, "get", "validatingadmissionpolicy", name, "-o", "json")
 			if err != nil {
-				return fmt.Errorf("observe managed policy failed")
+				return false, fmt.Errorf("observe managed policy failed")
 			}
 			var observed struct {
 				Metadata struct{ Generation int64 }
@@ -108,44 +114,23 @@ func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) e
 			}
 			if json.Unmarshal(raw, &observed) != nil || observed.Status.TypeChecking == nil || len(observed.Status.TypeChecking.ExpressionWarnings) != 0 ||
 				observed.Status.ObservedGeneration != observed.Metadata.Generation {
-				return fmt.Errorf("managed policy has not passed API-server type checking")
+				return false, fmt.Errorf("managed policy has not passed API-server type checking")
 			}
 		}
 	}
 	if err := w.apply(ctx, []manifest{resource("v1", "Namespace", Namespace, "")}); err != nil {
-		return fmt.Errorf("prepare member access namespace failed")
+		return false, fmt.Errorf("prepare member access namespace failed")
 	}
-	objects := []manifest{}
-	role := resource("rbac.authorization.k8s.io/v1", "ClusterRole", "brimble-customer-access", "")
-	role["rules"] = []manifest{
-		{"apiGroups": []string{""}, "resources": []string{"nodes", "persistentvolumes"}, "verbs": []string{"get", "list", "watch"}},
-		{"apiGroups": []string{""}, "resources": []string{"namespaces"}, "verbs": []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
-		{
-			"apiGroups": []string{"apiextensions.k8s.io"},
-			"resources": []string{"customresourcedefinitions"},
-			"verbs":     []string{"get", "list", "watch", "create", "update", "patch", "delete"},
-		},
-		{
-			"apiGroups": []string{"admissionregistration.k8s.io"},
-			"resources": []string{
-				"validatingadmissionpolicies",
-				"validatingadmissionpolicybindings",
-				"validatingwebhookconfigurations",
-				"mutatingwebhookconfigurations",
-			},
-			"verbs": []string{"get", "list", "watch", "create", "update", "patch", "delete"},
-		},
-		{
-			"apiGroups": []string{"rbac.authorization.k8s.io"},
-			"resources": []string{"clusterroles", "clusterrolebindings"},
-			"verbs":     []string{"get", "list", "watch", "create", "update", "patch", "delete"},
-		},
-		{"apiGroups": []string{"storage.k8s.io"}, "resources": []string{"storageclasses"}, "verbs": []string{"get", "list", "watch"}},
+	rules, wide, err := w.customerRules(ctx, task.GetCustomerOperators())
+	if err != nil {
+		return false, err
 	}
-	objects = append(objects, role)
+	role := resource("rbac.authorization.k8s.io/v1", "ClusterRole", customerRole, "")
+	role["rules"] = rules
+	objects := []manifest{role}
 	raw, err := w.Kubectl.Run(ctx, nil, "get", "namespaces", "-o", "json")
 	if err != nil {
-		return fmt.Errorf("list customer namespaces failed")
+		return false, fmt.Errorf("list customer namespaces failed")
 	}
 	var namespaces struct {
 		Items []struct {
@@ -156,11 +141,11 @@ func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) e
 		}
 	}
 	if len(raw) > 4<<20 || json.Unmarshal(raw, &namespaces) != nil || len(namespaces.Items) > 1000 {
-		return fmt.Errorf("namespace inventory exceeds access capacity")
+		return false, fmt.Errorf("namespace inventory exceeds access capacity")
 	}
 	accounts := map[string]bool{}
 	if len(namespaces.Items)*len(task.GetLeases()) > 10000 {
-		return fmt.Errorf("customer binding inventory exceeds access capacity")
+		return false, fmt.Errorf("customer binding inventory exceeds access capacity")
 	}
 	now := w.Now()
 	for _, lease := range task.GetLeases() {
@@ -178,7 +163,7 @@ func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) e
 		binding := resource("rbac.authorization.k8s.io/v1", "ClusterRoleBinding", "brimble-access-"+name, "")
 		binding["subjects"] = subject
 		if lease.GetAccessLevel() == "admin" {
-			binding["roleRef"] = manifest{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "brimble-customer-access"}
+			binding["roleRef"] = manifest{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": customerRole}
 			objects = append(objects, binding)
 		}
 		for _, ns := range namespaces.Items {
@@ -201,13 +186,13 @@ func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) e
 	// Revoke missing or changed leases before adding new grants.
 	raw, err = w.Kubectl.Run(ctx, nil, "get", "serviceaccounts", "-n", Namespace, "-l", Label+"=true", "-o", "json")
 	if err != nil {
-		return fmt.Errorf("list expiring customer identities failed")
+		return false, fmt.Errorf("list expiring customer identities failed")
 	}
 	var saved struct {
 		Items []struct{ Metadata struct{ Name string } }
 	}
 	if json.Unmarshal(raw, &saved) != nil {
-		return fmt.Errorf("decode customer identities failed")
+		return false, fmt.Errorf("decode customer identities failed")
 	}
 	for _, item := range saved.Items {
 		name := item.Metadata.Name
@@ -215,24 +200,24 @@ func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) e
 			continue
 		}
 		if _, err := w.Kubectl.Run(ctx, nil, "delete", "serviceaccount", name, "-n", Namespace, "--ignore-not-found"); err != nil {
-			return fmt.Errorf("revoke expired customer identity failed")
+			return false, fmt.Errorf("revoke expired customer identity failed")
 		}
 		if _, err := w.Kubectl.Run(ctx, nil, "delete", "clusterrolebinding", "brimble-access-"+name, "--ignore-not-found"); err != nil {
-			return fmt.Errorf("revoke expired cluster binding failed")
+			return false, fmt.Errorf("revoke expired cluster binding failed")
 		}
 		for _, ns := range namespaces.Items {
 			if Protected(ns.Metadata.Name) {
 				continue
 			}
 			if _, err := w.Kubectl.Run(ctx, nil, "delete", "rolebinding", "brimble-access-"+name, "-n", ns.Metadata.Name, "--ignore-not-found"); err != nil {
-				return fmt.Errorf("revoke expired namespace binding failed")
+				return false, fmt.Errorf("revoke expired namespace binding failed")
 			}
 		}
 	}
 	if err := w.apply(ctx, objects); err != nil {
-		return fmt.Errorf("reconcile customer permissions failed")
+		return false, fmt.Errorf("reconcile customer permissions failed")
 	}
-	return nil
+	return wide, nil
 }
 
 func (w Worker) Tick(ctx context.Context) (resultErr error) {
@@ -248,11 +233,12 @@ func (w Worker) Tick(ctx context.Context) (resultErr error) {
 			_, _ = w.Agent.ReportClusterAccessTask(ctx, &nodepb.ClusterAccessReport{PolicyClaim: task.GetPolicyClaim(), ErrorCode: "reconcile_failed"})
 		}
 	}()
-	if err := w.reconcile(ctx, task); err != nil {
+	wide, err := w.reconcile(ctx, task)
+	if err != nil {
 		return err
 	}
 	if task.GetTaskId() == "" {
-		receipt, err := w.Agent.ReportClusterAccessTask(ctx, &nodepb.ClusterAccessReport{PolicyClaim: task.GetPolicyClaim()})
+		receipt, err := w.Agent.ReportClusterAccessTask(ctx, &nodepb.ClusterAccessReport{PolicyClaim: task.GetPolicyClaim(), CustomerOperators: wide})
 		if err != nil || !receipt.GetAccepted() {
 			return fmt.Errorf("policy reconciliation receipt was not accepted")
 		}
@@ -294,11 +280,12 @@ func (w Worker) Tick(ctx context.Context) (resultErr error) {
 	receipt, err := w.Agent.ReportClusterAccessTask(
 		ctx,
 		&nodepb.ClusterAccessReport{
-			TaskId:        task.GetTaskId(),
-			Claim:         task.GetClaim(),
-			Token:         result.Status.Token,
-			ExpiresAtUnix: result.Status.ExpirationTimestamp.Unix(),
-			PolicyClaim:   task.GetPolicyClaim(),
+			TaskId:            task.GetTaskId(),
+			Claim:             task.GetClaim(),
+			Token:             result.Status.Token,
+			ExpiresAtUnix:     result.Status.ExpirationTimestamp.Unix(),
+			PolicyClaim:       task.GetPolicyClaim(),
+			CustomerOperators: wide,
 		},
 	)
 	if err != nil || !receipt.GetAccepted() {

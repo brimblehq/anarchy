@@ -34,7 +34,7 @@ type Remover struct {
 }
 
 // services are stopped and disabled, in this order: the agent first, so it doesn't restart anything.
-var services = []string{"brimble-node", "k3s", "k3s-agent", "brimble-lb-envoy", "brimble-wireguard"}
+var services = []string{"brimble-node", "k3s", "k3s-agent", "brimble-gate", "brimble-lb-envoy", "brimble-wireguard"}
 
 // paths are the only files removed. Nothing outside this list is deleted.
 var paths = []string{
@@ -53,6 +53,8 @@ var paths = []string{
 	"/etc/brimble-telemetry",
 	"/etc/systemd/system/brimble-node.service",
 	"/etc/systemd/system/k3s.service",
+	"/etc/systemd/system/k3s.service.d/50-brimble-gate.conf",
+	"/etc/systemd/system/brimble-gate.service",
 	"/etc/systemd/system/k3s-agent.service",
 	"/etc/systemd/system/brimble-wireguard.service",
 	"/etc/systemd/system/brimble-lb-envoy.service",

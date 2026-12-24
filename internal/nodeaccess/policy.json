@@ -31,7 +31,7 @@
         "matchConditions": [
           {
             "name": "member-identity",
-            "expression": "request.userInfo.username.startsWith('system:serviceaccount:brimble-access:member-') || (request.userInfo.username.startsWith('system:serviceaccount:') && !request.userInfo.username.startsWith('system:serviceaccount:brimble-') && !request.userInfo.username.startsWith('system:serviceaccount:kube-'))"
+            "expression": "CUSTOMER_IDENTITY"
           }
         ],
         "validations": [
@@ -102,7 +102,7 @@
         "matchConditions": [
           {
             "name": "member-identity",
-            "expression": "request.userInfo.username.startsWith('system:serviceaccount:brimble-access:member-') || (request.userInfo.username.startsWith('system:serviceaccount:') && !request.userInfo.username.startsWith('system:serviceaccount:brimble-') && !request.userInfo.username.startsWith('system:serviceaccount:kube-'))"
+            "expression": "CUSTOMER_IDENTITY"
           }
         ],
         "validations": [
@@ -157,7 +157,7 @@
         "matchConditions": [
           {
             "name": "member-identity",
-            "expression": "request.userInfo.username.startsWith('system:serviceaccount:brimble-access:member-') || (request.userInfo.username.startsWith('system:serviceaccount:') && !request.userInfo.username.startsWith('system:serviceaccount:brimble-') && !request.userInfo.username.startsWith('system:serviceaccount:kube-'))"
+            "expression": "CUSTOMER_IDENTITY"
           }
         ],
         "validations": [
@@ -225,7 +225,7 @@
         "matchConditions": [
           {
             "name": "member-identity",
-            "expression": "request.userInfo.username.startsWith('system:serviceaccount:brimble-access:member-') || (request.userInfo.username.startsWith('system:serviceaccount:') && !request.userInfo.username.startsWith('system:serviceaccount:brimble-') && !request.userInfo.username.startsWith('system:serviceaccount:kube-'))"
+            "expression": "CUSTOMER_IDENTITY"
           }
         ],
         "validations": [

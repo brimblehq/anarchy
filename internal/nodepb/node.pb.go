@@ -394,8 +394,10 @@ type ClusterAccessTask struct {
 	ExpiresAtUnix          int64                  `protobuf:"varint,6,opt,name=expires_at_unix,json=expiresAtUnix,proto3" json:"expires_at_unix,omitempty"`
 	Leases                 []*ClusterAccessLease  `protobuf:"bytes,7,rep,name=leases,proto3" json:"leases,omitempty"`
 	PolicyClaim            string                 `protobuf:"bytes,8,opt,name=policy_claim,json=policyClaim,proto3" json:"policy_claim,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Give cluster admins the wide role operators need, once every control plane proves it refuses what it must.
+	CustomerOperators bool `protobuf:"varint,9,opt,name=customer_operators,json=customerOperators,proto3" json:"customer_operators,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *ClusterAccessTask) Reset() {
@@ -484,6 +486,13 @@ func (x *ClusterAccessTask) GetPolicyClaim() string {
 	return ""
 }
 
+func (x *ClusterAccessTask) GetCustomerOperators() bool {
+	if x != nil {
+		return x.CustomerOperators
+	}
+	return false
+}
+
 type ClusterAccessReport struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	TaskId string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
@@ -493,8 +502,10 @@ type ClusterAccessReport struct {
 	ExpiresAtUnix int64  `protobuf:"varint,4,opt,name=expires_at_unix,json=expiresAtUnix,proto3" json:"expires_at_unix,omitempty"`
 	PolicyClaim   string `protobuf:"bytes,5,opt,name=policy_claim,json=policyClaim,proto3" json:"policy_claim,omitempty"`
 	ErrorCode     string `protobuf:"bytes,6,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The wide role is in place.
+	CustomerOperators bool `protobuf:"varint,7,opt,name=customer_operators,json=customerOperators,proto3" json:"customer_operators,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *ClusterAccessReport) Reset() {
@@ -567,6 +578,13 @@ func (x *ClusterAccessReport) GetErrorCode() string {
 		return x.ErrorCode
 	}
 	return ""
+}
+
+func (x *ClusterAccessReport) GetCustomerOperators() bool {
+	if x != nil {
+		return x.CustomerOperators
+	}
+	return false
 }
 
 type ClusterAccessReceipt struct {
@@ -5025,7 +5043,7 @@ const file_node_proto_rawDesc = "" +
 	"\x12ClusterAccessLease\x12!\n" +
 	"\faccess_level\x18\x03 \x01(\tR\vaccessLevel\x12'\n" +
 	"\x0fservice_account\x18\x01 \x01(\tR\x0eserviceAccount\x12&\n" +
-	"\x0fexpires_at_unix\x18\x02 \x01(\x03R\rexpiresAtUnix\"\xc3\x02\n" +
+	"\x0fexpires_at_unix\x18\x02 \x01(\x03R\rexpiresAtUnix\"\xf2\x02\n" +
 	"\x11ClusterAccessTask\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x128\n" +
 	"\x18dedicated_control_planes\x18\x02 \x01(\bR\x16dedicatedControlPlanes\x12\x17\n" +
@@ -5034,7 +5052,8 @@ const file_node_proto_rawDesc = "" +
 	"\x0fservice_account\x18\x05 \x01(\tR\x0eserviceAccount\x12&\n" +
 	"\x0fexpires_at_unix\x18\x06 \x01(\x03R\rexpiresAtUnix\x127\n" +
 	"\x06leases\x18\a \x03(\v2\x1f.clusternode.ClusterAccessLeaseR\x06leases\x12!\n" +
-	"\fpolicy_claim\x18\b \x01(\tR\vpolicyClaim\"\xc4\x01\n" +
+	"\fpolicy_claim\x18\b \x01(\tR\vpolicyClaim\x12-\n" +
+	"\x12customer_operators\x18\t \x01(\bR\x11customerOperators\"\xf3\x01\n" +
 	"\x13ClusterAccessReport\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x14\n" +
 	"\x05claim\x18\x02 \x01(\tR\x05claim\x12\x14\n" +
@@ -5042,7 +5061,8 @@ const file_node_proto_rawDesc = "" +
 	"\x0fexpires_at_unix\x18\x04 \x01(\x03R\rexpiresAtUnix\x12!\n" +
 	"\fpolicy_claim\x18\x05 \x01(\tR\vpolicyClaim\x12\x1d\n" +
 	"\n" +
-	"error_code\x18\x06 \x01(\tR\terrorCode\"2\n" +
+	"error_code\x18\x06 \x01(\tR\terrorCode\x12-\n" +
+	"\x12customer_operators\x18\a \x01(\bR\x11customerOperators\"2\n" +
 	"\x14ClusterAccessReceipt\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\"\x17\n" +
 	"\x15AutoscalerPlanRequest\"(\n" +

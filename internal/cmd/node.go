@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/nodecomponents"
+	"github.com/brimblehq/anarchy/internal/nodegate"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"github.com/spf13/cobra"
 )
@@ -95,5 +96,7 @@ func newNodeCmd() *cobra.Command {
 	node.AddCommand(newNodeNetworkCmd())
 	node.AddCommand(newNodeWireGuardUpCmd())
 	node.AddCommand(newNodeUninstallCmd())
+	node.AddCommand(&cobra.Command{Use: "gate", Hidden: true, Short: "Run the Kubernetes API deny gate (started by systemd)", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error { return nodegate.Serve(cmd.Context()) }})
 	return node
 }

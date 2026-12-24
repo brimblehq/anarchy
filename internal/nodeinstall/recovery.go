@@ -99,6 +99,12 @@ func (i Installer) StageRecovery(ctx context.Context, p *nodepb.InstallPlan) err
 			return err
 		}
 	}
+	if i.wantsGate(p) {
+		// The recovery executor reloads systemd and starts k3s, which starts the gate.
+		if _, _, err = i.installGate(); err != nil {
+			return err
+		}
+	}
 	if _, err = i.Files.Write(ConfigPath, config, 0600); err != nil {
 		return err
 	}
@@ -128,6 +134,7 @@ func (i Installer) StageRecovery(ctx context.Context, p *nodepb.InstallPlan) err
 		PodCIDR:     p.GetPodCidr(),
 		ServiceCIDR: p.GetServiceCidr(),
 		CiliumMTU:   p.GetCiliumMtu(),
+		Gate:        i.wantsGate(p),
 	}
 	data, _ := json.Marshal(record)
 	_, err = i.Files.Write(IntentPath, data, 0600)
