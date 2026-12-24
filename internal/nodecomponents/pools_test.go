@@ -101,7 +101,7 @@ func removalPlan(final bool) *nodepb.InstallPlan {
 }
 func TestPoolDrainKeepsNodeUntilMachineRemoval(t *testing.T) {
 	k := newPoolKubectl()
-	if err := MaintainWorkers(context.Background(), k, removalPlan(false)); err != nil {
+	if err := MaintainWorkers(context.Background(), k, nil, removalPlan(false)); err != nil {
 		t.Fatal(err)
 	}
 	for _, call := range k.calls {
@@ -117,7 +117,7 @@ func TestPoolDrainKeepsNodeUntilMachineRemoval(t *testing.T) {
 		}
 	}
 	k.calls = nil
-	if err := MaintainWorkers(context.Background(), k, removalPlan(true)); err != nil {
+	if err := MaintainWorkers(context.Background(), k, nil, removalPlan(true)); err != nil {
 		t.Fatal(err)
 	}
 	deleted := false
@@ -136,7 +136,7 @@ func TestPoolRemovalRefusesBlockedDrainAndAttachedStorage(t *testing.T) {
 		k := newPoolKubectl()
 		k.drainError = !attached
 		k.attached = attached
-		if err := MaintainWorkers(context.Background(), k, removalPlan(false)); err == nil {
+		if err := MaintainWorkers(context.Background(), k, nil, removalPlan(false)); err == nil {
 			t.Fatal("accepted unsafe removal")
 		}
 		for _, call := range k.calls {
@@ -167,7 +167,7 @@ func TestPoolMetadataReplaysAndPreservesUnmanagedLabels(t *testing.T) {
 		},
 	}
 	for i := 0; i < 2; i++ {
-		if err := MaintainWorkers(context.Background(), k, plan); err != nil {
+		if err := MaintainWorkers(context.Background(), k, nil, plan); err != nil {
 			t.Fatalf("metadata replay %d: %v", i, err)
 		}
 	}
@@ -183,7 +183,7 @@ func TestPoolMetadataReplaysAndPreservesUnmanagedLabels(t *testing.T) {
 func TestPoolMaintenanceRejectsForeignWorker(t *testing.T) {
 	k := newPoolKubectl()
 	k.node["spec"].(map[string]any)["providerID"] = "other://worker"
-	if err := MaintainWorkers(context.Background(), k, removalPlan(false)); err == nil {
+	if err := MaintainWorkers(context.Background(), k, nil, removalPlan(false)); err == nil {
 		t.Fatal("accepted foreign machine")
 	}
 	for _, call := range k.calls {
@@ -205,7 +205,7 @@ func drainCall(k *poolKubectl) []string {
 func TestPoolDrainAllowsScratchDataAndSkipsDeadKubeletWait(t *testing.T) {
 	k := newPoolKubectl()
 	k.node["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "True"}}}
-	if err := MaintainWorkers(context.Background(), k, removalPlan(false)); err != nil {
+	if err := MaintainWorkers(context.Background(), k, nil, removalPlan(false)); err != nil {
 		t.Fatal(err)
 	}
 	call := strings.Join(drainCall(k), " ")
@@ -214,7 +214,7 @@ func TestPoolDrainAllowsScratchDataAndSkipsDeadKubeletWait(t *testing.T) {
 	}
 	k = newPoolKubectl()
 	k.node["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "Unknown"}}}
-	if err := MaintainWorkers(context.Background(), k, removalPlan(false)); err != nil {
+	if err := MaintainWorkers(context.Background(), k, nil, removalPlan(false)); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(strings.Join(drainCall(k), " "), "--skip-wait-for-delete-timeout=60") {
@@ -225,12 +225,12 @@ func TestPoolDrainAllowsScratchDataAndSkipsDeadKubeletWait(t *testing.T) {
 func TestPoolDrainIgnoresDaemonSetHostPath(t *testing.T) {
 	k := newPoolKubectl()
 	k.pods = `{"items":[{"metadata":{"namespace":"logging","ownerReferences":[{"kind":"DaemonSet"}]},"spec":{"volumes":[{"hostPath":{"path":"/var/log"}}]}}]}`
-	if err := MaintainWorkers(context.Background(), k, removalPlan(false)); err != nil {
+	if err := MaintainWorkers(context.Background(), k, nil, removalPlan(false)); err != nil {
 		t.Fatalf("customer log DaemonSet blocked removal: %v", err)
 	}
 	k = newPoolKubectl()
 	k.pods = `{"items":[{"metadata":{"namespace":"app","ownerReferences":[{"kind":"ReplicaSet"}]},"spec":{"volumes":[{"hostPath":{"path":"/data"}}]}}]}`
-	if err := MaintainWorkers(context.Background(), k, removalPlan(false)); err == nil {
+	if err := MaintainWorkers(context.Background(), k, nil, removalPlan(false)); err == nil {
 		t.Fatal("moved an application that keeps data on the host")
 	}
 }
@@ -242,13 +242,13 @@ func TestPoolRollbackUncordonsOnlyItsOwnCordon(t *testing.T) {
 
 	k := newPoolKubectl()
 	k.drainError = true
-	if err := MaintainWorkers(context.Background(), k, removalPlan(false)); err == nil {
+	if err := MaintainWorkers(context.Background(), k, nil, removalPlan(false)); err == nil {
 		t.Fatal("blocked drain reported success")
 	}
 	if k.node["spec"].(map[string]any)["unschedulable"] != true {
 		t.Fatal("worker was not cordoned")
 	}
-	if err := MaintainWorkers(context.Background(), k, rollback); err != nil {
+	if err := MaintainWorkers(context.Background(), k, nil, rollback); err != nil {
 		t.Fatal(err)
 	}
 	if k.node["spec"].(map[string]any)["unschedulable"] != false {
@@ -261,8 +261,8 @@ func TestPoolRollbackUncordonsOnlyItsOwnCordon(t *testing.T) {
 	k = newPoolKubectl()
 	k.node["spec"].(map[string]any)["unschedulable"] = true // cordoned by the customer
 	k.drainError = true
-	_ = MaintainWorkers(context.Background(), k, removalPlan(false))
-	if err := MaintainWorkers(context.Background(), k, rollback); err != nil {
+	_ = MaintainWorkers(context.Background(), k, nil, removalPlan(false))
+	if err := MaintainWorkers(context.Background(), k, nil, rollback); err != nil {
 		t.Fatal(err)
 	}
 	if k.node["spec"].(map[string]any)["unschedulable"] != true {
@@ -281,7 +281,7 @@ func TestPoolRollbackClearsTheAutoscalerRemovalTaint(t *testing.T) {
 		map[string]any{"key": autoscalerRemovalTaint, "value": "1766448000", "effect": "NoSchedule"},
 		map[string]any{"key": "customer", "value": "keep", "effect": "NoSchedule"},
 	}
-	if err := MaintainWorkers(context.Background(), k, rollback); err != nil {
+	if err := MaintainWorkers(context.Background(), k, nil, rollback); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := json.Marshal(k.node["spec"])
@@ -294,7 +294,7 @@ func TestPoolRollbackClearsTheAutoscalerRemovalTaint(t *testing.T) {
 func TestPoolRemovalOfWorkerWithoutNodeIsNoop(t *testing.T) {
 	k := newPoolKubectl()
 	k.missing = true
-	if err := MaintainWorkers(context.Background(), k, removalPlan(false)); err != nil {
+	if err := MaintainWorkers(context.Background(), k, nil, removalPlan(false)); err != nil {
 		t.Fatalf("worker that never joined blocked its own removal: %v", err)
 	}
 	for _, call := range k.calls {

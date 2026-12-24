@@ -368,6 +368,11 @@ message WorkerAction {
   // Brimble confirmed the machine is dead: release its pods and volumes without waiting for its kubelet.
   // Only valid with remove, in pool-drain.
   bool lost = 13;
+  // The machine is a control plane. Only valid with remove. Its etcd member must be dead and the others a healthy
+  // majority: pool-drain checks that, and finalize_removal checks it again and then removes the member.
+  bool control_plane = 14;
+  // The control plane's address inside the cluster, which identifies its etcd member.
+  string node_ip = 15;
 }
 
 message NodeResources {

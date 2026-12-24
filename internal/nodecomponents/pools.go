@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/brimblehq/anarchy/internal/nodeetcd"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 )
 
@@ -57,9 +58,9 @@ type poolTaint struct {
 	TimeAdded string `json:"timeAdded,omitempty"`
 }
 
-// MaintainWorkers runs on an existing control plane. It never changes control-plane
-// membership, bypasses an eviction budget or opts into deleting local application data.
-func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) error {
+// MaintainWorkers runs on an existing control plane. It never bypasses an eviction budget or opts into deleting local
+// application data. The only control plane it touches is a dead one that is being replaced.
+func MaintainWorkers(ctx context.Context, k Kubectl, etcd nodeetcd.Commands, plan *nodepb.InstallPlan) error {
 	if plan.GetRole() != "server-init" || plan.GetClusterId() == "" || len(plan.GetWorkerActions()) > 1000 ||
 		plan.GetPhase() != "pool-drain" && plan.GetPhase() != "pool-configure" && plan.GetPhase() != "pool-rollback" {
 		return fmt.Errorf("invalid worker maintenance assignment")
@@ -71,7 +72,7 @@ func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) e
 		}
 	}
 	for _, action := range plan.GetWorkerActions() {
-		if action.GetNodeName() == "" || action.GetProviderId() == "" || action.GetPool() == "" || strings.HasPrefix(action.GetNodeName(), "-") {
+		if action.GetNodeName() == "" || action.GetProviderId() == "" || (action.GetPool() == "") != action.GetControlPlane() || strings.HasPrefix(action.GetNodeName(), "-") {
 			return fmt.Errorf("worker identity is required")
 		}
 		if action.GetFinalizeRemoval() && (!action.GetRemove() || plan.GetPhase() != "pool-configure") {
@@ -83,6 +84,15 @@ func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) e
 		if action.GetLost() && (!action.GetRemove() || plan.GetPhase() != "pool-drain") {
 			return fmt.Errorf("a dead worker can only be released by a worker removal")
 		}
+		if action.GetControlPlane() && (!action.GetRemove() || plan.GetPhase() == "pool-drain" && !action.GetLost()) {
+			return fmt.Errorf("a control plane can only be removed when it is dead")
+		}
+		if action.GetControlPlane() && action.GetLost() {
+			// Checked before its machine is deleted: with too few healthy members, its disk may be needed.
+			if _, err := nodeetcd.DeadMember(ctx, etcd, action.GetNodeIp()); err != nil {
+				return err
+			}
+		}
 		data, err := k.Run(ctx, nil, "get", "node", action.GetNodeName(), "--ignore-not-found", "-o", "json")
 		if err != nil {
 			return err
@@ -92,6 +102,11 @@ func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) e
 			// hold volumes, which must be detached before its machine is deleted.
 			if action.GetLost() {
 				if err := poolVolumeGate(ctx, k, action.GetNodeName()); err != nil {
+					return err
+				}
+			}
+			if action.GetControlPlane() && action.GetFinalizeRemoval() {
+				if err := nodeetcd.RemoveDeadMember(ctx, etcd, action.GetNodeIp()); err != nil {
 					return err
 				}
 			}
@@ -106,10 +121,14 @@ func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) e
 		}
 		// Only a configure action can restore a missing pool label. Destructive actions
 		// still require an exact match on every identity field.
+		role := "worker"
+		if action.GetControlPlane() {
+			role = "server"
+		}
 		pool := node.Metadata.Labels["brimble.app/pool"]
 		repair := pool == "" && !action.GetRemove() && plan.GetPhase() == "pool-configure"
 		if node.Metadata.UID == "" || node.Metadata.Name != action.GetNodeName() || node.Metadata.Labels["brimble.app/cluster"] != plan.GetClusterId() ||
-			node.Metadata.Labels["brimble.app/role"] != "worker" ||
+			node.Metadata.Labels["brimble.app/role"] != role ||
 			(!repair && pool != action.GetPool()) ||
 			node.Spec.ProviderID != action.GetProviderId() {
 			return fmt.Errorf("worker Kubernetes identity does not match the assignment")
@@ -142,6 +161,12 @@ func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) e
 			return err
 		}
 		if action.GetFinalizeRemoval() {
+			if action.GetControlPlane() {
+				// Before its Node is deleted, so a retry still finds the Node if this fails.
+				if err := nodeetcd.RemoveDeadMember(ctx, etcd, action.GetNodeIp()); err != nil {
+					return err
+				}
+			}
 			options, _ := json.Marshal(
 				map[string]any{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": map[string]string{"uid": node.Metadata.UID}},
 			)

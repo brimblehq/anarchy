@@ -2963,7 +2963,12 @@ type WorkerAction struct {
 	ForceEvictionBeforeUnix int64 `protobuf:"varint,12,opt,name=force_eviction_before_unix,json=forceEvictionBeforeUnix,proto3" json:"force_eviction_before_unix,omitempty"`
 	// Brimble confirmed the machine is dead: release its pods and volumes without waiting for its kubelet.
 	// Only valid with remove, in pool-drain.
-	Lost          bool `protobuf:"varint,13,opt,name=lost,proto3" json:"lost,omitempty"`
+	Lost bool `protobuf:"varint,13,opt,name=lost,proto3" json:"lost,omitempty"`
+	// The machine is a control plane. Only valid with remove. Its etcd member must be dead and the others a healthy
+	// majority: pool-drain checks that, and finalize_removal checks it again and then removes the member.
+	ControlPlane bool `protobuf:"varint,14,opt,name=control_plane,json=controlPlane,proto3" json:"control_plane,omitempty"`
+	// The control plane's address inside the cluster, which identifies its etcd member.
+	NodeIp        string `protobuf:"bytes,15,opt,name=node_ip,json=nodeIp,proto3" json:"node_ip,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3087,6 +3092,20 @@ func (x *WorkerAction) GetLost() bool {
 		return x.Lost
 	}
 	return false
+}
+
+func (x *WorkerAction) GetControlPlane() bool {
+	if x != nil {
+		return x.ControlPlane
+	}
+	return false
+}
+
+func (x *WorkerAction) GetNodeIp() string {
+	if x != nil {
+		return x.NodeIp
+	}
+	return ""
 }
 
 type NodeResources struct {
@@ -5199,7 +5218,7 @@ const file_node_proto_rawDesc = "" +
 	"\tNodeTaint\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x16\n" +
-	"\x06effect\x18\x03 \x01(\tR\x06effect\"\xdf\x04\n" +
+	"\x06effect\x18\x03 \x01(\tR\x06effect\"\x9d\x05\n" +
 	"\fWorkerAction\x12)\n" +
 	"\x10finalize_removal\x18\t \x01(\bR\x0ffinalizeRemoval\x12\x1b\n" +
 	"\tnode_name\x18\x01 \x01(\tR\bnodeName\x12\x1f\n" +
@@ -5215,7 +5234,9 @@ const file_node_proto_rawDesc = "" +
 	" \x01(\bR\x0erollbackCordon\x12%\n" +
 	"\x0eforce_eviction\x18\v \x01(\bR\rforceEviction\x12;\n" +
 	"\x1aforce_eviction_before_unix\x18\f \x01(\x03R\x17forceEvictionBeforeUnix\x12\x12\n" +
-	"\x04lost\x18\r \x01(\bR\x04lost\x1a9\n" +
+	"\x04lost\x18\r \x01(\bR\x04lost\x12#\n" +
+	"\rcontrol_plane\x18\x0e \x01(\bR\fcontrolPlane\x12\x17\n" +
+	"\anode_ip\x18\x0f \x01(\tR\x06nodeIp\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xf3\x03\n" +

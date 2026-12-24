@@ -253,7 +253,7 @@ func newNodeInstallCmd() *cobra.Command {
 			worker := nodecomponents.Worker{
 				Jobs: jobs,
 				MaintainWorkers: func(ctx context.Context, plan *nodepb.InstallPlan) error {
-					return nodecomponents.MaintainWorkers(ctx, kubectl, plan)
+					return nodecomponents.MaintainWorkers(ctx, kubectl, nodeetcd.LocalCommands{}, plan)
 				}, OnHeartbeat: func() { heartbeatAccepted.Store(true) }, OnIdle: func() error { return nodeagent.Idle(heartbeatAccepted.Load()) }, Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, Logf: logf, Prepare: prepare, OnStatus: func(results []*nodepb.ComponentStatus) {
 					for _, result := range results {
 						fmt.Fprintf(
