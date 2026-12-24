@@ -19,7 +19,7 @@ func allows(rules []manifest, verb, group, name string) bool {
 }
 
 func TestClusterWideReads(t *testing.T) {
-	for _, object := range [][2]string{{"", "namespaces"}, {"storage.k8s.io", "storageclasses"}, {"networking.k8s.io", "ingressclasses"}} {
+	for _, object := range [][2]string{{"", "namespaces"}, {"storage.k8s.io", "storageclasses"}, {"networking.k8s.io", "ingressclasses"}, {"cert-manager.io", "clusterissuers"}} {
 		if !allows(memberRules(), "list", object[0], object[1]) || !allows(adminRules(), "list", object[0], object[1]) {
 			t.Errorf("a member can't list %s", object[1])
 		}
@@ -50,6 +50,31 @@ func TestClusterWideReads(t *testing.T) {
 		if !slices.Equal(r["verbs"].([]string), readVerbs) {
 			t.Errorf("a member may change %v", r["resources"])
 		}
+	}
+}
+
+// What Brimble installs must be usable, by everyone who may edit and only for reading by viewers.
+func TestAddOnObjectsJoinTheBuiltInRoles(t *testing.T) {
+	joined := map[string][]manifest{}
+	for _, role := range customerRoles() {
+		for label := range role["metadata"].(manifest)["labels"].(manifest) {
+			if builtIn, ok := strings.CutPrefix(label, "rbac.authorization.k8s.io/aggregate-to-"); ok {
+				joined[builtIn] = append(joined[builtIn], role["rules"].([]manifest)...)
+			}
+		}
+	}
+	for _, object := range [][2]string{
+		{"snapshot.storage.k8s.io", "volumesnapshots"}, {"cilium.io", "ciliumnetworkpolicies"}, {"traefik.io", "middlewares"}, {"traefik.io", "ingressroutes"},
+	} {
+		if !allows(joined["admin"], "create", object[0], object[1]) || !allows(joined["edit"], "delete", object[0], object[1]) {
+			t.Errorf("admins and members can't use %s", object[1])
+		}
+		if !allows(joined["view"], "list", object[0], object[1]) || allows(joined["view"], "create", object[0], object[1]) {
+			t.Errorf("viewers must read %s and not change it", object[1])
+		}
+	}
+	if allows(joined["admin"], "create", "cilium.io", "ciliumclusterwidenetworkpolicies") {
+		t.Error("a customer may write rules for every namespace")
 	}
 }
 
