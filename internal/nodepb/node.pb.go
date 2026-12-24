@@ -2961,8 +2961,11 @@ type WorkerAction struct {
 	RollbackCordon          bool  `protobuf:"varint,10,opt,name=rollback_cordon,json=rollbackCordon,proto3" json:"rollback_cordon,omitempty"`
 	ForceEviction           bool  `protobuf:"varint,11,opt,name=force_eviction,json=forceEviction,proto3" json:"force_eviction,omitempty"`
 	ForceEvictionBeforeUnix int64 `protobuf:"varint,12,opt,name=force_eviction_before_unix,json=forceEvictionBeforeUnix,proto3" json:"force_eviction_before_unix,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// Brimble confirmed the machine is dead: release its pods and volumes without waiting for its kubelet.
+	// Only valid with remove, in pool-drain.
+	Lost          bool `protobuf:"varint,13,opt,name=lost,proto3" json:"lost,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WorkerAction) Reset() {
@@ -3077,6 +3080,13 @@ func (x *WorkerAction) GetForceEvictionBeforeUnix() int64 {
 		return x.ForceEvictionBeforeUnix
 	}
 	return 0
+}
+
+func (x *WorkerAction) GetLost() bool {
+	if x != nil {
+		return x.Lost
+	}
+	return false
 }
 
 type NodeResources struct {
@@ -5189,7 +5199,7 @@ const file_node_proto_rawDesc = "" +
 	"\tNodeTaint\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x16\n" +
-	"\x06effect\x18\x03 \x01(\tR\x06effect\"\xcb\x04\n" +
+	"\x06effect\x18\x03 \x01(\tR\x06effect\"\xdf\x04\n" +
 	"\fWorkerAction\x12)\n" +
 	"\x10finalize_removal\x18\t \x01(\bR\x0ffinalizeRemoval\x12\x1b\n" +
 	"\tnode_name\x18\x01 \x01(\tR\bnodeName\x12\x1f\n" +
@@ -5204,7 +5214,8 @@ const file_node_proto_rawDesc = "" +
 	"\x0frollback_cordon\x18\n" +
 	" \x01(\bR\x0erollbackCordon\x12%\n" +
 	"\x0eforce_eviction\x18\v \x01(\bR\rforceEviction\x12;\n" +
-	"\x1aforce_eviction_before_unix\x18\f \x01(\x03R\x17forceEvictionBeforeUnix\x1a9\n" +
+	"\x1aforce_eviction_before_unix\x18\f \x01(\x03R\x17forceEvictionBeforeUnix\x12\x12\n" +
+	"\x04lost\x18\r \x01(\bR\x04lost\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xf3\x03\n" +

@@ -34,6 +34,13 @@ const poolCordonAnnotation = "brimble.app/pool-cordon"
 // the request is refused or when it restarts, not when an accepted removal is cancelled later.
 const autoscalerRemovalTaint = "ToBeDeletedByClusterAutoscaler"
 
+// outOfServiceTaint makes Kubernetes delete the pods of a dead node and detach their volumes at once, instead of
+// waiting for a kubelet that will never answer. Kubernetes only acts on it while the node is not Ready.
+const outOfServiceTaint = "node.kubernetes.io/out-of-service"
+
+// poolLostAnnotation marks an out-of-service taint set by a pool change, so an undo removes only Brimble's own.
+const poolLostAnnotation = "brimble.app/pool-lost"
+
 func (n poolNode) ready() bool {
 	for _, condition := range n.Status.Conditions {
 		if condition.Type == "Ready" {
@@ -73,12 +80,21 @@ func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) e
 		if (plan.GetPhase() == "pool-rollback") != (action.GetRollbackCordon() && action.GetRemove()) {
 			return fmt.Errorf("cordon rollback is only valid for a cancelled worker removal")
 		}
+		if action.GetLost() && (!action.GetRemove() || plan.GetPhase() != "pool-drain") {
+			return fmt.Errorf("a dead worker can only be released by a worker removal")
+		}
 		data, err := k.Run(ctx, nil, "get", "node", action.GetNodeName(), "--ignore-not-found", "-o", "json")
 		if err != nil {
 			return err
 		}
 		if len(strings.TrimSpace(string(data))) == 0 {
-			// A removed worker without a Kubernetes Node has nothing to drain, undo or delete.
+			// A removed worker without a Kubernetes Node has nothing to drain, undo or delete. A dead one may still
+			// hold volumes, which must be detached before its machine is deleted.
+			if action.GetLost() {
+				if err := poolVolumeGate(ctx, k, action.GetNodeName()); err != nil {
+					return err
+				}
+			}
 			if action.GetRemove() {
 				continue
 			}
@@ -114,43 +130,16 @@ func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) e
 			if err := poolDNSGate(ctx, k, removing); err != nil {
 				return err
 			}
-			if err := cordonPoolNode(ctx, k, node); err != nil {
+			if action.GetLost() {
+				if err := releaseLostNode(ctx, k, node); err != nil {
+					return err
+				}
+			} else if err := drainPoolNode(ctx, k, node); err != nil {
 				return err
-			}
-			if err := poolLocalDataGate(ctx, k, action.GetNodeName()); err != nil {
-				return err
-			}
-			// emptyDir is scratch space that Kubernetes deletes whenever a pod moves, so it is
-			// not customer data. Pods without a controller still block: deleting them is permanent.
-			args := []string{"drain", action.GetNodeName(), "--ignore-daemonsets", "--delete-emptydir-data", "--timeout=90s"}
-			if !node.ready() {
-				// A dead kubelet never confirms deletion; don't wait forever for its pods.
-				args = append(args, "--skip-wait-for-delete-timeout=60")
-			}
-			// Keep the cordoned Node until Core confirms VM removal, so the old kubelet
-			// cannot recreate an uncordoned Node between drain and provider destruction.
-			if _, err := k.Run(ctx, nil, args...); err != nil {
-				return fmt.Errorf("worker drain blocked: %w", err)
 			}
 		}
-		data, err = k.Run(ctx, nil, "get", "volumeattachments.storage.k8s.io", "-o", "json")
-		if err != nil {
+		if err := poolVolumeGate(ctx, k, action.GetNodeName()); err != nil {
 			return err
-		}
-		var attachments struct {
-			Items []struct {
-				Spec struct {
-					NodeName string `json:"nodeName"`
-				} `json:"spec"`
-			} `json:"items"`
-		}
-		if err := json.Unmarshal(data, &attachments); err != nil {
-			return fmt.Errorf("decode attachments: %w", err)
-		}
-		for _, attachment := range attachments.Items {
-			if attachment.Spec.NodeName == action.GetNodeName() {
-				return fmt.Errorf("worker still has a volume attachment; waiting for safe detach")
-			}
 		}
 		if action.GetFinalizeRemoval() {
 			options, _ := json.Marshal(
@@ -162,6 +151,89 @@ func MaintainWorkers(ctx context.Context, k Kubectl, plan *nodepb.InstallPlan) e
 		}
 	}
 	return nil
+}
+
+// poolVolumeGate passes once no volume is attached to the worker: a volume that is still attached could be lost with
+// the machine.
+func poolVolumeGate(ctx context.Context, k Kubectl, nodeName string) error {
+	data, err := k.Run(ctx, nil, "get", "volumeattachments.storage.k8s.io", "-o", "json")
+	if err != nil {
+		return err
+	}
+	var attachments struct {
+		Items []struct {
+			Spec struct {
+				NodeName string `json:"nodeName"`
+			} `json:"spec"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(data, &attachments); err != nil {
+		return fmt.Errorf("decode attachments: %w", err)
+	}
+	for _, attachment := range attachments.Items {
+		if attachment.Spec.NodeName == nodeName {
+			return fmt.Errorf("worker still has a volume attachment; waiting for safe detach")
+		}
+	}
+	return nil
+}
+
+func drainPoolNode(ctx context.Context, k Kubectl, node poolNode) error {
+	if err := cordonPoolNode(ctx, k, node); err != nil {
+		return err
+	}
+	if err := poolLocalDataGate(ctx, k, node.Metadata.Name, false); err != nil {
+		return err
+	}
+	// emptyDir is scratch space that Kubernetes deletes whenever a pod moves, so it is
+	// not customer data. Pods without a controller still block: deleting them is permanent.
+	args := []string{"drain", node.Metadata.Name, "--ignore-daemonsets", "--delete-emptydir-data", "--timeout=90s"}
+	if !node.ready() {
+		// A dead kubelet never confirms deletion; don't wait forever for its pods.
+		args = append(args, "--skip-wait-for-delete-timeout=60")
+	}
+	// Keep the cordoned Node until Core confirms VM removal, so the old kubelet
+	// cannot recreate an uncordoned Node between drain and provider destruction.
+	if _, err := k.Run(ctx, nil, args...); err != nil {
+		return fmt.Errorf("worker drain blocked: %w", err)
+	}
+	return nil
+}
+
+// releaseLostNode frees the pods and volumes of a dead worker. Its pods are already down, so a disruption budget or a
+// pod without a controller doesn't hold it back. A persistent volume that lives on the machine does: deleting the
+// machine would destroy it, and that is a person's decision. The caller then waits until every volume is detached.
+func releaseLostNode(ctx context.Context, k Kubectl, node poolNode) error {
+	if node.ready() {
+		return fmt.Errorf("worker is Ready in Kubernetes, so it is not dead")
+	}
+	if err := poolLocalDataGate(ctx, k, node.Metadata.Name, true); err != nil {
+		return err
+	}
+	for _, taint := range node.Spec.Taints {
+		if taint.Key == outOfServiceTaint {
+			return nil // Set by an earlier attempt or by the customer.
+		}
+	}
+	annotations := map[string]string{}
+	for key, value := range node.Metadata.Annotations {
+		annotations[key] = value
+	}
+	annotations[poolLostAnnotation] = "true"
+	if !node.Spec.Unschedulable {
+		annotations[poolCordonAnnotation] = "true"
+	}
+	taints := append([]poolTaint{}, node.Spec.Taints...)
+	taints = append(taints, poolTaint{Key: outOfServiceTaint, Value: "nodeshutdown", Effect: "NoExecute"})
+	patch, _ := json.Marshal([]map[string]any{
+		{"op": "test", "path": "/metadata/uid", "value": node.Metadata.UID},
+		{"op": "test", "path": "/metadata/resourceVersion", "value": node.Metadata.ResourceVersion},
+		{"op": "add", "path": "/metadata/annotations", "value": annotations},
+		{"op": "add", "path": "/spec/unschedulable", "value": true},
+		{"op": "add", "path": "/spec/taints", "value": taints},
+	})
+	_, err := k.Run(ctx, patch, "patch", "node", node.Metadata.Name, "--type=json", "--patch-file=/dev/stdin")
+	return err
 }
 
 func cordonPoolNode(ctx context.Context, k Kubectl, node poolNode) error {
@@ -186,15 +258,16 @@ func cordonPoolNode(ctx context.Context, k Kubectl, node poolNode) error {
 }
 
 func uncordonPoolNode(ctx context.Context, k Kubectl, node poolNode) error {
+	cordoned := node.Metadata.Annotations[poolCordonAnnotation] != ""
+	lost := node.Metadata.Annotations[poolLostAnnotation] != ""
 	taints := []poolTaint{}
 	for _, taint := range node.Spec.Taints {
-		if taint.Key != autoscalerRemovalTaint {
+		if taint.Key != autoscalerRemovalTaint && (!lost || taint.Key != outOfServiceTaint) {
 			taints = append(taints, taint)
 		}
 	}
-	cordoned := node.Metadata.Annotations[poolCordonAnnotation] != ""
 	tainted := len(taints) != len(node.Spec.Taints)
-	if !cordoned && !tainted {
+	if !cordoned && !tainted && !lost {
 		return nil
 	}
 	patches := []map[string]any{
@@ -204,26 +277,25 @@ func uncordonPoolNode(ctx context.Context, k Kubectl, node poolNode) error {
 	if tainted {
 		patches = append(patches, map[string]any{"op": "add", "path": "/spec/taints", "value": taints})
 	}
-	// Without the annotation the customer cordoned it: leave that as they set it.
-	if cordoned {
+	if cordoned || lost {
 		annotations := map[string]string{}
 		for key, value := range node.Metadata.Annotations {
-			if key != poolCordonAnnotation {
+			if key != poolCordonAnnotation && key != poolLostAnnotation {
 				annotations[key] = value
 			}
 		}
-		patches = append(
-			patches,
-			map[string]any{"op": "add", "path": "/metadata/annotations", "value": annotations},
-			map[string]any{"op": "add", "path": "/spec/unschedulable", "value": false},
-		)
+		patches = append(patches, map[string]any{"op": "add", "path": "/metadata/annotations", "value": annotations})
+	}
+	// Without the annotation the customer cordoned it: leave that as they set it.
+	if cordoned {
+		patches = append(patches, map[string]any{"op": "add", "path": "/spec/unschedulable", "value": false})
 	}
 	patch, _ := json.Marshal(patches)
 	_, err := k.Run(ctx, patch, "patch", "node", node.Metadata.Name, "--type=json", "--patch-file=/dev/stdin")
 	return err
 }
 
-func poolLocalDataGate(ctx context.Context, k Kubectl, nodeName string) error {
+func poolLocalDataGate(ctx context.Context, k Kubectl, nodeName string, lost bool) error {
 	data, err := k.Run(ctx, nil, "get", "pods", "--all-namespaces", "--field-selector", "spec.nodeName="+nodeName, "-o", "json")
 	if err != nil {
 		return err
@@ -258,7 +330,8 @@ func poolLocalDataGate(ctx context.Context, k Kubectl, nodeName string) error {
 			continue
 		}
 		for _, volume := range pod.Spec.Volumes {
-			if len(volume.HostPath) > 0 && string(volume.HostPath) != "null" {
+			// A plain hostPath mount is not a promise of persistence, so it doesn't keep a dead machine.
+			if !lost && len(volume.HostPath) > 0 && string(volume.HostPath) != "null" {
 				return fmt.Errorf("worker has an application using hostPath storage; migration is required")
 			}
 			if volume.Claim == nil {

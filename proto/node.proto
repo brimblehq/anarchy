@@ -365,6 +365,9 @@ message WorkerAction {
   bool rollback_cordon = 10;
   bool force_eviction = 11;
   int64 force_eviction_before_unix = 12;
+  // Brimble confirmed the machine is dead: release its pods and volumes without waiting for its kubelet.
+  // Only valid with remove, in pool-drain.
+  bool lost = 13;
 }
 
 message NodeResources {
