@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
@@ -103,18 +104,20 @@ type servicePage struct {
 
 type service struct {
 	Metadata struct {
-		Namespace         string  `json:"namespace"`
-		Name              string  `json:"name"`
-		UID               string  `json:"uid"`
-		Generation        int64   `json:"generation"`
-		CreationTimestamp string  `json:"creationTimestamp"`
-		DeletionTimestamp *string `json:"deletionTimestamp"`
+		Namespace         string            `json:"namespace"`
+		Name              string            `json:"name"`
+		UID               string            `json:"uid"`
+		Generation        int64             `json:"generation"`
+		CreationTimestamp string            `json:"creationTimestamp"`
+		DeletionTimestamp *string           `json:"deletionTimestamp"`
+		Annotations       map[string]string `json:"annotations"`
 	} `json:"metadata"`
 	Spec struct {
-		Type                  string `json:"type"`
-		LoadBalancerClass     string `json:"loadBalancerClass"`
-		ExternalTrafficPolicy string `json:"externalTrafficPolicy"`
-		Ports                 []struct {
+		Type                     string   `json:"type"`
+		LoadBalancerClass        string   `json:"loadBalancerClass"`
+		LoadBalancerSourceRanges []string `json:"loadBalancerSourceRanges"`
+		ExternalTrafficPolicy    string   `json:"externalTrafficPolicy"`
+		Ports                    []struct {
 			Name     string `json:"name"`
 			Protocol string `json:"protocol"`
 			Port     int32  `json:"port"`
@@ -179,10 +182,28 @@ func listLoadBalancers(ctx context.Context, kubectl serviceReader) (string, []se
 	return "", nil, fmt.Errorf("service list exceeds %d pages", maxPages)
 }
 
+// sourceRangesAnnotation is the older way to write spec.loadBalancerSourceRanges. Kubernetes reads it only when the
+// field is empty.
+const sourceRangesAnnotation = "service.beta.kubernetes.io/load-balancer-source-ranges"
+
+// sourceRanges are the client addresses the customer lets in; none lets everyone in. They are sent as written: the
+// cluster service gives a Service with a range it can't read no route, so a typo never opens it to everyone.
+func (s service) sourceRanges() []string {
+	written := s.Spec.LoadBalancerSourceRanges
+	if value := strings.TrimSpace(s.Metadata.Annotations[sourceRangesAnnotation]); len(written) == 0 && value != "" {
+		written = strings.Split(value, ",")
+	}
+	var ranges []string
+	for _, item := range written {
+		ranges = append(ranges, strings.TrimSpace(item))
+	}
+	return ranges
+}
+
 func (s service) loadBalancer() *nodepb.LoadBalancerService {
 	report := &nodepb.LoadBalancerService{
 		Namespace: s.Metadata.Namespace, Name: s.Metadata.Name, Uid: s.Metadata.UID,
-		Generation: s.Metadata.Generation, ExternalTrafficPolicy: s.Spec.ExternalTrafficPolicy,
+		Generation: s.Metadata.Generation, ExternalTrafficPolicy: s.Spec.ExternalTrafficPolicy, SourceRanges: s.sourceRanges(),
 	}
 	// Kubernetes always sets it; an unreadable one is sent as unknown rather than failing the whole report.
 	if created, err := time.Parse(time.RFC3339, s.Metadata.CreationTimestamp); err == nil && created.Unix() > 0 {

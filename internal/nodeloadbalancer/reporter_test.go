@@ -92,6 +92,30 @@ func TestReadSnapshotFiltersAndFollowsContinuation(t *testing.T) {
 	}
 }
 
+// The customer's allowed client addresses must reach the edge: dropping them silently opens the app to everyone.
+func TestReadSnapshotReportsSourceRanges(t *testing.T) {
+	const annotation = `"annotations":{"service.beta.kubernetes.io/load-balancer-source-ranges":"10.0.0.0/8, 192.0.2.0/24"}`
+	for _, test := range []struct{ name, metadata, spec, want string }{
+		{"field", ``, `,"loadBalancerSourceRanges":["198.51.100.7/32"," 203.0.113.0/24"]`, "198.51.100.7/32 203.0.113.0/24"},
+		{"annotation", `,` + annotation, ``, "10.0.0.0/8 192.0.2.0/24"},
+		{"the field wins", `,` + annotation, `,"loadBalancerSourceRanges":["198.51.100.7/32"]`, "198.51.100.7/32"},
+		{"a typo is still sent", ``, `,"loadBalancerSourceRanges":["office"]`, "office"},
+		{"none", ``, ``, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			pages := &servicePages{pages: []string{`{"metadata":{"resourceVersion":"50"},"items":[{"metadata":{"uid":"one"` + test.metadata +
+				`},"spec":{"type":"LoadBalancer"` + test.spec + `}}]}`}}
+			snapshot, err := readSnapshot(context.Background(), pages)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(snapshot.GetServices()[0].GetSourceRanges(), " "); got != test.want {
+				t.Fatalf("source ranges = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestReadSnapshotRejectsInconsistentPagination(t *testing.T) {
 	pages := &servicePages{pages: []string{
 		`{"metadata":{"resourceVersion":"5","continue":"page2"},"items":[]}`,

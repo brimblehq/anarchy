@@ -152,6 +152,8 @@ message LoadBalancerService {
   // The Service's Kubernetes creation time, Unix seconds; 0 when unknown (older agents). When a cluster has more
   // ports than its load balancer budget, the oldest Services keep their routes, so a new one never takes them away.
   int64 created_unix = 7;
+  // The only client addresses the customer lets in (spec.loadBalancerSourceRanges), as CIDRs. Empty lets everyone in.
+  repeated string source_ranges = 8;
 }
 
 message LoadBalancerServicePort {

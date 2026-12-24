@@ -1154,7 +1154,9 @@ type LoadBalancerService struct {
 	Ports                 []*LoadBalancerServicePort `protobuf:"bytes,6,rep,name=ports,proto3" json:"ports,omitempty"`
 	// The Service's Kubernetes creation time, Unix seconds; 0 when unknown (older agents). When a cluster has more
 	// ports than its load balancer budget, the oldest Services keep their routes, so a new one never takes them away.
-	CreatedUnix   int64 `protobuf:"varint,7,opt,name=created_unix,json=createdUnix,proto3" json:"created_unix,omitempty"`
+	CreatedUnix int64 `protobuf:"varint,7,opt,name=created_unix,json=createdUnix,proto3" json:"created_unix,omitempty"`
+	// The only client addresses the customer lets in (spec.loadBalancerSourceRanges), as CIDRs. Empty lets everyone in.
+	SourceRanges  []string `protobuf:"bytes,8,rep,name=source_ranges,json=sourceRanges,proto3" json:"source_ranges,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1236,6 +1238,13 @@ func (x *LoadBalancerService) GetCreatedUnix() int64 {
 		return x.CreatedUnix
 	}
 	return 0
+}
+
+func (x *LoadBalancerService) GetSourceRanges() []string {
+	if x != nil {
+		return x.SourceRanges
+	}
+	return nil
 }
 
 type LoadBalancerServicePort struct {
@@ -5083,7 +5092,7 @@ const file_node_proto_rawDesc = "" +
 	"\x0fexpires_at_unix\x18\x04 \x01(\x03R\rexpiresAtUnix\"\x86\x01\n" +
 	"\x1bLoadBalancerServiceSnapshot\x12)\n" +
 	"\x10resource_version\x18\x01 \x01(\tR\x0fresourceVersion\x12<\n" +
-	"\bservices\x18\x02 \x03(\v2 .clusternode.LoadBalancerServiceR\bservices\"\x90\x02\n" +
+	"\bservices\x18\x02 \x03(\v2 .clusternode.LoadBalancerServiceR\bservices\"\xb5\x02\n" +
 	"\x13LoadBalancerService\x12\x1c\n" +
 	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
@@ -5093,7 +5102,8 @@ const file_node_proto_rawDesc = "" +
 	"generation\x126\n" +
 	"\x17external_traffic_policy\x18\x05 \x01(\tR\x15externalTrafficPolicy\x12:\n" +
 	"\x05ports\x18\x06 \x03(\v2$.clusternode.LoadBalancerServicePortR\x05ports\x12!\n" +
-	"\fcreated_unix\x18\a \x01(\x03R\vcreatedUnix\"z\n" +
+	"\fcreated_unix\x18\a \x01(\x03R\vcreatedUnix\x12#\n" +
+	"\rsource_ranges\x18\b \x03(\tR\fsourceRanges\"z\n" +
 	"\x17LoadBalancerServicePort\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bprotocol\x18\x02 \x01(\tR\bprotocol\x12\x12\n" +
