@@ -31,7 +31,7 @@ This enlarges the existing PVC to 20 GiB and can increase cost. The script check
 Only after the upstream provenance/idempotency fix and snapshot capability enablement, write known data to an existing disposable PVC named `data` in `storage-test`. Set `CLASS` to the installed managed VolumeSnapshotClass name and run:
 
 ```sh
-CLASS=nobus
+CLASS=brimble-block
 cat <<EOF | kubectl apply -f -
 apiVersion: snapshot.storage.k8s.io/v1
 kind: VolumeSnapshot

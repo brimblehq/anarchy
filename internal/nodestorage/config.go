@@ -56,7 +56,8 @@ func validate(plan *nodepb.InstallPlan) (map[string]string, error) {
 		return nil, fmt.Errorf("storage API must use HTTPS without embedded credentials or query strings")
 	}
 	for parameter, env := range map[string]string{"project_id": "NOBUS_PROJECT_ID", "availability_zone": "NOBUS_AVAILABILITY_ZONE"} {
-		if config.GetSecretData()[env] == "" || config.GetParameters()[parameter] != config.GetSecretData()[env] {
+		value, named := config.GetParameters()[parameter]
+		if config.GetSecretData()[env] == "" || named && value != config.GetSecretData()[env] {
 			return nil, fmt.Errorf("storage class must match the assigned credential's project and zone")
 		}
 	}

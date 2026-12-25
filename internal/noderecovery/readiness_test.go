@@ -12,7 +12,7 @@ func readinessFixture(t *testing.T) ([]recoveryObject, *pb.RecoveryInput, time.T
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	var items []recoveryObject
 	err := json.Unmarshal([]byte(`[
- {"kind":"Node","metadata":{"name":"node-a","uid":"node-uid"},"spec":{"providerID":"nobus://az/project/server"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},
+ {"kind":"Node","metadata":{"name":"node-a","uid":"node-uid"},"spec":{"providerID":"brimble://az/project/server"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},
  {"kind":"Lease","metadata":{"name":"node-a","namespace":"kube-node-lease","ownerReferences":[{"kind":"Node","name":"node-a","uid":"node-uid"}]},"spec":{"holderIdentity":"node-a","renewTime":"2026-12-15T11:59:58Z"}},
  {"kind":"Deployment","metadata":{"name":"coredns","namespace":"kube-system","uid":"dns","generation":2},"spec":{"replicas":1},"status":{"observedGeneration":2,"readyReplicas":1}},
  {"kind":"ReplicaSet","metadata":{"uid":"dns-rs","ownerReferences":[{"kind":"Deployment","uid":"dns","controller":true}]}},
@@ -24,7 +24,7 @@ func readinessFixture(t *testing.T) ([]recoveryObject, *pb.RecoveryInput, time.T
 		t.Fatal(err)
 	}
 	return items, &pb.RecoveryInput{
-		ExpectedNodes:       map[string]string{"node-a": "nobus://az/project/server"},
+		ExpectedNodes:       map[string]string{"node-a": "brimble://az/project/server"},
 		RecoveryStartedUnix: now.Add(-time.Minute).Unix(),
 		RestartedNodes:      map[string]bool{"node-a": true},
 	}, now
@@ -41,7 +41,7 @@ func TestReadinessRequiresFreshNodeAndContainerEvidence(t *testing.T) {
 			case "old-container":
 				items[5].Status.ContainerStatuses[0].State.Running.StartedAt = now.Add(-2 * time.Minute)
 			case "wrong-provider":
-				items[0].Spec.ProviderID = "nobus://az/project/other"
+				items[0].Spec.ProviderID = "brimble://az/project/other"
 			case "missing-lease":
 				items = append(items[:1], items[2:]...)
 			case "wrong-node-uid":
