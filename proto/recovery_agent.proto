@@ -62,4 +62,5 @@ message RecoveryInput {
   clusternode.InstallPlan storage_plan = 16;
   int64 recovery_started_unix = 17;
   map<string,bool> restarted_nodes = 18;
+  map<string,string> absent_nodes = 19; // dead workers that are left out
 }

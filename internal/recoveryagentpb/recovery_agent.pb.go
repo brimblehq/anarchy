@@ -511,6 +511,7 @@ type RecoveryInput struct {
 	StoragePlan         *nodepb.InstallPlan    `protobuf:"bytes,16,opt,name=storage_plan,json=storagePlan,proto3" json:"storage_plan,omitempty"`
 	RecoveryStartedUnix int64                  `protobuf:"varint,17,opt,name=recovery_started_unix,json=recoveryStartedUnix,proto3" json:"recovery_started_unix,omitempty"`
 	RestartedNodes      map[string]bool        `protobuf:"bytes,18,rep,name=restarted_nodes,json=restartedNodes,proto3" json:"restarted_nodes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	AbsentNodes         map[string]string      `protobuf:"bytes,19,rep,name=absent_nodes,json=absentNodes,proto3" json:"absent_nodes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // dead workers that are left out
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -671,6 +672,13 @@ func (x *RecoveryInput) GetRestartedNodes() map[string]bool {
 	return nil
 }
 
+func (x *RecoveryInput) GetAbsentNodes() map[string]string {
+	if x != nil {
+		return x.AbsentNodes
+	}
+	return nil
+}
+
 var File_proto_recovery_agent_proto protoreflect.FileDescriptor
 
 const file_proto_recovery_agent_proto_rawDesc = "" +
@@ -718,7 +726,8 @@ const file_proto_recovery_agent_proto_rawDesc = "" +
 	"\x0fRecoveryReceipt\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\"#\n" +
 	"\rRecoveryChunk\x12\x12\n" +
-	"\x04data\x18\x01 \x01(\fR\x04data\"\xad\t\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\"\xbf\n" +
+	"\n" +
 	"\rRecoveryInput\x122\n" +
 	"\ainstall\x18\x01 \x01(\v2\x18.clusternode.InstallPlanR\ainstall\x12\x1b\n" +
 	"\tplan_hash\x18\x02 \x01(\tR\bplanHash\x12!\n" +
@@ -740,7 +749,8 @@ const file_proto_recovery_agent_proto_rawDesc = "" +
 	"\x11retired_node_uids\x18\x0f \x03(\v21.recoveryagent.RecoveryInput.RetiredNodeUidsEntryR\x0fretiredNodeUids\x12;\n" +
 	"\fstorage_plan\x18\x10 \x01(\v2\x18.clusternode.InstallPlanR\vstoragePlan\x122\n" +
 	"\x15recovery_started_unix\x18\x11 \x01(\x03R\x13recoveryStartedUnix\x12Y\n" +
-	"\x0frestarted_nodes\x18\x12 \x03(\v20.recoveryagent.RecoveryInput.RestartedNodesEntryR\x0erestartedNodes\x1a@\n" +
+	"\x0frestarted_nodes\x18\x12 \x03(\v20.recoveryagent.RecoveryInput.RestartedNodesEntryR\x0erestartedNodes\x12P\n" +
+	"\fabsent_nodes\x18\x13 \x03(\v2-.recoveryagent.RecoveryInput.AbsentNodesEntryR\vabsentNodes\x1a@\n" +
 	"\x12ExpectedNodesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a?\n" +
@@ -752,7 +762,10 @@ const file_proto_recovery_agent_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aA\n" +
 	"\x13RestartedNodesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x012\xb6\x02\n" +
+	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\x1a>\n" +
+	"\x10AbsentNodesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x012\xb6\x02\n" +
 	"\rRecoveryAgent\x12B\n" +
 	"\x04Poll\x12\x1b.recoveryagent.RecoveryPoll\x1a\x1b.recoveryagent.RecoveryTask\"\x00\x12E\n" +
 	"\x05Claim\x12\x1c.recoveryagent.RecoveryClaim\x1a\x1c.recoveryagent.RecoveryGrant\"\x00\x12I\n" +
@@ -771,7 +784,7 @@ func file_proto_recovery_agent_proto_rawDescGZIP() []byte {
 	return file_proto_recovery_agent_proto_rawDescData
 }
 
-var file_proto_recovery_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_proto_recovery_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_proto_recovery_agent_proto_goTypes = []any{
 	(*RecoveryPoll)(nil),       // 0: recoveryagent.RecoveryPoll
 	(*RecoveryTask)(nil),       // 1: recoveryagent.RecoveryTask
@@ -785,29 +798,31 @@ var file_proto_recovery_agent_proto_goTypes = []any{
 	nil,                        // 9: recoveryagent.RecoveryInput.RetiredNodesEntry
 	nil,                        // 10: recoveryagent.RecoveryInput.RetiredNodeUidsEntry
 	nil,                        // 11: recoveryagent.RecoveryInput.RestartedNodesEntry
-	(*nodepb.InstallPlan)(nil), // 12: clusternode.InstallPlan
+	nil,                        // 12: recoveryagent.RecoveryInput.AbsentNodesEntry
+	(*nodepb.InstallPlan)(nil), // 13: clusternode.InstallPlan
 }
 var file_proto_recovery_agent_proto_depIdxs = []int32{
 	2,  // 0: recoveryagent.RecoveryReport.claim:type_name -> recoveryagent.RecoveryClaim
-	12, // 1: recoveryagent.RecoveryInput.install:type_name -> clusternode.InstallPlan
+	13, // 1: recoveryagent.RecoveryInput.install:type_name -> clusternode.InstallPlan
 	8,  // 2: recoveryagent.RecoveryInput.expected_nodes:type_name -> recoveryagent.RecoveryInput.ExpectedNodesEntry
 	9,  // 3: recoveryagent.RecoveryInput.retired_nodes:type_name -> recoveryagent.RecoveryInput.RetiredNodesEntry
 	10, // 4: recoveryagent.RecoveryInput.retired_node_uids:type_name -> recoveryagent.RecoveryInput.RetiredNodeUidsEntry
-	12, // 5: recoveryagent.RecoveryInput.storage_plan:type_name -> clusternode.InstallPlan
+	13, // 5: recoveryagent.RecoveryInput.storage_plan:type_name -> clusternode.InstallPlan
 	11, // 6: recoveryagent.RecoveryInput.restarted_nodes:type_name -> recoveryagent.RecoveryInput.RestartedNodesEntry
-	0,  // 7: recoveryagent.RecoveryAgent.Poll:input_type -> recoveryagent.RecoveryPoll
-	2,  // 8: recoveryagent.RecoveryAgent.Claim:input_type -> recoveryagent.RecoveryClaim
-	4,  // 9: recoveryagent.RecoveryAgent.Report:input_type -> recoveryagent.RecoveryReport
-	2,  // 10: recoveryagent.RecoveryAgent.FetchSnapshot:input_type -> recoveryagent.RecoveryClaim
-	1,  // 11: recoveryagent.RecoveryAgent.Poll:output_type -> recoveryagent.RecoveryTask
-	3,  // 12: recoveryagent.RecoveryAgent.Claim:output_type -> recoveryagent.RecoveryGrant
-	5,  // 13: recoveryagent.RecoveryAgent.Report:output_type -> recoveryagent.RecoveryReceipt
-	6,  // 14: recoveryagent.RecoveryAgent.FetchSnapshot:output_type -> recoveryagent.RecoveryChunk
-	11, // [11:15] is the sub-list for method output_type
-	7,  // [7:11] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	12, // 7: recoveryagent.RecoveryInput.absent_nodes:type_name -> recoveryagent.RecoveryInput.AbsentNodesEntry
+	0,  // 8: recoveryagent.RecoveryAgent.Poll:input_type -> recoveryagent.RecoveryPoll
+	2,  // 9: recoveryagent.RecoveryAgent.Claim:input_type -> recoveryagent.RecoveryClaim
+	4,  // 10: recoveryagent.RecoveryAgent.Report:input_type -> recoveryagent.RecoveryReport
+	2,  // 11: recoveryagent.RecoveryAgent.FetchSnapshot:input_type -> recoveryagent.RecoveryClaim
+	1,  // 12: recoveryagent.RecoveryAgent.Poll:output_type -> recoveryagent.RecoveryTask
+	3,  // 13: recoveryagent.RecoveryAgent.Claim:output_type -> recoveryagent.RecoveryGrant
+	5,  // 14: recoveryagent.RecoveryAgent.Report:output_type -> recoveryagent.RecoveryReceipt
+	6,  // 15: recoveryagent.RecoveryAgent.FetchSnapshot:output_type -> recoveryagent.RecoveryChunk
+	12, // [12:16] is the sub-list for method output_type
+	8,  // [8:12] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_proto_recovery_agent_proto_init() }
@@ -821,7 +836,7 @@ func file_proto_recovery_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_recovery_agent_proto_rawDesc), len(file_proto_recovery_agent_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

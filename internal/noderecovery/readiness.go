@@ -163,6 +163,20 @@ func (h LocalHost) readinessOnce(ctx context.Context, in *pb.RecoveryInput) (Fac
 	return facts, nil
 }
 
+// podWorkload is the UID of the Deployment, StatefulSet, DaemonSet or other controller that runs the pod.
+func podWorkload(pod recoveryObject, deployments map[string]string) string {
+	for _, owner := range pod.Metadata.OwnerReferences {
+		if owner.Controller == nil || !*owner.Controller {
+			continue
+		}
+		if owner.Kind == "ReplicaSet" {
+			return deployments[owner.UID]
+		}
+		return owner.UID
+	}
+	return ""
+}
+
 func validateRecoveryObjects(items []recoveryObject, in *pb.RecoveryInput, now time.Time) (Facts, error) {
 	var facts Facts
 	if len(in.GetExpectedNodes()) == 0 {
@@ -174,6 +188,7 @@ func validateRecoveryObjects(items []recoveryObject, in *pb.RecoveryInput, now t
 	minimum := time.Unix(in.GetRecoveryStartedUnix()+1, 0)
 	parents := map[string]string{}
 	readyPods := map[string]int64{}
+	absentPods := map[string]int64{}
 	if in.GetRecoveryStartedUnix() < 1 {
 		return facts, ErrUnsafe
 	}
@@ -198,7 +213,14 @@ func validateRecoveryObjects(items []recoveryObject, in *pb.RecoveryInput, now t
 		}
 	}
 	for _, item := range items {
-		if item.Kind != "Pod" || item.Status.Phase != "Running" || item.Metadata.DeletionTimestamp != nil || len(item.Status.ContainerStatuses) == 0 {
+		if item.Kind == "Pod" && in.GetAbsentNodes()[item.Spec.NodeName] != "" {
+			if id := podWorkload(item, parents); id != "" {
+				absentPods[id]++
+			}
+		}
+	}
+	for _, item := range items {
+		if item.Kind != "Pod" || in.GetAbsentNodes()[item.Spec.NodeName] != "" || item.Status.Phase != "Running" || item.Metadata.DeletionTimestamp != nil || len(item.Status.ContainerStatuses) == 0 {
 			continue
 		}
 		ready := true
@@ -236,6 +258,12 @@ func validateRecoveryObjects(items []recoveryObject, in *pb.RecoveryInput, now t
 			if _, retired := in.GetRetiredNodes()[item.Metadata.Name]; retired {
 				return facts, errors.New("fenced retired node record has not been reconciled")
 			}
+			if provider, absent := in.GetAbsentNodes()[item.Metadata.Name]; absent {
+				if provider != item.Spec.ProviderID {
+					return facts, errors.New("Kubernetes node inventory differs from the approved machine set")
+				}
+				continue
+			}
 			expected, ok := in.GetExpectedNodes()[item.Metadata.Name]
 			if !ok || expected != item.Spec.ProviderID || seen[item.Metadata.Name] {
 				return facts, errors.New("Kubernetes node inventory differs from the approved machine set")
@@ -264,6 +292,11 @@ func validateRecoveryObjects(items []recoveryObject, in *pb.RecoveryInput, now t
 			}
 			if in.GetRetiredNodes()[item.Spec.NodeName] != "" {
 				return facts, ErrUnsafe
+			}
+			// Kubernetes may not be able to move a pod off a dead worker, for example when its volume is still attached
+			// there. That is settled when the worker is replaced, after the recovery.
+			if in.GetAbsentNodes()[item.Spec.NodeName] != "" || absentPods[podWorkload(item, parents)] > 0 {
+				continue
 			}
 			if in.GetExpectedNodes()[item.Spec.NodeName] == "" || item.Status.Phase != "Running" || len(item.Status.ContainerStatuses) == 0 {
 				return facts, ErrUnsafe
@@ -298,20 +331,28 @@ func validateRecoveryObjects(items []recoveryObject, in *pb.RecoveryInput, now t
 			if item.Spec.Replicas != nil {
 				desired = *item.Spec.Replicas
 			}
+			isDNS := item.Kind == "Deployment" && item.Metadata.Namespace == "kube-system" && item.Metadata.Name == "coredns"
+			if absentPods[item.Metadata.UID] > 0 {
+				if isDNS && readyPods[item.Metadata.UID] > 0 {
+					dns = true
+				}
+				continue
+			}
 			if item.Metadata.UID == "" || readyPods[item.Metadata.UID] < desired || item.Status.ObservedGeneration < item.Metadata.Generation ||
 				item.Status.ReadyReplicas < desired {
 				return facts, ErrUnsafe
 			}
-			if item.Kind == "Deployment" && item.Metadata.Namespace == "kube-system" && item.Metadata.Name == "coredns" && desired > 0 {
+			if isDNS && desired > 0 {
 				dns = true
 			}
 		case "DaemonSet":
-			if item.Metadata.UID == "" || readyPods[item.Metadata.UID] < item.Status.DesiredNumberScheduled ||
+			desired := item.Status.DesiredNumberScheduled - absentPods[item.Metadata.UID]
+			if item.Metadata.UID == "" || readyPods[item.Metadata.UID] < desired ||
 				item.Status.ObservedGeneration < item.Metadata.Generation ||
-				item.Status.NumberReady != item.Status.DesiredNumberScheduled {
+				item.Status.NumberReady < desired {
 				return facts, ErrUnsafe
 			}
-			if item.Metadata.Namespace == "kube-system" && item.Metadata.Name == "cilium" && item.Status.NumberReady > 0 {
+			if item.Metadata.Namespace == "kube-system" && item.Metadata.Name == "cilium" && readyPods[item.Metadata.UID] > 0 {
 				cni = true
 			}
 		default:
