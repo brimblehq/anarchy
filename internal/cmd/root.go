@@ -110,8 +110,8 @@ Inside a linked directory, commands default to the linked project, so
 		newDeployCmd(), newStatusCmd(), newOpenCmd(), newLogCmd(), newSSHCmd(),
 	)
 	add(groupManage,
-		newProjectCmd(), newDatabaseCmd(), newConfigCmd(), newEnvCmd(), newDomainCmd(), newEnvironmentCmd(),
-		newTeamCmd(), newMetaCmd(), newAuthCmd(), newUpgradeCmd(), newCICmd(),
+		newProjectCmd(), newDatabaseCmd(), newClusterCmd(), newConfigCmd(), newEnvCmd(), newDomainCmd(), newEnvironmentCmd(),
+		newTeamCmd(), newMetaCmd(), newAuthCmd(), newUpgradeCmd(), newCICmd(), newNodeCmd(),
 	)
 	root.SetHelpCommandGroupID(groupManage)
 	root.SetCompletionCommandGroupID(groupManage)
@@ -226,6 +226,11 @@ func Execute() int {
 }
 
 func exitWithError(err error) {
+	var coded interface{ ExitCode() int }
+	if errors.As(err, &coded) {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(coded.ExitCode())
+	}
 	switch {
 	case errors.Is(err, errAborted):
 		os.Exit(0)

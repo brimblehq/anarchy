@@ -1,0 +1,556 @@
+{
+  "common": [
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-customer-namespaces"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "resources": [
+                "namespaces"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "member-identity",
+            "expression": "request.userInfo.username.startsWith('system:serviceaccount:brimble-access:member-') || (request.userInfo.username.startsWith('system:serviceaccount:') && !request.userInfo.username.startsWith('system:serviceaccount:brimble-') && !request.userInfo.username.startsWith('system:serviceaccount:kube-'))"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "!(request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name).startsWith('brimble-') && !(request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name).startsWith('kube-') && (request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name) != 'brimble'",
+            "message": "Namespaces named brimble, brimble-* or kube-* are reserved for Brimble. Use another name"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-customer-namespaces"
+      },
+      "spec": {
+        "policyName": "brimble-customer-namespaces",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-network-guardrails"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                "cilium.io"
+              ],
+              "apiVersions": [
+                "*"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "resources": [
+                "ciliumclusterwidenetworkpolicies"
+              ]
+            },
+            {
+              "apiGroups": [
+                "apiextensions.k8s.io"
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "resources": [
+                "customresourcedefinitions"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "member-identity",
+            "expression": "request.userInfo.username.startsWith('system:serviceaccount:brimble-access:member-') || (request.userInfo.username.startsWith('system:serviceaccount:') && !request.userInfo.username.startsWith('system:serviceaccount:brimble-') && !request.userInfo.username.startsWith('system:serviceaccount:kube-'))"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "request.resource.group == 'apiextensions.k8s.io' ? !(request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name).endsWith('.cilium.io') : !(request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name).startsWith('brimble-')",
+            "message": "Brimble manages Cilium, so its CRDs and the network rules named brimble-* can't be changed. For your own rules use another name, or a NetworkPolicy in your namespace"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-network-guardrails"
+      },
+      "spec": {
+        "policyName": "brimble-network-guardrails",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-managed-crds"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                "apiextensions.k8s.io"
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "resources": [
+                "customresourcedefinitions"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "member-identity",
+            "expression": "request.userInfo.username.startsWith('system:serviceaccount:brimble-access:member-') || (request.userInfo.username.startsWith('system:serviceaccount:') && !request.userInfo.username.startsWith('system:serviceaccount:brimble-') && !request.userInfo.username.startsWith('system:serviceaccount:kube-'))"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "!(variables.group in variables.protected || variables.group.endsWith('.cilium.io') || variables.group.endsWith('.brimble.app')) && !(has(variables.target.metadata.labels) && 'app.kubernetes.io/managed-by' in variables.target.metadata.labels && variables.target.metadata.labels['app.kubernetes.io/managed-by'] == 'brimble')",
+            "message": "Brimble manages this custom resource definition, so you can't create, change or delete it"
+          }
+        ],
+        "variables": [
+          {
+            "name": "target",
+            "expression": "request.operation == 'CREATE' ? object : oldObject"
+          },
+          {
+            "name": "group",
+            "expression": "variables.target.metadata.name.substring(variables.target.metadata.name.indexOf('.') + 1)"
+          },
+          {
+            "name": "protected",
+            "expression": "['cilium.io', 'helm.cattle.io', 'k3s.cattle.io', 'snapshot.storage.k8s.io']"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-managed-crds"
+      },
+      "spec": {
+        "policyName": "brimble-managed-crds",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-service-external-ips"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE"
+              ],
+              "resources": [
+                "services"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "member-identity",
+            "expression": "request.userInfo.username.startsWith('system:serviceaccount:brimble-access:member-') || (request.userInfo.username.startsWith('system:serviceaccount:') && !request.userInfo.username.startsWith('system:serviceaccount:brimble-') && !request.userInfo.username.startsWith('system:serviceaccount:kube-'))"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "!has(object.spec.externalIPs) || size(object.spec.externalIPs) == 0",
+            "message": "Services can't set externalIPs (CVE-2020-8554). Use a LoadBalancer Service"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-service-external-ips"
+      },
+      "spec": {
+        "policyName": "brimble-service-external-ips",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-load-balancer-services"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE"
+              ],
+              "resources": [
+                "services"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "member-identity",
+            "expression": "request.userInfo.username.startsWith('system:serviceaccount:brimble-access:member-') || (request.userInfo.username.startsWith('system:serviceaccount:') && !request.userInfo.username.startsWith('system:serviceaccount:brimble-') && !request.userInfo.username.startsWith('system:serviceaccount:kube-'))"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "object.spec.type != 'LoadBalancer' || (has(object.spec.loadBalancerClass) && object.spec.loadBalancerClass != '') || !has(object.spec.externalTrafficPolicy) || object.spec.externalTrafficPolicy != 'Local'",
+            "message": "Brimble load balancers don't support externalTrafficPolicy: Local yet. Set it to Cluster or leave it out"
+          },
+          {
+            "expression": "object.spec.type != 'LoadBalancer' || (has(object.spec.loadBalancerClass) && object.spec.loadBalancerClass != '') || !has(object.spec.loadBalancerIP) || object.spec.loadBalancerIP == ''",
+            "message": "Brimble chooses the public IP of a load balancer. Leave out loadBalancerIP"
+          },
+          {
+            "expression": "object.spec.type != 'LoadBalancer' || (has(object.spec.loadBalancerClass) && object.spec.loadBalancerClass != '') || !has(object.spec.sessionAffinity) || object.spec.sessionAffinity != 'ClientIP'",
+            "message": "Brimble load balancers don't support sessionAffinity: ClientIP. Set it to None or leave it out"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-load-balancer-services"
+      },
+      "spec": {
+        "policyName": "brimble-load-balancer-services",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-pod-security-namespaces"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE"
+              ],
+              "resources": [
+                "namespaces"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "customer-namespace",
+            "expression": "!(object.metadata.name in ['brimble-access','brimble-system','kube-node-lease','kube-public','kube-system'])"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "!has(object.metadata.labels) || ((!('pod-security.kubernetes.io/enforce' in object.metadata.labels) || object.metadata.labels['pod-security.kubernetes.io/enforce'] in ['baseline', 'restricted']) && (!('pod-security.kubernetes.io/enforce-version' in object.metadata.labels) || object.metadata.labels['pod-security.kubernetes.io/enforce-version'] == 'latest'))",
+            "message": "Namespaces must enforce baseline or restricted Pod Security at the latest version. Set pod-security.kubernetes.io/enforce to baseline or restricted, or remove the label"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-pod-security-namespaces"
+      },
+      "spec": {
+        "policyName": "brimble-pod-security-namespaces",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-worker-host-access"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE"
+              ],
+              "resources": [
+                "pods",
+                "pods/ephemeralcontainers"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "customer-namespace",
+            "expression": "!(request.namespace in ['brimble-access','brimble-system','kube-node-lease','kube-public','kube-system'])"
+          }
+        ],
+        "variables": [
+          {
+            "name": "containers",
+            "expression": "object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : []) + (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : [])"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "(!has(object.spec.hostNetwork) || !object.spec.hostNetwork) && (!has(object.spec.hostPID) || !object.spec.hostPID) && (!has(object.spec.hostIPC) || !object.spec.hostIPC)",
+            "message": "Pods can't use hostNetwork, hostPID or hostIPC. Remove them; to reach pods from outside, use a Service"
+          },
+          {
+            "expression": "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))",
+            "message": "Pods can't mount the node's disk (hostPath). Use a PersistentVolumeClaim or an emptyDir volume"
+          },
+          {
+            "expression": "variables.containers.all(c, !has(c.securityContext) || ((!has(c.securityContext.privileged) || !c.securityContext.privileged) && (!has(c.securityContext.procMount) || c.securityContext.procMount == 'Default') && (!has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) || c.securityContext.capabilities.add.all(cap, cap in ['AUDIT_WRITE','CHOWN','DAC_OVERRIDE','FOWNER','FSETID','KILL','MKNOD','NET_BIND_SERVICE','SETFCAP','SETGID','SETPCAP','SETUID','SYS_CHROOT'])) && (!has(c.securityContext.windowsOptions) || !has(c.securityContext.windowsOptions.hostProcess) || !c.securityContext.windowsOptions.hostProcess)))",
+            "message": "Containers can't be privileged or add capabilities beyond the Pod Security baseline. Remove privileged, procMount and the extra capabilities"
+          },
+          {
+            "expression": "!has(object.spec.securityContext) || !has(object.spec.securityContext.windowsOptions) || !has(object.spec.securityContext.windowsOptions.hostProcess) || !object.spec.securityContext.windowsOptions.hostProcess",
+            "message": "Customer pods cannot run Windows host processes"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-worker-host-access"
+      },
+      "spec": {
+        "policyName": "brimble-worker-host-access",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    }
+  ],
+  "dedicated": [
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-control-plane-workloads"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE",
+                "UPDATE"
+              ],
+              "resources": [
+                "pods",
+                "pods/ephemeralcontainers"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "customer-namespace",
+            "expression": "!(request.namespace.startsWith('brimble-') || request.namespace.startsWith('kube-') || request.namespace == 'brimble')"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "request.operation != 'CREATE' || !has(object.spec.nodeName) || object.spec.nodeName == ''",
+            "message": "Pods can't set nodeName. Choose nodes with nodeSelector or nodeAffinity"
+          },
+          {
+            "expression": "!has(object.spec.tolerations) || !object.spec.tolerations.exists(t, (has(t.key) && t.key in ['CriticalAddonsOnly','node-role.kubernetes.io/control-plane','node-role.kubernetes.io/master']) || ((!has(t.key) || t.key == '') && has(t.operator) && t.operator == 'Exists'))",
+            "message": "Pods can't tolerate every taint, CriticalAddonsOnly or the control-plane taints: control planes only run Brimble's pods. Remove that toleration, or name the exact taints of your own nodes"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-control-plane-workloads"
+      },
+      "spec": {
+        "policyName": "brimble-control-plane-workloads",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "brimble-customer-bindings"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                ""
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "CREATE"
+              ],
+              "resources": [
+                "pods/binding"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "customer-namespace",
+            "expression": "!(request.namespace.startsWith('brimble-') || request.namespace.startsWith('kube-') || request.namespace == 'brimble')"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "request.userInfo.username == 'system:kube-scheduler'",
+            "message": "Only the Kubernetes scheduler can place pods. Choose nodes with nodeSelector or nodeAffinity"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "brimble-customer-bindings"
+      },
+      "spec": {
+        "policyName": "brimble-customer-bindings",
+        "validationActions": [
+          "Deny"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+# Customer Kubernetes audit delivery
+
+The managed control-plane agent reads audit.log and uncompressed audit rotations in /var/lib/rancher/k3s/server/logs. It extracts completed mutation events from customer namespaces and namespace operations, drops request and response bodies, and sends at most 100 events per ReportCustomerAudit RPC. Protected namespace events are filtered. Heracle independently validates the stored metadata.
+
+The reader keeps every change made by a member, and customer service accounts except their events, leases and status updates. It skips the cluster's own upkeep: `system:` users (including `system:admin`, which this agent uses) and service accounts in protected namespaces. Pod exec, attach and port-forward are reported as `create`, because kubectl opens them with POST or GET depending on its version. Values a caller can choose, such as the audit ID or an object name, are shortened and never cause an event to be dropped.
+
+The local brimble-audit-checkpoint.json stores file fingerprints and acknowledged byte offsets. File renames preserve fingerprints; retries after interrupted delivery or checkpoint writes may resend records which Heracle deduplicates by the content of the event. Incomplete lines are deferred, records over 16 MiB (more than request headers can produce) are skipped, and the reader reports a heartbeat periodically when the log path is observed. Rotation and disk loss can create gaps. Collection does not require workload telemetry.
+
+New or recovered control planes write a metadata-only audit policy. Existing control planes need to load it during their normal managed configuration rollout; prior files may contain request data, which the reader never sends. BYO servers are excluded. Publish and pin matching Anarchy and Heracle revisions before making the activity history available.
