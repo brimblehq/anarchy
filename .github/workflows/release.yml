@@ -57,7 +57,7 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          INSTALL_SCRIPT_URL: ${{ vars.INSTALL_BUCKET && format('https://{0}.t3.tigrisfiles.io/install.sh', vars.INSTALL_BUCKET) || '' }}
+          INSTALL_SCRIPT_URL: ${{ vars.INSTALL_BUCKET && 'https://cli.brimble.io/install.sh' || '' }}
 
   install-script:
     name: Upload install script to Tigris
@@ -81,7 +81,7 @@ jobs:
             --endpoint-url https://t3.storage.dev \
             --content-type "text/x-shellscript; charset=utf-8" \
             --cache-control "public, max-age=300"
-          echo "Install with: curl -fsSL https://$BUCKET.t3.tigrisfiles.io/install.sh | sh"
+          echo "Install with: curl -fsSL https://cli.brimble.io/install.sh | sh"
 
   verify-install:
     name: Verify install (${{ matrix.os }})
@@ -97,7 +97,7 @@ jobs:
     steps:
       - name: Install with the published script
         env:
-          SCRIPT_URL: ${{ vars.INSTALL_BUCKET && format('https://{0}.t3.tigrisfiles.io/install.sh', vars.INSTALL_BUCKET) || format('https://github.com/{0}/releases/download/{1}/install.sh', github.repository, github.ref_name) }}
+          SCRIPT_URL: ${{ vars.INSTALL_BUCKET && 'https://cli.brimble.io/install.sh' || format('https://github.com/{0}/releases/download/{1}/install.sh', github.repository, github.ref_name) }}
           BRIMBLE_VERSION: ${{ github.ref_name }}
           BRIMBLE_INSTALL_DIR: ${{ runner.temp }}/bin
         run: |
