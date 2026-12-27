@@ -449,6 +449,7 @@ func saveVolumeSchedule(ctx context.Context, volumeName string, input client.Vol
 
 func newVolumeScheduleSetCmd() *cobra.Command {
 	var hour, keep int
+	var yes bool
 	cmd := &cobra.Command{
 		Use:   "set <volume>",
 		Short: "Turn on a volume's daily snapshot, or change its time and retention",
@@ -464,12 +465,20 @@ can be deleted within the hour. Snapshots you took yourself are never touched.`,
 				if err != nil {
 					return err
 				}
+				if input.RetentionDays != nil {
+					prompt := fmt.Sprintf("Keep scheduled snapshots of %s for %s? Scheduled snapshots older than that are deleted within the hour.", args[0], daysLabel(keep))
+					ok, err := confirmOrAbort(yes, prompt, true)
+					if err != nil || !ok {
+						return err
+					}
+				}
 				return saveVolumeSchedule(ctx, args[0], input)
 			})
 		},
 	}
 	cmd.Flags().IntVar(&hour, "hour", 0, "Hour of the day, in UTC, the snapshot is taken (0-23)")
 	cmd.Flags().IntVar(&keep, "keep-days", 0, "Days each scheduled snapshot is kept (1-30)")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip the confirmation asked when --keep-days is set")
 	return cmd
 }
 
