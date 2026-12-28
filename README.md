@@ -14,10 +14,10 @@ Install script (macOS, Linux) — downloads the latest release, verifies its
 checksum and installs to `/usr/local/bin` (or `~/.local/bin`):
 
 ```bash
-curl -fsSL https://brimble-cli.t3.tigrisfiles.io/install.sh | sh
+curl -fsSL https://cli.brimble.io/install.sh | sh
 
 # pin a version or choose the directory
-curl -fsSL https://brimble-cli.t3.tigrisfiles.io/install.sh | BRIMBLE_VERSION=v0.1.0 BRIMBLE_INSTALL_DIR=~/bin sh
+curl -fsSL https://cli.brimble.io/install.sh | BRIMBLE_VERSION=v0.1.0 BRIMBLE_INSTALL_DIR=~/bin sh
 ```
 
 Every GitHub release also carries the script, so this works before the S3 URL
