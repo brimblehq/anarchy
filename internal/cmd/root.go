@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/auth"
@@ -236,6 +237,9 @@ func exitWithError(err error) {
 	ui.Fail(friendlyError(err))
 }
 
+// apiKeyPermissionMarker is how Core starts the message when the key, not the team role, is what lacks a permission.
+const apiKeyPermissionMarker = "API key lacks required permission"
+
 // friendlyError adds a next step to errors users can act on.
 func friendlyError(err error) error {
 	var apiErr *client.APIError
@@ -244,6 +248,9 @@ func friendlyError(err error) error {
 		case http.StatusUnauthorized:
 			return fmt.Errorf("%w\n  Your API key is invalid or expired — run `brimble login` to use a new one", err)
 		case http.StatusForbidden:
+			if strings.Contains(apiErr.Message, apiKeyPermissionMarker) {
+				return fmt.Errorf("%w\n  An API key keeps the permissions it was created with. Create one that includes this permission, then run `brimble login`", err)
+			}
 			return fmt.Errorf("%w\n  Your API key or team role lacks permission for this action", err)
 		}
 	}
