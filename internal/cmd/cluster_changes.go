@@ -17,7 +17,7 @@ const (
 
 func newClusterChangesCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "changes <cluster-id>",
+		Use:   "changes [cluster]",
 		Short: "Show the latest changes to a cluster and how each one ended",
 		Long: `Show the 50 latest changes to a cluster, newest first: upgrades, worker pools,
 add-ons, API settings, load balancers, outgoing IPs and more. Each one is pending,
@@ -25,12 +25,17 @@ done, failed or replaced by a newer change. A change that waits or failed also
 shows the reason.`,
 		Example: `  brimble cluster changes my-cluster
   brimble cluster changes my-cluster -o json`,
-		Args: cobra.ExactArgs(1),
+		Args:              cobra.MaximumNArgs(1),
+		ValidArgsFunction: completeClusterArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			clusterID, err := pickCluster(cmd.Context(), argOr(args, 0))
+			if err != nil {
+				return err
+			}
 			var changes []client.ClusterChange
-			err := ui.WithSpinner("Loading changes…", func() error {
+			err = ui.WithSpinner("Loading changes…", func() error {
 				var err error
-				changes, err = coreClient.ClusterChanges(cmd.Context(), args[0], cfg.TeamID)
+				changes, err = coreClient.ClusterChanges(cmd.Context(), clusterID, cfg.TeamID)
 				return err
 			})
 			if err != nil {

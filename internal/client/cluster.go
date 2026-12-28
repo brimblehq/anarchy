@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -42,6 +43,42 @@ type ClusterChange struct {
 	Detail     string     `json:"detail"`
 	StartedAt  time.Time  `json:"startedAt"`
 	FinishedAt *time.Time `json:"finishedAt"`
+}
+
+// Cluster is one Kubernetes cluster in a workspace.
+type Cluster struct {
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	Type              string `json:"type"`
+	Region            string `json:"region"`
+	KubernetesVersion string `json:"kubernetesVersion"`
+	ControlPlanes     int    `json:"controlPlanes"`
+	Status            string `json:"status"`
+	CreatedAt         string `json:"createdAt"`
+}
+
+type clusterPage struct {
+	Items []Cluster `json:"items"`
+	Total int       `json:"total"`
+}
+
+// Core refuses larger pages.
+const clusterPageSize = 100
+
+// ListClusters returns every cluster in the workspace, newest first. Needs cluster.read.
+func (c *Core) ListClusters(ctx context.Context, teamID string) ([]Cluster, error) {
+	var clusters []Cluster
+	for page := 1; ; page++ {
+		var data clusterPage
+		query := url.Values{"page": {strconv.Itoa(page)}, "limit": {strconv.Itoa(clusterPageSize)}}
+		if _, err := c.http.DoJSON(ctx, Request{Method: http.MethodGet, Path: "/v1/clusters", Query: query, TeamID: teamID}, &data); err != nil {
+			return nil, err
+		}
+		clusters = append(clusters, data.Items...)
+		if len(data.Items) == 0 || len(clusters) >= data.Total {
+			return clusters, nil
+		}
+	}
 }
 
 func clusterPath(clusterID, rest string) string {
