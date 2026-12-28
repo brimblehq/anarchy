@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/auth"
@@ -216,6 +218,7 @@ func run(fn func(ctx context.Context) error) {
 
 // Execute runs the CLI and returns the process exit code.
 func Execute() int {
+	restoreSignals()
 	root := NewRoot()
 	notice := startUpdateNotice(root, os.Args[1:])
 	if err := root.Execute(); err != nil {
@@ -223,6 +226,13 @@ func Execute() int {
 	}
 	notice()
 	return 0
+}
+
+// restoreSignals makes Ctrl+C and SIGTERM stop the program again. The Engine.IO client used for live logs takes over
+// these signals when the program starts: a command that had run for a few seconds ignored the first one, and so did the
+// node agent. Commands that shut down gracefully register their own handler later.
+func restoreSignals() {
+	signal.Reset(os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
 }
 
 func exitWithError(err error) {
@@ -264,7 +274,8 @@ func friendlyError(err error) error {
 // nil for errors that are not connection failures.
 func sanitizeNetworkError(err error) error {
 	var opErr *net.OpError
-	if !errors.As(err, &opErr) {
+	// A local port that can't be opened isn't a failed connection, and its message already says what to do.
+	if !errors.As(err, &opErr) || opErr.Op == "listen" {
 		return nil
 	}
 

@@ -48,6 +48,8 @@ type Proxy struct {
 
 	mu      sync.Mutex
 	current *tunnel
+	// lost holds the tunnel whose hub stopped answering, so renew moves to another hub at once.
+	lost chan *tunnel
 }
 
 type tunnel struct {
@@ -56,6 +58,7 @@ type tunnel struct {
 	device  *device.Device
 	stack   *netstack.Net
 	hub     int
+	private []byte
 }
 
 // Start opens the first session and tunnel, so errors such as "cluster is not private" surface before listening.
@@ -66,6 +69,7 @@ func (p *Proxy) Start(ctx context.Context) error {
 	}
 	p.mu.Lock()
 	p.current = t
+	p.lost = make(chan *tunnel, 1)
 	p.mu.Unlock()
 	return nil
 }
@@ -97,7 +101,7 @@ func (p *Proxy) Serve(ctx context.Context, listener net.Listener) error {
 	}
 }
 
-// connect makes a new key, opens a session for it and brings up a tunnel to the first hub that answers.
+// connect makes a new key, opens a session for it and brings up a tunnel.
 func (p *Proxy) connect(ctx context.Context) (*tunnel, error) {
 	private, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
@@ -108,6 +112,12 @@ func (p *Proxy) connect(ctx context.Context) (*tunnel, error) {
 	if err != nil {
 		return nil, err
 	}
+	return reach(ctx, private.Bytes(), session)
+}
+
+// reach brings up a tunnel to the hub that answers first. A session is good for every hub of the region, and all are
+// tried at once, so one that is down doesn't delay kubectl.
+func reach(ctx context.Context, private []byte, session client.APISession) (*tunnel, error) {
 	address, err := netip.ParseAddr(session.Address)
 	if err != nil {
 		return nil, errors.New("the session has an invalid address")
@@ -119,21 +129,57 @@ func (p *Proxy) connect(ctx context.Context) (*tunnel, error) {
 	if len(session.Hubs) == 0 {
 		return nil, errors.New("the session lists no access hubs")
 	}
-	var last error
-	for i := range session.Hubs {
-		t, err := bringUp(private.Bytes(), address, door, session, i)
+	t, err := firstAnswer(ctx, len(session.Hubs), func(ctx context.Context, i int) (*tunnel, error) {
+		t, err := bringUp(private, address, door, session, i)
 		if err != nil {
-			last = err
-			continue
+			return nil, err
 		}
 		if err := t.probe(ctx); err != nil {
 			t.device.Close()
-			last = fmt.Errorf("hub %s: %w", session.Hubs[i].Endpoint, err)
-			continue
+			return nil, fmt.Errorf("hub %s: %w", session.Hubs[i].Endpoint, err)
 		}
 		return t, nil
+	}, func(t *tunnel) { t.device.Close() })
+	if err != nil {
+		return nil, fmt.Errorf("could not reach an access hub (UDP may be blocked on this network): %w", err)
 	}
-	return nil, fmt.Errorf("could not reach an access hub (UDP may be blocked on this network): %w", last)
+	return t, nil
+}
+
+// firstAnswer runs try for every index at once and returns the first success. The others are canceled, and any that
+// succeeds too late is closed. When all fail it returns the last error.
+func firstAnswer[T any](ctx context.Context, count int, try func(context.Context, int) (T, error), closeLate func(T)) (T, error) {
+	type answer struct {
+		value T
+		err   error
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	answers := make(chan answer, count)
+	for i := range count {
+		go func() {
+			value, err := try(ctx, i)
+			answers <- answer{value, err}
+		}()
+	}
+	var last error
+	for left := count - 1; left >= 0; left-- {
+		a := <-answers
+		if a.err != nil {
+			last = a.err
+			continue
+		}
+		go func() {
+			for range left {
+				if late := <-answers; late.err == nil {
+					closeLate(late.value)
+				}
+			}
+		}()
+		return a.value, nil
+	}
+	var none T
+	return none, last
 }
 
 // bringUp starts a userspace WireGuard device whose only peer is one hub, and whose only reachable address is the door.
@@ -160,7 +206,7 @@ func bringUp(private []byte, address netip.Addr, door netip.AddrPort, session cl
 		dev.Close()
 		return nil, err
 	}
-	return &tunnel{session: session, door: door, device: dev, stack: stack, hub: hub}, nil
+	return &tunnel{session: session, door: door, device: dev, stack: stack, hub: hub, private: private}, nil
 }
 
 // probe waits for a WireGuard handshake with the hub. A hub only completes one with keys it knows, so this also proves
@@ -192,8 +238,9 @@ func handshakeDone(status string) bool {
 	return false
 }
 
-// renew opens the next session shortly before the current one expires. New connections use it; connections on the
-// old one end when it expires.
+// renew opens the next session shortly before the current one expires. New connections use it; connections on the old
+// one end when it expires. When a hub stops answering, it moves the same session to another hub: opening a new one each
+// time would use up the member's session limit during an outage.
 func (p *Proxy) renew(ctx context.Context) {
 	for {
 		p.mu.Lock()
@@ -204,6 +251,22 @@ func (p *Proxy) renew(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-time.After(max(wait, 5*time.Second)):
+		case lost := <-p.lost:
+			if lost != current {
+				continue // already replaced
+			}
+			p.logf("the access hub stopped answering, trying the others")
+			next, err := reach(ctx, current.private, current.session)
+			if err != nil {
+				p.logf("%v", err)
+				continue
+			}
+			p.mu.Lock()
+			p.current = next
+			p.mu.Unlock()
+			current.device.Close()
+			p.logf("connected to another access hub")
+			continue
 		}
 		next, err := p.connect(ctx)
 		if err != nil {
@@ -245,6 +308,13 @@ func (p *Proxy) handle(ctx context.Context, local net.Conn) {
 	cancel()
 	if err != nil {
 		p.logf("could not reach the cluster's API through the hub: %v", err)
+		// The door is on the hub itself, so the hub is gone, not the cluster.
+		if ctx.Err() == nil {
+			select {
+			case p.lost <- t:
+			default: // a reconnect is already waiting
+			}
+		}
 		_, _ = io.WriteString(local, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
 		return
 	}
