@@ -305,6 +305,7 @@ func autoscalerResources(image, checksum string) []map[string]any {
 		},
 		"volumes": []any{map[string]any{"name": "credentials", "secret": map[string]any{"secretName": credentialsName, "defaultMode": 288}}},
 	}
+	// The autoscaler loads its key pair when it opens its connection, so new credentials need a new pod.
 	items = append(items, deployment(controllerName, 1, spec, map[string]string{"brimble.app/scaling-config": checksum}))
 	return items
 }

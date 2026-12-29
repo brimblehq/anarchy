@@ -6,7 +6,6 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
-	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"math/big"
@@ -65,59 +64,55 @@ func (s *testSigner) IssueAutoscalerCertificate(_ context.Context, q *nodepb.Aut
 type rotationKubectl struct {
 	deployment []byte
 	writes     []string
-	fail       bool
 }
 
-func (k *rotationKubectl) Run(_ context.Context, data []byte, args ...string) ([]byte, error) {
+func (k *rotationKubectl) Run(_ context.Context, _ []byte, args ...string) ([]byte, error) {
 	if args[0] == "get" {
 		return k.deployment, nil
 	}
 	k.writes = append(k.writes, args[0])
-	if k.fail {
-		return nil, fmt.Errorf("private values from admission")
-	}
-	if args[0] == "apply" && !strings.Contains(string(data), "client.key") {
-		return nil, fmt.Errorf("missing key")
-	}
-	if args[0] == "patch" && strings.Contains(string(data), "client.key") {
-		return nil, fmt.Errorf("credential in deployment")
-	}
 	return nil, nil
 }
-func TestAgentIssuedCredentials(t *testing.T) {
-	ctx := context.Background()
-	signer := &testSigner{}
+
+func TestAgentRotatesIssuedCredentials(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	signer := &policySigner{plan: scalingPlan()}
 	issuer := &Issuer{Agent: signer}
-	k := &rotationKubectl{}
-	m := Manager{Issuer: issuer, Kubectl: k}
-	if err := issuer.renew(ctx, k); err != nil || signer.issued != 0 {
-		t.Fatal("inactive deployment requested credentials")
+	k := &kubeFake{}
+	installed := func() (key, checksum any) {
+		secret := k.resources["Secret/"+Namespace+"/"+credentialsName]
+		template := objectMap(objectMap(k.resources["Deployment/"+Namespace+"/"+controllerName]["spec"])["template"])
+		return objectMap(secret["data"])["client.key"], objectMap(objectMap(template["metadata"])["annotations"])["brimble.app/scaling-config"]
 	}
-	r, err := m.render(ctx, scalingPlan())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range r.Items {
-		if item["kind"] == "Deployment" && objectMap(item["metadata"])["name"] == controllerName {
-			k.deployment, _ = json.Marshal(item)
+	for range 2 {
+		if err := issuer.reconcile(ctx, k); err != nil || signer.issued != 1 {
+			t.Fatal("a valid certificate must be reused", signer.issued, err)
 		}
 	}
-	if k.deployment == nil {
-		t.Fatal("controller absent")
+	oldKey, oldChecksum := installed()
+	if oldKey == nil || oldChecksum == nil {
+		t.Fatal("credentials were not installed")
 	}
-	if err = issuer.renew(ctx, k); err != nil || len(k.writes) != 0 || signer.issued != 1 {
-		t.Fatal("unexpected rotation", err)
-	}
+
 	issuer.renewAt = time.Now().Add(-time.Minute)
-	k.fail = true
-	if err = issuer.renew(ctx, k); err == nil || strings.Contains(err.Error(), "private values") {
-		t.Fatal("secret failure not redacted")
+	k.failApply = true
+	if err := issuer.reconcile(ctx, k); err == nil || strings.Contains(err.Error(), "PRIVATE KEY") {
+		t.Fatal("the failed write must be reported without credentials", err)
 	}
-	k.fail = false
-	if err = issuer.renew(ctx, k); err != nil || signer.issued != 2 || strings.Join(k.writes, ",") != "apply,apply,patch" {
-		t.Fatal("renewal retry must reuse the same key and update the Secret first", k.writes, err)
+	if key, checksum := installed(); key != oldKey || checksum != oldChecksum {
+		t.Fatal("a failed write changed the installed credentials")
 	}
-	if _, err = issuer.config(ctx, "foreign"); err == nil {
+
+	k.failApply = false
+	if err := issuer.reconcile(ctx, k); err != nil || signer.issued != 2 {
+		t.Fatal("the retry must install the certificate issued before the failure", signer.issued, err)
+	}
+	key, checksum := installed()
+	if key == oldKey || checksum == oldChecksum || checksum != issuer.cached.managed.Checksum {
+		t.Fatal("the retry must update the Secret and the deployment together")
+	}
+	if _, err := issuer.config(ctx, "foreign"); err == nil {
 		t.Fatal("foreign certificate accepted")
 	}
 }
