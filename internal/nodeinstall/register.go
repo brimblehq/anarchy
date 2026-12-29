@@ -58,7 +58,7 @@ func Register(ctx context.Context, client Registrar, host Probe, options Options
 			if !result.Passed() {
 				return nil, fmt.Errorf("preflight failed and was reported; nothing was changed: %s", strings.Join(result.Failures(), "; "))
 			}
-			return response.GetWarnings(), nil
+			return append(response.GetWarnings(), result.Warnings()...), nil
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

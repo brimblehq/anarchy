@@ -54,6 +54,18 @@ func (r Result) Failures() []string {
 	return failures
 }
 
+// Warnings are the failed checks that don't stop the agent. A machine without cloud-init data is normal for customers'
+// own machines, so that one stays out.
+func (r Result) Warnings() []string {
+	var warnings []string
+	for _, check := range r.Checks {
+		if check.Warning && check.Name != "instance-data" {
+			warnings = append(warnings, check.Name+": "+check.Detail)
+		}
+	}
+	return warnings
+}
+
 type Options struct {
 	Role                  Role
 	ServiceAddress        string
@@ -161,6 +173,27 @@ func Preflight(ctx context.Context, host Probe, options Options) (Result, error)
 	if options.Role == Server {
 		minimumCPU, minimumMemory = 2, 1900*1024*1024
 	}
+	unit := "k3s"
+	if options.Role == Worker {
+		unit = "k3s-agent"
+	}
+	unitData, unitErr := host.ReadFile("/etc/systemd/system/" + unit + ".service")
+	ours := unitErr == nil && strings.Contains(string(unitData), "installed by Brimble") &&
+		strings.Contains(string(unitData), "ExecStart=/usr/local/bin/k3s "+map[Role]string{Server: "server", Worker: "agent"}[options.Role])
+	var intent InstallRecord
+	intentData, intentErr := host.ReadFile(IntentPath)
+	intentOK := intentErr == nil && json.Unmarshal(intentData, &intent) == nil && intent.Owner == "brimble-node-installer-v1" && intent.Role == options.Role
+	// The unit is written after every download is in place, so from then on the disk, clock and download checks only
+	// warn. The agent runs them at every start, and must also start on a node that works but is short of disk.
+	installed := ours && intentOK
+	addInstallOnly := func(name string, pass bool, detail string) {
+		add(name, pass, detail)
+		result.Checks[len(result.Checks)-1].Warning = installed && !pass
+	}
+	clockWait := options.ClockWait
+	if installed {
+		clockWait = 0
+	}
 	add("cpu", cpus >= minimumCPU, fmt.Sprintf("role %s requires at least %d CPUs", options.Role, minimumCPU))
 	data, err = host.ReadFile("/proc/meminfo")
 	memory := uint64(0)
@@ -181,22 +214,12 @@ func Preflight(ctx context.Context, host Probe, options Options) (Result, error)
 	if len(fields) > 0 {
 		free, _ = strconv.ParseUint(fields[len(fields)-1], 10, 64)
 	}
-	add("disk", err == nil && free >= 10*1024*1024*1024, "at least 10 GiB must be free in /var/lib")
-	synced := waitForClock(ctx, host, options.ClockWait)
+	addInstallOnly("disk", err == nil && free >= 10*1024*1024*1024, "at least 10 GiB must be free in /var/lib")
+	synced := waitForClock(ctx, host, clockWait)
 	if !synced && ctx.Err() != nil {
 		return Result{}, ctx.Err()
 	}
-	add("clock", synced, "enable NTP/chrony and wait for clock synchronisation")
-	unit := "k3s"
-	if options.Role == Worker {
-		unit = "k3s-agent"
-	}
-	unitData, unitErr := host.ReadFile("/etc/systemd/system/" + unit + ".service")
-	ours := unitErr == nil && strings.Contains(string(unitData), "installed by Brimble") &&
-		strings.Contains(string(unitData), "ExecStart=/usr/local/bin/k3s "+map[Role]string{Server: "server", Worker: "agent"}[options.Role])
-	var intent InstallRecord
-	intentData, intentErr := host.ReadFile(IntentPath)
-	intentOK := intentErr == nil && json.Unmarshal(intentData, &intent) == nil && intent.Owner == "brimble-node-installer-v1" && intent.Role == options.Role
+	addInstallOnly("clock", synced, "enable NTP/chrony and wait for clock synchronisation")
 	if host.Exists(IntentPath) {
 		add("install-record", intentOK, "the existing install record must belong to this Brimble node role")
 	}
@@ -270,7 +293,7 @@ func Preflight(ctx context.Context, host Probe, options Options) (Result, error)
 	}
 	for _, address := range addresses {
 		err := host.Dial(ctx, address)
-		add("reachability:"+address, err == nil, "allow outbound TCP to "+address+" (check DNS, routes and firewall)")
+		addInstallOnly("reachability:"+address, err == nil, "allow outbound TCP to "+address+" (check DNS, routes and firewall)")
 	}
 	return result, nil
 }
