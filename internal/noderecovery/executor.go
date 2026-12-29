@@ -68,17 +68,13 @@ func Claim(t *pb.RecoveryTask) *pb.RecoveryClaim {
 	}
 }
 func destructive(action string) bool {
-	if action == "cleanup-retired-nodes" {
+	switch action {
+	case "reset", "rejoin", "resume-worker", "remove-member", "start",
+		"enable-agents", "release", "cleanup-retired-nodes", "refresh-storage":
 		return true
+	default:
+		return false
 	}
-	if action == "refresh-storage" {
-		return true
-	}
-	return action == "reset" || action == "rejoin" || action == "resume-worker" || action == "remove-member" || action == "start" ||
-		action == "enable-agents" ||
-		action == "release" ||
-		action == "cleanup-retired-nodes" ||
-		action == "refresh-storage"
 }
 
 func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryReport {
