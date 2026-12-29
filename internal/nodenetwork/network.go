@@ -37,6 +37,7 @@ const (
 	UnitPath      = "/etc/systemd/system/brimble-wireguard.service"
 	keyFile       = "private.key"
 	stateFile     = "network.json"
+	pendingFile   = "network-pending.json" // Exists only while a network is being applied, or after that failed.
 	defaultPoll   = 15 * time.Second
 	callTimeout   = 10 * time.Second
 	commandLimit  = 5 * time.Minute
@@ -189,8 +190,13 @@ func (m Manager) ReachableByEdges() (bool, error) {
 }
 
 // saved reads the last applied network; nil when none was ever applied.
-func (m Manager) saved() (*nodepb.NetworkConfig, error) {
-	data, err := os.ReadFile(filepath.Join(m.dir(), stateFile))
+func (m Manager) saved() (*nodepb.NetworkConfig, error) { return m.read(stateFile) }
+
+// pending reads the network whose peers may be on wg0 although applying it never finished; nil when there is none.
+func (m Manager) pending() (*nodepb.NetworkConfig, error) { return m.read(pendingFile) }
+
+func (m Manager) read(name string) (*nodepb.NetworkConfig, error) {
+	data, err := os.ReadFile(filepath.Join(m.dir(), name))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -229,6 +235,14 @@ func (m Manager) Apply(ctx context.Context, config *nodepb.NetworkConfig) error 
 	if err := m.applyFirewall(ctx, address, config.GetAllowedPorts(), config.GetPeerRules()); err != nil {
 		return err
 	}
+	data, err := protojson.Marshal(config)
+	if err != nil {
+		return err
+	}
+	// Saved as pending first: from here its peers may be live, and expiry must know them even if a later step fails.
+	if err := writePrivate(filepath.Join(m.dir(), pendingFile), data); err != nil {
+		return err
+	}
 	if _, err := m.Commands.Run(ctx, render(private, config), "wg", "syncconf", Interface, "/dev/stdin"); err != nil {
 		return fmt.Errorf("configure %s: %w", Interface, err)
 	}
@@ -238,11 +252,13 @@ func (m Manager) Apply(ctx context.Context, config *nodepb.NetworkConfig) error 
 	if err := m.applyLoadBalancerFirewall(ctx, config.GetLoadBalancerSources()); err != nil {
 		return err
 	}
-	data, err := protojson.Marshal(config)
-	if err != nil {
+	if err := writePrivate(filepath.Join(m.dir(), stateFile), data); err != nil {
 		return err
 	}
-	return writePrivate(filepath.Join(m.dir(), stateFile), data)
+	if err := os.Remove(filepath.Join(m.dir(), pendingFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("finish the WireGuard network: %w", err)
+	}
+	return nil
 }
 
 // InstallUnit restores the network at every boot, before k3s, so the node keeps its address after a restart.
