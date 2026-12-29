@@ -104,9 +104,11 @@ func RunControl(ctx context.Context, client NodeControl, nodeName string, k node
 	if previous, err := m.load(); err != nil {
 		return err
 	} else if previous != nil {
-		sequence = previous.Config.Sequence
+		// A change that was interrupted continues from here.
+		latest, _ := previous.latest()
+		sequence = latest.Sequence
 		if !previous.Disabled {
-			current = &previous.Config
+			current = &latest
 			if err = m.Apply(ctx, *current, false); err != nil {
 				return err
 			}
