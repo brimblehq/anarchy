@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -218,7 +219,7 @@ it already sends kubectl through "brimble cluster proxy".`,
 				_, err := os.Stdout.Write(data)
 				return err
 			}
-			if err := os.WriteFile(file, data, 0o600); err != nil {
+			if err := writeKubeconfig(file, data); err != nil {
 				return err
 			}
 			ui.Success("Saved %s (expires in about 15 minutes)", file)
@@ -227,4 +228,22 @@ it already sends kubectl through "brimble cluster proxy".`,
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "Write to this file (mode 0600) instead of stdout")
 	return cmd
+}
+
+// writeKubeconfig puts data at file through a new file that only its owner can read. Writing into an existing file
+// would keep that file's permissions, which may let other people read the credentials.
+func writeKubeconfig(file string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(file), ".kubeconfig-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), file)
 }
