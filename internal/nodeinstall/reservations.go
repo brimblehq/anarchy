@@ -8,6 +8,7 @@ import (
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"os"
 	"strings"
+	"time"
 )
 
 const PhaseReservations = "reservations"
@@ -139,13 +140,66 @@ func (i Installer) ApplyReservations(ctx context.Context, p *nodepb.InstallPlan)
 	if _, err = i.Files.Write(ConfigPath, encoded, 0600); err != nil {
 		return err
 	}
-	unit := "k3s"
-	if record.Role == Worker {
-		unit = "k3s-agent"
-	}
-	if _, err = i.Commands.Run(ctx, nil, "systemctl", "restart", unit); err != nil {
+	if err = i.restartAndWait(ctx, record); err != nil {
 		return err
 	}
 	record.ConfigHash, record.LoadedConfigHash = hash, hash
+	if record.LoadedFilesHash, err = i.startupFilesHash(); err != nil {
+		return err
+	}
 	return i.saveRecord(record)
+}
+
+// restartAndWait returns once k3s is healthy again, however long it takes within ctx. A plain "systemctl restart" waits
+// too, but a control plane can need longer than one command may run.
+func (i Installer) restartAndWait(ctx context.Context, record installation) error {
+	unit := unitName(record.Role)
+	before := i.invocation(ctx, unit)
+	if _, err := i.Commands.Run(ctx, nil, "systemctl", "restart", "--no-block", unit); err != nil {
+		return err
+	}
+	poll := i.Poll
+	if poll <= 0 {
+		poll = 5 * time.Second
+	}
+	for {
+		// Until the old process stops, its good health says nothing about the new settings.
+		restarted := before == "" || i.invocation(ctx, unit) != before
+		if restarted && i.healthyAgain(ctx, unit, record) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("node did not come back Ready after the restart: %w", ctx.Err())
+		case <-time.After(poll):
+		}
+	}
+}
+
+func (i Installer) healthyAgain(ctx context.Context, unit string, record installation) bool {
+	if _, err := i.Commands.Run(ctx, nil, "systemctl", "is-active", "--quiet", unit); err != nil {
+		return false
+	}
+	health, err := i.Health(ctx)
+	if err != nil || !health.GetReady() {
+		return false
+	}
+	if record.Role == Worker {
+		return true
+	}
+	for _, member := range health.GetEtcdMembers() {
+		if member.GetName() == record.NodeName && member.GetHealthy() && !member.GetLearner() {
+			return true
+		}
+	}
+	return false
+}
+
+// invocation is systemd's ID for this start of the unit. It is empty when unknown.
+func (i Installer) invocation(ctx context.Context, unit string) string {
+	out, err := i.Commands.Run(ctx, nil, "systemctl", "show", "--property=InvocationID", "--value", unit)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
