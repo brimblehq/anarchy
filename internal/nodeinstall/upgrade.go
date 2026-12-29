@@ -72,8 +72,7 @@ func (i Installer) Upgrade(ctx context.Context, plan *nodepb.InstallPlan) error 
 	}
 	// The record moves first, so a restart part way through still knows which release the node is going to.
 	if next != installed {
-		encoded, _ := json.MarshalIndent(next, "", "  ")
-		if _, err := i.Files.Write(IntentPath, encoded, 0o600); err != nil {
+		if err := i.saveRecord(next); err != nil {
 			return err
 		}
 	}

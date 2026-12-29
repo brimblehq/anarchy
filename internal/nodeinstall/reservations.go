@@ -146,11 +146,6 @@ func (i Installer) ApplyReservations(ctx context.Context, p *nodepb.InstallPlan)
 	if _, err = i.Commands.Run(ctx, nil, "systemctl", "restart", unit); err != nil {
 		return err
 	}
-	record.ConfigHash = hash
-	intent, err := json.MarshalIndent(record, "", "  ")
-	if err != nil {
-		return err
-	}
-	_, err = i.Files.Write(IntentPath, intent, 0600)
-	return err
+	record.ConfigHash, record.LoadedConfigHash = hash, hash
+	return i.saveRecord(record)
 }
