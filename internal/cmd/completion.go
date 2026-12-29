@@ -60,6 +60,23 @@ func completeRunnerArg(cmd *cobra.Command, args []string, toComplete string) ([]
 	})
 }
 
+func completeClusterArg(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	if len(args) > 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	return completeNames(func(ctx context.Context, c *client.Core) ([]string, error) {
+		clusters, err := c.ListClusters(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+		var names []string
+		for _, cluster := range existingClusters(clusters) {
+			names = append(names, cluster.Name)
+		}
+		return names, nil
+	})
+}
+
 func completeProjectNames(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	return completeNames(func(ctx context.Context, c *client.Core) ([]string, error) {
 		list, err := c.ListProjects(ctx, client.ListProjectsOpts{Limit: 100})

@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,34 +107,12 @@ func withoutBrimbleMachines(config *nodepb.NetworkConfig) (*nodepb.NetworkConfig
 		return err == nil && block.Contains(addr)
 	}
 	stripped := proto.Clone(config).(*nodepb.NetworkConfig)
-	changed := false
-	stripped.Peers = stripped.Peers[:0]
-	for _, peer := range config.GetPeers() {
-		brimble := len(peer.GetAllowedIps()) > 0
-		for _, allowed := range peer.GetAllowedIps() {
-			brimble = brimble && inBlock(allowed)
-		}
-		if brimble {
-			changed = true
-			continue
-		}
-		stripped.Peers = append(stripped.Peers, proto.Clone(peer).(*nodepb.WireGuardPeer))
-	}
-	stripped.PeerRules = nil
-	for _, rule := range config.GetPeerRules() {
-		if inBlock(rule.GetSource()) {
-			changed = true
-			continue
-		}
-		stripped.PeerRules = append(stripped.PeerRules, proto.Clone(rule).(*nodepb.PeerRule))
-	}
-	stripped.LoadBalancerSources = nil
-	for _, source := range config.GetLoadBalancerSources() {
-		if inBlock(source) {
-			changed = true
-			continue
-		}
-		stripped.LoadBalancerSources = append(stripped.LoadBalancerSources, source)
-	}
-	return stripped, changed
+	before := len(stripped.Peers) + len(stripped.PeerRules) + len(stripped.LoadBalancerSources)
+	stripped.Peers = slices.DeleteFunc(stripped.Peers, func(peer *nodepb.WireGuardPeer) bool {
+		allowed := peer.GetAllowedIps()
+		return len(allowed) > 0 && !slices.ContainsFunc(allowed, func(ip string) bool { return !inBlock(ip) })
+	})
+	stripped.PeerRules = slices.DeleteFunc(stripped.PeerRules, func(rule *nodepb.PeerRule) bool { return inBlock(rule.GetSource()) })
+	stripped.LoadBalancerSources = slices.DeleteFunc(stripped.LoadBalancerSources, inBlock)
+	return stripped, len(stripped.Peers)+len(stripped.PeerRules)+len(stripped.LoadBalancerSources) != before
 }

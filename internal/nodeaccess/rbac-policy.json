@@ -45,7 +45,7 @@
       "validations": [
         {
           "expression": "!OWNED_TARGET",
-          "message": "Brimble-managed RBAC cannot be modified by customer identities"
+          "message": "Brimble or Kubernetes manages this role or binding, so it can't be changed. Create your own under a name that doesn't start with brimble- or system:"
         }
       ]
     }

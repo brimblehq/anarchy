@@ -174,6 +174,9 @@ func TestPoliciesProtectSharedCRDsBuiltInRolesAndExternalIPs(t *testing.T) {
 		if !strings.Contains(expressions["brimble-service-external-ips"], "externalIPs") {
 			t.Fatalf("dedicated=%v: Services may still set externalIPs", dedicated)
 		}
+		if !strings.Contains(expressions["brimble-load-balancer-services"], "externalTrafficPolicy != 'Local'") {
+			t.Fatalf("dedicated=%v: a load balancer with Local traffic gets an address that never answers", dedicated)
+		}
 	}
 }
 

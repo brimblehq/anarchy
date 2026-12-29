@@ -11,11 +11,11 @@ GITHUB_TOKEN cannot read another private repository. Fork PRs cannot pass this
 check without a trusted maintainer branch; do not use pull_request_target.
 
 The workflow matrix records the companion repository, source path and default
-branch. During the current stack, node.proto compares feat/node-token-swap and
+branch. During the current stack, node.proto compares integration/kubernetes-beta and
 cluster.proto compares integration/lb-storage. Repository variables
 `PROTO_NODE_PEER_REF` and `PROTO_CLUSTER_PEER_REF` override these defaults for
 coordinated changes; set them to the appropriate companion branch or commit.
-After the integration and token branches land, change the defaults to main.
+After the integration branches land, change the defaults to main.
 No comparison defaults to the PR branch name or silently skips a missing peer.
 
 Update both companion branches together and rerun both PR checks after pushing

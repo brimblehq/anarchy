@@ -102,57 +102,93 @@ func SaveToken(path, token string) error {
 
 // ReplaceToken puts the token Heracle gave in exchange for the first-boot one over path. The rename swaps the whole
 // file at once, so every reader sees either the old token or the new one, never part of either.
-// The folder is synced too: Heracle stops accepting the old token once the new one is used, so a rename lost in a
-// power cut would lock the machine out.
 func ReplaceToken(path, token string) error {
-	return writeToken(path, token, func(temp string) error {
-		if err := os.Rename(temp, path); err != nil {
-			return err
-		}
-		if runtime.GOOS == "windows" {
-			return nil
-		}
-		dir, err := os.Open(filepath.Dir(path))
-		if err != nil {
-			return err
-		}
-		defer func() { _ = dir.Close() }()
-		return dir.Sync()
-	})
+	return writeToken(path, token, func(temp string) error { return os.Rename(temp, path) })
 }
+
+// rolePath is where the role given at enrollment is kept: next to the machine token.
+func rolePath(tokenPath string) string { return tokenPath + ".role" }
+
+// SaveRole keeps the role the cluster service gave this machine, so a later run without --role still knows it.
+func SaveRole(tokenPath, role string) error {
+	if !validRole(role) {
+		return fmt.Errorf("refusing to save an invalid machine role %q", role)
+	}
+	path := rolePath(tokenPath)
+	if err := writePrivate(path, role, func(temp string) error { return os.Rename(temp, path) }); err != nil {
+		return fmt.Errorf("save the machine role: %w", err)
+	}
+	return nil
+}
+
+// SavedRole reads the role SaveRole kept; "" for a machine enrolled before the role was kept.
+func SavedRole(tokenPath string) (string, error) {
+	data, err := os.ReadFile(rolePath(tokenPath))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the machine role: %w", err)
+	}
+	role := strings.TrimSpace(string(data))
+	if !validRole(role) {
+		return "", fmt.Errorf("%s does not hold a valid machine role", rolePath(tokenPath))
+	}
+	return role, nil
+}
+
+func validRole(role string) bool { return role == "server" || role == "worker" }
 
 func writeToken(path, token string, place func(temp string) error) error {
 	if !validToken(token) {
 		return errors.New("refusing to save an invalid machine token")
 	}
+	if err := writePrivate(path, token, place); err != nil {
+		return fmt.Errorf("save the machine token: %w", err)
+	}
+	return nil
+}
+
+// writePrivate writes value to a private temporary file in path's folder and has place move it to path. The folder is
+// synced afterwards, so a power cut can't undo it: by then the join token may be deleted, or the old machine token
+// no longer accepted, and the machine would be locked out.
+func writePrivate(path, value string, place func(temp string) error) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", dir, err)
 	}
 	file, err := os.CreateTemp(dir, ".machine-token-*")
 	if err != nil {
-		return fmt.Errorf("save the machine token: %w", err)
+		return err
 	}
 	defer func() { _ = os.Remove(file.Name()) }()
 	if runtime.GOOS != "windows" {
 		if err := file.Chmod(0o600); err != nil {
 			_ = file.Close()
-			return fmt.Errorf("save the machine token: %w", err)
+			return err
 		}
 	}
-	if _, err := file.WriteString(token + "\n"); err != nil {
+	if _, err := file.WriteString(value + "\n"); err != nil {
 		_ = file.Close()
-		return fmt.Errorf("save the machine token: %w", err)
+		return err
 	}
 	if err := file.Sync(); err != nil {
 		_ = file.Close()
-		return fmt.Errorf("save the machine token: %w", err)
+		return err
 	}
 	if err := file.Close(); err != nil {
-		return fmt.Errorf("save the machine token: %w", err)
+		return err
 	}
 	if err := place(file.Name()); err != nil {
-		return fmt.Errorf("save the machine token: %w", err)
+		return err
 	}
-	return nil
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	folder, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = folder.Close() }()
+	return folder.Sync()
 }

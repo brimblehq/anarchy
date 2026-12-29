@@ -11,8 +11,6 @@ import (
 // customerIdentity matches everyone except Kubernetes' and Brimble's own components. The deny gate uses the same test.
 var customerIdentity = nodegate.Customer("request.userInfo.username")
 
-const denied = "Brimble managed-cluster access policy denied this request"
-
 // owned is a CEL test for a cluster object that belongs to the platform: labelled or named by Brimble, or installed
 // by Helm or k3s from a protected namespace (Cilium's cluster roles, for example).
 func owned(object string) string {
@@ -33,7 +31,7 @@ func owned(object string) string {
 	}, " || ") + ")"
 }
 
-type rule struct {
+type admissionRule struct {
 	name       string
 	groups     []string
 	resources  []string
@@ -44,7 +42,7 @@ type rule struct {
 	message    string
 }
 
-func (r rule) manifests() []manifest {
+func (r admissionRule) manifests() []manifest {
 	conditions := []manifest{{"name": "customer-identity", "expression": customerIdentity}}
 	if r.namespaces != "" {
 		conditions = append(conditions, manifest{"name": "namespace", "expression": r.namespaces})
@@ -55,7 +53,7 @@ func (r rule) manifests() []manifest {
 			"apiGroups": r.groups, "apiVersions": []string{"*"}, "operations": r.operations, "resources": r.resources,
 		}}},
 		"matchConditions": conditions,
-		"validations":     []manifest{{"expression": r.expression, "message": denied + ": " + r.message}},
+		"validations":     []manifest{{"expression": r.expression, "message": r.message}},
 	}
 	if r.variables != nil {
 		spec["variables"] = r.variables
@@ -76,7 +74,7 @@ func operatorPolicies() []manifest {
 	every := []string{"CREATE", "UPDATE", "DELETE"}
 	target := manifest{"name": "target", "expression": "request.operation == 'CREATE' ? object : oldObject"}
 	var result []manifest
-	for _, r := range []rule{
+	for _, r := range []admissionRule{
 		{
 			name:       "brimble-managed-objects",
 			groups:     []string{"storage.k8s.io", "snapshot.storage.k8s.io", "scheduling.k8s.io", "networking.k8s.io", "node.k8s.io", "apiregistration.k8s.io"},
@@ -84,7 +82,7 @@ func operatorPolicies() []manifest {
 			operations: every,
 			variables:  []manifest{target},
 			expression: "!" + owned("variables.target") + " && !variables.target.metadata.name.startsWith('system-')",
-			message:    "this object is managed by Brimble",
+			message:    "Brimble or Kubernetes manages this object, so it can't be changed. Create your own under a name that doesn't start with brimble- or system",
 		},
 		{
 			// hostPath and local volumes mount a machine's disk, which the pod rules refuse when written in the pod itself.
@@ -93,7 +91,7 @@ func operatorPolicies() []manifest {
 			resources:  []string{"persistentvolumes"},
 			operations: []string{"CREATE", "UPDATE"},
 			expression: "has(object.spec.csi) || has(object.spec.nfs)",
-			message:    "PersistentVolumes must use a CSI driver or NFS",
+			message:    "PersistentVolumes can't use the node's disk or other volume types. Use a CSI driver or NFS",
 		},
 		{
 			// The local-path provisioner turns these parameters into a path on the machine.
@@ -102,7 +100,7 @@ func operatorPolicies() []manifest {
 			resources:  []string{"storageclasses"},
 			operations: []string{"CREATE", "UPDATE"},
 			expression: "object.provisioner != 'rancher.io/local-path' || !has(object.parameters) || size(object.parameters) == 0",
-			message:    "local-path StorageClasses may not set parameters",
+			message:    "StorageClasses for rancher.io/local-path can't set parameters. Remove them, or use another provisioner",
 		},
 		{
 			// An APIService takes over a whole API group, so customers may only add groups of their own and metrics.
@@ -115,7 +113,7 @@ func operatorPolicies() []manifest {
 			}},
 			expression: "variables.group in ['metrics.k8s.io', 'custom.metrics.k8s.io', 'external.metrics.k8s.io'] || " +
 				"(variables.group.contains('.') && !['k8s.io', 'cilium.io', 'cattle.io', 'brimble.app'].exists(g, variables.group == g || variables.group.endsWith('.' + g)))",
-			message: "APIServices may not take over a Kubernetes or Brimble API group",
+			message: "APIServices can't take over a Kubernetes or Brimble API group. Use a group under your own domain, or one of the metrics groups",
 		},
 		{
 			// KEDA, metrics adapters and other aggregated API servers need this one binding to check their callers.
@@ -126,7 +124,7 @@ func operatorPolicies() []manifest {
 			namespaces: nodegate.ProtectedNamespace("request.namespace"),
 			variables:  []manifest{target},
 			expression: "request.namespace == 'kube-system' && variables.target.roleRef.kind == 'Role' && variables.target.roleRef.name == 'extension-apiserver-authentication-reader'",
-			message:    "the only role customers may bind in kube-system is extension-apiserver-authentication-reader",
+			message:    "RoleBindings can't be changed in Brimble's namespaces. The only one allowed is in kube-system, for the Role extension-apiserver-authentication-reader",
 		},
 		{
 			// Whoever controls these addresses receives every component's login token.
@@ -138,7 +136,7 @@ func operatorPolicies() []manifest {
 			variables:  []manifest{target},
 			expression: "![variables.target, request.operation == 'DELETE' ? oldObject : object].exists(o, o.metadata.name == 'kubernetes' || " +
 				"(has(o.metadata.labels) && 'kubernetes.io/service-name' in o.metadata.labels && o.metadata.labels['kubernetes.io/service-name'] == 'kubernetes'))",
-			message: "the address of the Kubernetes API is managed by Brimble",
+			message: "Brimble manages the kubernetes Service in the default namespace and its endpoints. Use another name for your own Service",
 		},
 	} {
 		result = append(result, r.manifests()...)

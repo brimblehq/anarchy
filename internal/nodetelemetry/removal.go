@@ -27,7 +27,7 @@ func ValidateRemoval(plan *nodepb.InstallPlan) error {
 		}
 		seen[name] = true
 	}
-	if len(seen) != 4 {
+	if len(seen) != len(required) {
 		return fmt.Errorf("telemetry must be removed as one complete group")
 	}
 	for _, c := range plan.GetComponents() {

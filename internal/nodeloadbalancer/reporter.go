@@ -2,9 +2,12 @@ package nodeloadbalancer
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
@@ -103,18 +106,20 @@ type servicePage struct {
 
 type service struct {
 	Metadata struct {
-		Namespace         string  `json:"namespace"`
-		Name              string  `json:"name"`
-		UID               string  `json:"uid"`
-		Generation        int64   `json:"generation"`
-		CreationTimestamp string  `json:"creationTimestamp"`
-		DeletionTimestamp *string `json:"deletionTimestamp"`
+		Namespace         string            `json:"namespace"`
+		Name              string            `json:"name"`
+		UID               string            `json:"uid"`
+		Generation        int64             `json:"generation"`
+		CreationTimestamp string            `json:"creationTimestamp"`
+		DeletionTimestamp *string           `json:"deletionTimestamp"`
+		Annotations       map[string]string `json:"annotations"`
 	} `json:"metadata"`
 	Spec struct {
-		Type                  string `json:"type"`
-		LoadBalancerClass     string `json:"loadBalancerClass"`
-		ExternalTrafficPolicy string `json:"externalTrafficPolicy"`
-		Ports                 []struct {
+		Type                     string   `json:"type"`
+		LoadBalancerClass        string   `json:"loadBalancerClass"`
+		LoadBalancerSourceRanges []string `json:"loadBalancerSourceRanges"`
+		ExternalTrafficPolicy    string   `json:"externalTrafficPolicy"`
+		Ports                    []struct {
 			Name     string `json:"name"`
 			Protocol string `json:"protocol"`
 			Port     int32  `json:"port"`
@@ -128,61 +133,92 @@ type service struct {
 				Hostname string `json:"hostname"`
 			} `json:"ingress"`
 		} `json:"loadBalancer"`
+		Conditions []condition `json:"conditions"`
 	} `json:"status"`
 }
 
 func readSnapshot(ctx context.Context, kubectl serviceReader) (*nodepb.LoadBalancerServiceSnapshot, error) {
-	revision, services, err := listLoadBalancers(ctx, kubectl)
+	list, err := listLoadBalancers(ctx, kubectl)
 	if err != nil {
 		return nil, err
 	}
-	snapshot := &nodepb.LoadBalancerServiceSnapshot{ResourceVersion: revision}
-	for _, item := range services {
+	snapshot := &nodepb.LoadBalancerServiceSnapshot{ResourceVersion: list.revision}
+	for _, item := range list.services {
 		snapshot.Services = append(snapshot.Services, item.loadBalancer())
 	}
 	return snapshot, nil
 }
 
-// listLoadBalancers reads one consistent list of the LoadBalancer Services Brimble serves: no other class, not
-// being deleted.
-func listLoadBalancers(ctx context.Context, kubectl serviceReader) (string, []service, error) {
-	var revision string
-	var services []service
+type serviceList struct {
+	revision string
+	// services are the LoadBalancer Services Brimble serves: no other class, not being deleted.
+	services []service
+	// former are no longer served by Brimble but still show its condition.
+	former []service
+}
+
+// listLoadBalancers reads one consistent list of the cluster's Services.
+func listLoadBalancers(ctx context.Context, kubectl serviceReader) (serviceList, error) {
+	var list serviceList
 	params := url.Values{"limit": {"250"}}
 	for range maxPages {
 		out, err := kubectl.Run(ctx, nil, "get", "--raw", "/api/v1/services?"+params.Encode())
 		if err != nil {
-			return "", nil, fmt.Errorf("list Kubernetes services: %w", err)
+			return serviceList{}, fmt.Errorf("list Kubernetes services: %w", err)
 		}
 		var page servicePage
 		if err := json.Unmarshal(out, &page); err != nil {
-			return "", nil, fmt.Errorf("decode Kubernetes service list: %w", err)
+			return serviceList{}, fmt.Errorf("decode Kubernetes service list: %w", err)
 		}
-		if page.Metadata.ResourceVersion == "" || (revision != "" && revision != page.Metadata.ResourceVersion) {
-			return "", nil, fmt.Errorf("inconsistent service list version from Kubernetes")
+		if page.Metadata.ResourceVersion == "" || (list.revision != "" && list.revision != page.Metadata.ResourceVersion) {
+			return serviceList{}, fmt.Errorf("inconsistent service list version from Kubernetes")
 		}
-		revision = page.Metadata.ResourceVersion
+		list.revision = page.Metadata.ResourceVersion
 		for _, item := range page.Items {
-			if item.Spec.Type != "LoadBalancer" || item.Metadata.DeletionTimestamp != nil || item.Spec.LoadBalancerClass != "" {
+			if item.Metadata.DeletionTimestamp != nil {
 				continue
 			}
-			if len(services) == maxServices {
-				return "", nil, fmt.Errorf("service snapshot exceeds %d load balancers", maxServices)
+			if item.Spec.Type != "LoadBalancer" || item.Spec.LoadBalancerClass != "" {
+				if item.condition() != nil {
+					list.former = append(list.former, item)
+				}
+				continue
 			}
-			services = append(services, item)
+			if len(list.services) == maxServices {
+				return serviceList{}, fmt.Errorf("service snapshot exceeds %d load balancers", maxServices)
+			}
+			list.services = append(list.services, item)
 		}
 		if page.Metadata.Continue == "" {
-			return revision, services, nil
+			return list, nil
 		}
 		params.Set("continue", page.Metadata.Continue)
 	}
-	return "", nil, fmt.Errorf("service list exceeds %d pages", maxPages)
+	return serviceList{}, fmt.Errorf("service list exceeds %d pages", maxPages)
+}
+
+// sourceRangesAnnotation is the older way to write spec.loadBalancerSourceRanges. Kubernetes reads it only when the
+// field is empty.
+const sourceRangesAnnotation = "service.beta.kubernetes.io/load-balancer-source-ranges"
+
+// sourceRanges are the client addresses the customer lets in; none lets everyone in. They are sent as written: the
+// cluster service gives a Service with a range it can't read no route, so a typo never opens it to everyone.
+func (s service) sourceRanges() []string {
+	written := s.Spec.LoadBalancerSourceRanges
+	if value := strings.TrimSpace(s.Metadata.Annotations[sourceRangesAnnotation]); len(written) == 0 && value != "" {
+		written = strings.Split(value, ",")
+	}
+	var ranges []string
+	for _, item := range written {
+		ranges = append(ranges, strings.TrimSpace(item))
+	}
+	return ranges
 }
 
 func (s service) loadBalancer() *nodepb.LoadBalancerService {
 	report := &nodepb.LoadBalancerService{
 		Namespace: s.Metadata.Namespace, Name: s.Metadata.Name, Uid: s.Metadata.UID,
-		Generation: s.Metadata.Generation, ExternalTrafficPolicy: s.Spec.ExternalTrafficPolicy,
+		Generation: s.Metadata.Generation, ExternalTrafficPolicy: s.Spec.ExternalTrafficPolicy, SourceRanges: s.sourceRanges(),
 	}
 	// Kubernetes always sets it; an unreadable one is sent as unknown rather than failing the whole report.
 	if created, err := time.Parse(time.RFC3339, s.Metadata.CreationTimestamp); err == nil && created.Unix() > 0 {
@@ -193,5 +229,17 @@ func (s service) loadBalancer() *nodepb.LoadBalancerService {
 			Name: port.Name, Protocol: port.Protocol, Port: port.Port, NodePort: port.NodePort,
 		})
 	}
+	report.SpecHash = specHash(report)
 	return report
+}
+
+// specHash identifies the settings the load balancer applies. Kubernetes gives Services no generation, so this is how
+// the publisher knows whether a state is about the settings the Service has now.
+func specHash(report *nodepb.LoadBalancerService) string {
+	hash := sha256.New()
+	_, _ = fmt.Fprintf(hash, "%s|%s", report.GetExternalTrafficPolicy(), strings.Join(report.GetSourceRanges(), ","))
+	for _, port := range report.GetPorts() {
+		_, _ = fmt.Fprintf(hash, "|%s/%d/%d", port.GetProtocol(), port.GetPort(), port.GetNodePort())
+	}
+	return hex.EncodeToString(hash.Sum(nil)[:16])
 }

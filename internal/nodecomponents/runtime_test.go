@@ -66,12 +66,12 @@ func TestRuntimeIncludesScalingWithoutChangingAssignment(t *testing.T) {
 
 func TestRuntimeRoutesStorageWithOriginalSecretPlan(t *testing.T) {
 	plan := dnsPlan()
-	plan.Storage = &nodepb.StorageConfig{Driver: "csi.nobus.io", StorageClass: "nobus"}
+	plan.Storage = &nodepb.StorageConfig{Driver: "block.csi.brimble.app", StorageClass: "brimble-block"}
 	plan.Components = append(plan.Components, &nodepb.Component{Name: "storage-controller", Version: "0.1.0"})
 	storage := &componentRecorder{}
 	runtime := RuntimeComponents{DNS: &componentRecorder{}, Storage: storage}
 	results, err := runtime.Apply(context.Background(), plan)
-	if err != nil || len(results) != 2 || len(storage.plans) != 1 || storage.plans[0].Storage.GetDriver() != "csi.nobus.io" ||
+	if err != nil || len(results) != 2 || len(storage.plans) != 1 || storage.plans[0].Storage.GetDriver() != "block.csi.brimble.app" ||
 		storage.plans[0].AssignmentId != plan.AssignmentId {
 		t.Fatalf("lost storage configuration/assignment: %v", err)
 	}

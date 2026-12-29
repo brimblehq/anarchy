@@ -7,7 +7,6 @@ import (
 	"os"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -121,34 +120,31 @@ func newNodeInstallCmd() *cobra.Command {
 				fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", warning)
 			}
 			kubectl := nodecomponents.LocalKubectl{K3s: nodeinstall.BinaryPath, Kubeconfig: "/etc/rancher/k3s/k3s.yaml"}
-			var egressOnce sync.Once
 			if !byo {
-				egressOnce.Do(func() {
-					go func() {
-						for cmd.Context().Err() == nil {
-							name, err := os.Hostname()
-							if err == nil {
-								err = clusteregress.RunControl(
-									cmd.Context(),
-									egresspb.NewEgressNodeClient(conn),
-									strings.ToLower(strings.TrimSpace(name)),
-									kubectl,
-									logf,
-								)
-							}
-							if err != nil && cmd.Context().Err() == nil {
-								logf("cluster egress reconciliation failed; node installation continues: %v", err)
-							}
-							timer := time.NewTimer(30 * time.Second)
-							select {
-							case <-cmd.Context().Done():
-								timer.Stop()
-								return
-							case <-timer.C:
-							}
+				go func() {
+					for cmd.Context().Err() == nil {
+						name, err := os.Hostname()
+						if err == nil {
+							err = clusteregress.RunControl(
+								cmd.Context(),
+								egresspb.NewEgressNodeClient(conn),
+								strings.ToLower(strings.TrimSpace(name)),
+								kubectl,
+								logf,
+							)
 						}
-					}()
-				})
+						if err != nil && cmd.Context().Err() == nil {
+							logf("cluster egress reconciliation failed; node installation continues: %v", err)
+						}
+						timer := time.NewTimer(30 * time.Second)
+						select {
+						case <-cmd.Context().Done():
+							timer.Stop()
+							return
+						case <-timer.C:
+						}
+					}
+				}()
 			}
 			// Maintenance jobs this machine can run; the cluster service only assigns the phases listed in its health.
 			jobs := map[string]func(context.Context, *nodepb.InstallPlan) error{}
@@ -257,7 +253,16 @@ func newNodeInstallCmd() *cobra.Command {
 				Jobs: jobs,
 				MaintainWorkers: func(ctx context.Context, plan *nodepb.InstallPlan) error {
 					return nodecomponents.MaintainWorkers(ctx, kubectl, nodeetcd.LocalCommands{}, plan)
-				}, OnHeartbeat: func() { heartbeatAccepted.Store(true) }, OnIdle: func() error { return nodeagent.Idle(heartbeatAccepted.Load()) }, Agent: client, Components: manager, NodeInstaller: installer, InstallTimeout: timeout, Logf: logf, Prepare: prepare, OnStatus: func(results []*nodepb.ComponentStatus) {
+				},
+				OnHeartbeat:    func() { heartbeatAccepted.Store(true) },
+				OnIdle:         func() error { return nodeagent.Idle(heartbeatAccepted.Load()) },
+				Agent:          client,
+				Components:     manager,
+				NodeInstaller:  installer,
+				InstallTimeout: timeout,
+				Logf:           logf,
+				Prepare:        prepare,
+				OnStatus: func(results []*nodepb.ComponentStatus) {
 					for _, result := range results {
 						fmt.Fprintf(
 							cmd.OutOrStdout(),
@@ -268,7 +273,8 @@ func newNodeInstallCmd() *cobra.Command {
 							result.GetDetail(),
 						)
 					}
-				}}
+				},
+			}
 			return worker.Run(cmd.Context())
 		},
 	}
@@ -302,10 +308,17 @@ func enrollIfNeeded(
 ) (string, error) {
 	// An enrolled machine never reads the join token: its file is deleted after enrollment, so a restart must not need it.
 	if _, err := os.Lstat(tokenFile); !errors.Is(err, os.ErrNotExist) {
-		if role == "" {
-			return "", fmt.Errorf("--role is required once the machine is enrolled")
+		if role != "" {
+			return role, nil
 		}
-		return role, nil
+		saved, err := nodeenroll.SavedRole(tokenFile)
+		if err != nil {
+			return "", err
+		}
+		if saved == "" {
+			return "", fmt.Errorf("--role is required: this machine was enrolled before its role was saved")
+		}
+		return saved, nil
 	}
 	joinToken, err := nodeenroll.JoinToken(joinTokenFile, os.Getenv)
 	if err != nil {
@@ -346,6 +359,10 @@ func enrollIfNeeded(
 	}
 	if role != "" && enrolled.GetRole() != role {
 		return "", fmt.Errorf("the join token is for a %s, not a %s: use the install command for this machine's role", enrolled.GetRole(), role)
+	}
+	// The role goes first: once the token exists, the machine counts as enrolled and never asks for its role again.
+	if err := nodeenroll.SaveRole(tokenFile, enrolled.GetRole()); err != nil {
+		return "", err
 	}
 	if err := nodeenroll.SaveToken(tokenFile, enrolled.GetMachineToken()); err != nil {
 		return "", err

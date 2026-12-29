@@ -1,6 +1,9 @@
 package nodestorage
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -71,20 +74,20 @@ func TestAttachmentLimitMustBeConfiguredAndReachNode(t *testing.T) {
 		}
 	}
 	p := storagePlan()
+	settings := driverEnvironment(p, p.Storage.NodeSecretData)
+	if settings["NOBUS_MAX_VOLUMES_PER_NODE"] != base64.StdEncoding.EncodeToString([]byte("32")) ||
+		settings["NOBUS_DRIVER_NAME"] != base64.StdEncoding.EncodeToString([]byte(p.Storage.Driver)) {
+		t.Fatal("the attachment limit or driver name never reaches the node driver")
+	}
 	resources, err := Resources(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range resources["items"].([]object) {
-		if item["kind"] != "DaemonSet" {
-			continue
-		}
-		driver := item["spec"].(object)["template"].(object)["spec"].(object)["containers"].([]object)[0]
-		for _, env := range driver["env"].([]object) {
-			if env["name"] == "NOBUS_MAX_VOLUMES_PER_NODE" && env["value"] == "32" {
-				return
-			}
-		}
+	public, err := json.Marshal(resources)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("configured attachment limit never reaches the node driver")
+	if strings.Contains(strings.ToLower(string(public)), "nobus") {
+		t.Fatal("resources customers can read name the provider")
+	}
 }

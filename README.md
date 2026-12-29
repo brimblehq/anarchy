@@ -14,10 +14,10 @@ Install script (macOS, Linux) — downloads the latest release, verifies its
 checksum and installs to `/usr/local/bin` (or `~/.local/bin`):
 
 ```bash
-curl -fsSL https://brimble-cli.t3.tigrisfiles.io/install.sh | sh
+curl -fsSL https://cli.brimble.io/install.sh | sh
 
 # pin a version or choose the directory
-curl -fsSL https://brimble-cli.t3.tigrisfiles.io/install.sh | BRIMBLE_VERSION=v0.1.0 BRIMBLE_INSTALL_DIR=~/bin sh
+curl -fsSL https://cli.brimble.io/install.sh | BRIMBLE_VERSION=v0.1.0 BRIMBLE_INSTALL_DIR=~/bin sh
 ```
 
 Every GitHub release also carries the script, so this works before the S3 URL
@@ -53,7 +53,27 @@ image, or by uploading a local folder as a static site). It then follows the
 build, printing log lines as they arrive, and exits non-zero if the deployment
 fails.
 
-## Coding agents (MCP)
+## Coding agents
+
+### Set up a project
+
+```bash
+cd my-app
+brimble init                     # every supported agent found on this machine
+brimble init claude-code cursor  # specific agents
+```
+
+`brimble init` adds a Brimble section to `AGENTS.md` and `CLAUDE.md`, and
+Brimble's MCP server to the project's own config: `.mcp.json` (Claude Code),
+`.cursor/mcp.json`, `.vscode/mcp.json` and `.codex/config.toml`. After that,
+"deploy this" is enough for an agent to use Brimble.
+
+The files hold no secrets, so commit them and your whole team gets the setup.
+Each person signs in to Brimble in the browser on first use. Link the directory
+first (`brimble link`) so agents act in the right workspace. Run `brimble init`
+again to update the files; everything outside the Brimble section is kept.
+
+### Connect every project on this machine (MCP)
 
 Connect Brimble's MCP server to the coding agents on your machine so you can
 ask them to deploy, read logs or manage projects:

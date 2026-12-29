@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -127,6 +129,25 @@ func (r *reporting) Run(_ context.Context, _ []byte, name string, args ...string
 	return []byte(r.outputs[last]), nil
 }
 
+// exitError is what a program that ended with code gives. The test binary itself is that program.
+func exitError(t *testing.T, code int) error {
+	t.Helper()
+	command := exec.Command(os.Args[0], "-test.run=^TestExitHelper$")
+	command.Env = append(os.Environ(), "BRIMBLE_TEST_EXIT="+strconv.Itoa(code))
+	err := command.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != code {
+		t.Fatalf("helper ended with %v, want exit code %d", err, code)
+	}
+	return err
+}
+
+func TestExitHelper(*testing.T) {
+	if code, err := strconv.Atoi(os.Getenv("BRIMBLE_TEST_EXIT")); err == nil {
+		os.Exit(code)
+	}
+}
+
 func TestPeerStatusPingsEachPeerOverWG0(t *testing.T) {
 	quiet := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("q", 32)))
 	hub := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("h", 32)))
@@ -139,7 +160,7 @@ func TestPeerStatusPingsEachPeerOverWG0(t *testing.T) {
 			"allowed-ips": peerKey + "\t10.42.0.0/16 100.64.0.2/32\n" + quiet + "\t100.64.0.3/32\n" + hub + "\t(none)\n",
 		},
 		// quiet handshakes and counts bytes, but its reply never comes back: the one-way tunnel.
-		pings: map[string]error{"100.64.0.3": fmt.Errorf("ping failed: %w", errors.New("exit status 1"))},
+		pings: map[string]error{"100.64.0.3": fmt.Errorf("ping failed: %w", exitError(t, 1))},
 	}
 	peers, err := Manager{Commands: m}.PeerStatus(context.Background())
 	if err != nil {

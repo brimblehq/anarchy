@@ -19,12 +19,14 @@ type addressReader interface {
 }
 
 // Publisher writes the public address reserved for each Service to its status.loadBalancer, so the Service shows
-// an EXTERNAL-IP and anything waiting for one can carry on. Run it only where k3s's servicelb is off: servicelb
+// an EXTERNAL-IP and anything waiting for one can carry on. It also writes a condition that says whether the load
+// balancer uses the Service's current settings, and why not. Run it only where k3s's servicelb is off: servicelb
 // writes the same field.
 type Publisher struct {
 	Kubectl serviceReader
 	Agent   addressReader
 	Logf    func(string, ...any)
+	Now     func() time.Time
 }
 
 func (p Publisher) Run(ctx context.Context) {
@@ -75,13 +77,13 @@ func (p Publisher) publish(ctx context.Context, previouslyUnreserved map[string]
 		}
 		addresses[item.GetUid()] = address.String()
 	}
-	_, services, err := listLoadBalancers(ctx, p.Kubectl)
+	services, err := listLoadBalancers(ctx, p.Kubectl)
 	if err != nil {
 		return previouslyUnreserved, err
 	}
 	unreserved := map[string]bool{}
 	var failed []error
-	for _, item := range services {
+	for _, item := range services.services {
 		address, ok := addresses[item.Metadata.UID]
 		if !ok {
 			if !item.showsOneAddress() {
@@ -102,6 +104,7 @@ func (p Publisher) publish(ctx context.Context, previouslyUnreserved map[string]
 			failed = append(failed, err)
 		}
 	}
+	failed = append(failed, p.publishStates(ctx, services, list.GetStates())...)
 	return unreserved, errors.Join(failed...)
 }
 

@@ -8,6 +8,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/auth"
@@ -68,6 +71,7 @@ Quick start:
   brimble link                  Connect this directory to a project
   brimble deploy                Deploy and follow the build
   brimble logs                  Stream live application logs
+  brimble init                  Teach coding agents to deploy this project
 
 Inside a linked directory, commands default to the linked project, so
 "brimble env list" or "brimble status" need no arguments.`,
@@ -104,13 +108,13 @@ Inside a linked directory, commands default to the linked project, so
 
 	add(groupStart,
 		newLoginCmd(), newLogoutCmd(), newWhoamiCmd(),
-		newLinkCmd(), newUnlinkCmd(), newMCPCmd(),
+		newLinkCmd(), newUnlinkCmd(), newInitCmd(), newMCPCmd(),
 	)
 	add(groupDeploy,
 		newDeployCmd(), newStatusCmd(), newOpenCmd(), newLogCmd(), newSSHCmd(),
 	)
 	add(groupManage,
-		newProjectCmd(), newDatabaseCmd(), newClusterCmd(), newConfigCmd(), newEnvCmd(), newDomainCmd(), newEnvironmentCmd(),
+		newProjectCmd(), newDatabaseCmd(), newVolumeCmd(), newClusterCmd(), newConfigCmd(), newEnvCmd(), newDomainCmd(), newEnvironmentCmd(),
 		newTeamCmd(), newMetaCmd(), newAuthCmd(), newUpgradeCmd(), newCICmd(), newNodeCmd(),
 	)
 	root.SetHelpCommandGroupID(groupManage)
@@ -129,7 +133,7 @@ func isLocalCommand(cmd *cobra.Command) bool {
 	switch {
 	case parent == "auth" && (name == "login" || name == "logout"):
 		return true
-	case parent == "brimble" && (name == "login" || name == "logout" || name == "unlink" || name == "mcp" || name == "upgrade"):
+	case parent == "brimble" && (name == "login" || name == "logout" || name == "unlink" || name == "init" || name == "mcp" || name == "upgrade"):
 		return true
 	case parent == "mcp":
 		return true
@@ -216,6 +220,7 @@ func run(fn func(ctx context.Context) error) {
 
 // Execute runs the CLI and returns the process exit code.
 func Execute() int {
+	restoreSignals()
 	root := NewRoot()
 	notice := startUpdateNotice(root, os.Args[1:])
 	if err := root.Execute(); err != nil {
@@ -223,6 +228,13 @@ func Execute() int {
 	}
 	notice()
 	return 0
+}
+
+// restoreSignals makes Ctrl+C and SIGTERM stop the program again. The Engine.IO client used for live logs takes over
+// these signals when the program starts: a command that had run for a few seconds ignored the first one, and so did the
+// node agent. Commands that shut down gracefully register their own handler later.
+func restoreSignals() {
+	signal.Reset(os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
 }
 
 func exitWithError(err error) {
@@ -241,6 +253,9 @@ func exitWithError(err error) {
 	ui.Fail(friendlyError(err))
 }
 
+// apiKeyPermissionMarker is how Core starts the message when the key, not the team role, is what lacks a permission.
+const apiKeyPermissionMarker = "API key lacks required permission"
+
 // friendlyError adds a next step to errors users can act on.
 func friendlyError(err error) error {
 	var apiErr *client.APIError
@@ -249,6 +264,9 @@ func friendlyError(err error) error {
 		case http.StatusUnauthorized:
 			return fmt.Errorf("%w\n  Your API key is invalid or expired — run `brimble login` to use a new one", err)
 		case http.StatusForbidden:
+			if strings.Contains(apiErr.Message, apiKeyPermissionMarker) {
+				return fmt.Errorf("%w\n  An API key keeps the permissions it was created with. Create one that includes this permission, then run `brimble login`", err)
+			}
 			return fmt.Errorf("%w\n  Your API key or team role lacks permission for this action", err)
 		}
 	}
@@ -264,7 +282,8 @@ func friendlyError(err error) error {
 // nil for errors that are not connection failures.
 func sanitizeNetworkError(err error) error {
 	var opErr *net.OpError
-	if !errors.As(err, &opErr) {
+	// A local port that can't be opened isn't a failed connection, and its message already says what to do.
+	if !errors.As(err, &opErr) || opErr.Op == "listen" {
 		return nil
 	}
 

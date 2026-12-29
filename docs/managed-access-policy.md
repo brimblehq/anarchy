@@ -23,7 +23,7 @@ On BYO the customer has root on the machine and can change the files, as they co
 
 Kubernetes RBAC cannot subtract namespaces from a global grant. The member identity therefore receives:
 
-- A limited global ClusterRole: node/PV reads, namespace management, CRD/admission-object management and RBAC object management subject to Kubernetes' built-in bind/escalation checks. No impersonate, bind or escalate verbs are granted.
+- A limited global ClusterRole: reads of workloads, Services, events, nodes and volumes in every namespace (never Secrets, ConfigMaps, logs or exec), namespace management, CRD/admission-object management and RBAC object management subject to Kubernetes' built-in bind/escalation checks. No impersonate, bind or escalate verbs are granted.
 - A namespace-scoped binding to the built-in admin role in existing customer namespaces. Newly created namespaces receive bindings on the next reconciliation tick.
 - No namespace grant in any `kube-*` or `brimble-*` namespace, or `brimble` itself. This prevents ordinary reads of Brimble's Secrets as well as writes. Admission rejects member namespace mutations that would target these reserved names.
 
@@ -79,6 +79,8 @@ The refusal message says what to add. These rules exist only as file-loaded poli
 `brimble-managed-rbac` now also protects the built-in roles labelled `kubernetes.io/bootstrapping: rbac-defaults` (`admin`, `edit`, `view`, `cluster-admin`), which customers could otherwise delete or shrink.
 
 `brimble-service-external-ips` refuses Services that set `spec.externalIPs` (CVE-2020-8554: any IP, including another tenant's, could be hijacked inside the cluster). Use a LoadBalancer Service instead.
+
+`brimble-load-balancer-services` refuses a LoadBalancer Service with `externalTrafficPolicy: Local`. Only the nodes that run its pods would answer, and the load balancer doesn't know which ones they are, so it would get an address that never answers.
 
 With the narrow role, customers hold no rights to create CertificateSigningRequests or to impersonate users outside their own namespaces. The wide role grants both, and the deny gate refuses the dangerous part: approving or signing for `kubernetes.io/*` signers, and impersonating platform identities.
 
@@ -152,4 +154,4 @@ the previously documented removal window on older Kubernetes versions.
 
 ## Member access levels
 
-The agent advertises scoped_roles and only binds valid admin, deploy and view leases. Admin receives the managed customer ClusterRole and namespace admin; deploy receives namespace edit; view receives namespace view. Protected namespaces are omitted. Each request receives an individual ServiceAccount. Expired and revoked account identities are removed before applying new bindings, which invalidates bound tokens once Kubernetes processes the deletion. The native token expiry remains the fallback when reconciliation is unavailable.
+The agent advertises scoped_roles and only binds valid admin, deploy and view leases. Admin receives the managed customer ClusterRole and namespace admin; deploy receives namespace edit; view receives namespace view. Deploy and view also get `brimble-customer-read`: list namespaces, storage classes, snapshot classes, ingress classes, priority classes and cluster issuers. `brimble-customer-add-ons-edit` and `brimble-customer-add-ons-view` add VolumeSnapshot, CiliumNetworkPolicy and Traefik objects to the built-in roles. Cilium's Secret sync is off, so a policy that names a Secret (TLS interception, header values) does not work: with it on, a customer policy could read any Secret in the cluster. Protected namespaces are omitted. Each request receives an individual ServiceAccount. Expired and revoked account identities are removed before applying new bindings, which invalidates bound tokens once Kubernetes processes the deletion. The native token expiry remains the fallback when reconciliation is unavailable.

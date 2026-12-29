@@ -35,7 +35,16 @@ var specs = map[string]chartSpec{
 var digestImage = regexp.MustCompile(`^[a-zA-Z0-9./:_-]+:[a-zA-Z0-9._-]+@sha256:[a-f0-9]{64}$`)
 var hashPin = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-func Supports(name string) bool { _, ok := specs[name]; return ok || name == "otel-collector" }
+// required names every telemetry component: the charts and the collector image. They are removed together.
+var required = func() map[string]bool {
+	names := map[string]bool{"otel-collector": true}
+	for name := range specs {
+		names[name] = true
+	}
+	return names
+}()
+
+func Supports(name string) bool { return required[name] }
 
 func (m Manager) validate(plan *nodepb.InstallPlan) (*nodepb.Component, error) {
 	if m.Kubectl == nil || plan == nil || plan.GetPhase() != "components" || len(plan.GetComponents()) == 0 {

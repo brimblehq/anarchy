@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -90,12 +91,52 @@ type Report struct {
 	Detail           string `json:"detail,omitempty"`
 	ObservedIP       string `json:"observedIp,omitempty"`
 }
+
+// state keeps Config as the last configuration that was fully applied while Next is being applied, so cleanup still
+// knows the old addresses after a restart. Pending without Next means Config itself was never fully applied.
 type state struct {
-	Config   Config `json:"config"`
-	Pending  bool   `json:"pending"`
-	Digest   string `json:"digest"`
-	Disabled bool   `json:"disabled"`
+	Config     Config  `json:"config"`
+	Pending    bool    `json:"pending"`
+	Digest     string  `json:"digest"`
+	Disabled   bool    `json:"disabled"`
+	Next       *Config `json:"next,omitempty"`
+	NextDigest string  `json:"nextDigest,omitempty"`
+	// Leftover are addresses of earlier Next configurations that were replaced before they finished applying.
+	Leftover []string `json:"leftover,omitempty"`
 }
+
+// latest is the newest configuration this worker accepted, applied or not.
+func (s *state) latest() (Config, string) {
+	if s.Next != nil {
+		return *s.Next, s.NextDigest
+	}
+	return s.Config, s.Digest
+}
+
+// addresses are all the tunnel addresses this worker may have set up.
+func (s *state) addresses() []string {
+	all := append(s.Config.addresses(), s.Leftover...)
+	if s.Next != nil {
+		all = append(all, s.Next.addresses()...)
+	}
+	slices.Sort(all)
+	return slices.Compact(all)
+}
+
+// applying is the state to save before the host changes to c.
+func (s *state) applying(c Config, digest string) state {
+	if s == nil || s.Next == nil && s.Digest == digest {
+		return state{Config: c, Digest: digest, Pending: true}
+	}
+	next := state{Config: s.Config, Digest: s.Digest, Pending: true, Next: &c, NextDigest: digest, Leftover: s.Leftover}
+	if s.Next != nil && s.NextDigest != digest {
+		next.Leftover = append(slices.Clone(s.Leftover), s.Next.addresses()...)
+		slices.Sort(next.Leftover)
+		next.Leftover = slices.Compact(next.Leftover)
+	}
+	return next
+}
+
 type Manager struct {
 	Commands   egressnet.Commands
 	Dir        string
@@ -166,6 +207,12 @@ func aliasIPs(a []Alias) []string {
 	sort.Strings(r)
 	return r
 }
+
+// addresses are the tunnel addresses c needs on this worker: its own, then the aliases.
+func (c Config) addresses() []string {
+	return append([]string{c.NodeAlias}, aliasIPs(c.Aliases)...)
+}
+
 func (c Config) Digest() string {
 	c.Sequence = 0
 	c.Probes = nil
@@ -194,6 +241,14 @@ func (m Manager) load() (*state, error) {
 	var s state
 	if json.Unmarshal(data, &s) != nil || s.Config.Validate() != nil || s.Digest != s.Config.Digest() {
 		return nil, errors.New("invalid worker durable state")
+	}
+	if s.Next != nil && (!s.Pending || s.Next.Validate() != nil || s.NextDigest != s.Next.Digest()) {
+		return nil, errors.New("invalid pending worker configuration")
+	}
+	for _, ip := range s.Leftover {
+		if address, err := netip.ParseAddr(ip); err != nil || !address.Is4() {
+			return nil, errors.New("invalid leftover worker address")
+		}
 	}
 	return &s, nil
 }
@@ -327,13 +382,14 @@ func (m Manager) Apply(ctx context.Context, c Config, route bool) error {
 	if err != nil {
 		return err
 	}
+	digest := c.Digest()
 	if previous != nil {
-		old := previous.Config
+		old, oldDigest := previous.latest()
 		if previous.Disabled && (c.Epoch < old.Epoch || c.Epoch == old.Epoch && c.Revision <= old.Revision) {
 			return errors.New("withdrawn worker configuration cannot be replayed")
 		}
 		if old.ClusterID != c.ClusterID || old.NodeID != c.NodeID || c.Epoch < old.Epoch || c.Epoch == old.Epoch && c.Revision < old.Revision ||
-			c.Epoch == old.Epoch && c.Revision == old.Revision && previous.Digest != c.Digest() {
+			c.Epoch == old.Epoch && c.Revision == old.Revision && oldDigest != digest {
 			return errors.New("stale or conflicting worker routing revision")
 		}
 	}
@@ -344,7 +400,7 @@ func (m Manager) Apply(ctx context.Context, c Config, route bool) error {
 	if previous == nil && exists {
 		return errors.New("owned worker table has no durable state; reconcile before adoption")
 	}
-	if err = m.save(state{Config: c, Pending: true, Digest: c.Digest()}); err != nil {
+	if err = m.save(previous.applying(c, digest)); err != nil {
 		return err
 	}
 	if c.Default != nil || len(c.Aliases) != 0 {
@@ -391,7 +447,7 @@ func (m Manager) Apply(ctx context.Context, c Config, route bool) error {
 		if err = m.run(ctx, []byte(wg), "wg", "syncconf", Interface, "/dev/stdin"); err != nil {
 			return err
 		}
-		for _, ip := range append([]string{c.NodeAlias}, aliasIPs(c.Aliases)...) {
+		for _, ip := range c.addresses() {
 			if err = m.run(ctx, nil, "ip", "-4", "addr", "replace", ip+"/32", "dev", Interface); err != nil {
 				return err
 			}
@@ -424,20 +480,47 @@ func (m Manager) Apply(ctx context.Context, c Config, route bool) error {
 		return err
 	}
 	if previous != nil {
-		live := map[string]bool{c.NodeAlias: true}
-		for _, a := range c.Aliases {
-			live[a.IP] = true
+		if err = m.removeAddresses(ctx, previous.addresses(), c.addresses()); err != nil {
+			return err
 		}
-		for _, ip := range append([]string{previous.Config.NodeAlias}, aliasIPs(previous.Config.Aliases)...) {
-			if live[ip] {
+	}
+	return m.save(state{Config: c, Digest: digest})
+}
+
+// removeAddresses takes the owned addresses that are not live off the tunnel. It looks at what is there first: an
+// interrupted change may have added only some of them, or already removed some, and deleting a missing one fails.
+func (m Manager) removeAddresses(ctx context.Context, owned, live []string) error {
+	stale := slices.DeleteFunc(slices.Clone(owned), func(ip string) bool { return slices.Contains(live, ip) })
+	if len(stale) == 0 {
+		return nil
+	}
+	data, err := m.Commands.Run(ctx, nil, "ip", "-4", "-j", "addr", "show")
+	if err != nil {
+		return err
+	}
+	var links []struct {
+		IfName   string `json:"ifname"`
+		AddrInfo []struct {
+			Local string `json:"local"`
+		} `json:"addr_info"`
+	}
+	if json.Unmarshal(data, &links) != nil {
+		return errors.New("invalid worker address inventory")
+	}
+	for _, link := range links {
+		if link.IfName != Interface {
+			continue
+		}
+		for _, address := range link.AddrInfo {
+			if !slices.Contains(stale, address.Local) {
 				continue
 			}
-			if err = m.run(ctx, nil, "ip", "-4", "addr", "del", ip+"/32", "dev", Interface); err != nil {
+			if err = m.run(ctx, nil, "ip", "-4", "addr", "del", address.Local+"/32", "dev", Interface); err != nil {
 				return err
 			}
 		}
 	}
-	return m.save(state{Config: c, Digest: c.Digest()})
+	return nil
 }
 
 // Cilium performs a route lookup from the egress source before transmitting.
@@ -457,7 +540,7 @@ func (m Manager) sourceRules(ctx context.Context, c Config, previous *state, rou
 		return errors.New("invalid source routing inventory")
 	}
 	allowed := map[string]bool{}
-	sources := append([]string{c.NodeAlias}, aliasIPs(c.Aliases)...)
+	sources := c.addresses()
 	for _, ip := range sources {
 		allowed[ip+"/32"] = true
 		allowed[ip] = true
@@ -465,7 +548,7 @@ func (m Manager) sourceRules(ctx context.Context, c Config, previous *state, rou
 	allowed[c.PodCIDR] = true
 	if previous != nil {
 		allowed[previous.Config.PodCIDR] = true
-		for _, ip := range append([]string{previous.Config.NodeAlias}, aliasIPs(previous.Config.Aliases)...) {
+		for _, ip := range previous.addresses() {
 			allowed[ip] = true
 			allowed[ip+"/32"] = true
 		}

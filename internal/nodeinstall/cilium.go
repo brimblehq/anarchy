@@ -30,6 +30,9 @@ func CiliumManifest(plan *nodepb.InstallPlan, chart []byte) ([]byte, error) {
 		"k8sServicePort":       6444,
 		"ipam":                 map[string]any{"mode": "kubernetes"},
 		"image":                map[string]any{"useDigest": true},
+		// Customers write CiliumNetworkPolicy, and one can name a Secret in any namespace. By default Cilium's operator
+		// reads every Secret in the cluster and copies the named ones for the policy to use, platform keys included.
+		"tls": map[string]any{"readSecretsOnlyFromSecretsNamespace": true, "secretSync": map[string]any{"enabled": false}},
 		"operator": map[string]any{
 			"replicas":    operators,
 			"tolerations": tolerations,

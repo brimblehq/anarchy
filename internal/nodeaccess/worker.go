@@ -125,9 +125,7 @@ func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) (
 	if err != nil {
 		return false, err
 	}
-	role := resource("rbac.authorization.k8s.io/v1", "ClusterRole", customerRole, "")
-	role["rules"] = rules
-	objects := []manifest{role}
+	objects := customerRoles(rules)
 	raw, err := w.Kubectl.Run(ctx, nil, "get", "namespaces", "-o", "json")
 	if err != nil {
 		return false, fmt.Errorf("list customer namespaces failed")
@@ -162,10 +160,12 @@ func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) (
 		subject := []manifest{{"kind": "ServiceAccount", "name": name, "namespace": Namespace}}
 		binding := resource("rbac.authorization.k8s.io/v1", "ClusterRoleBinding", "brimble-access-"+name, "")
 		binding["subjects"] = subject
+		clusterRole := readRole
 		if lease.GetAccessLevel() == "admin" {
-			binding["roleRef"] = manifest{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": customerRole}
-			objects = append(objects, binding)
+			clusterRole = adminRole
 		}
+		binding["roleRef"] = manifest{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": clusterRole}
+		objects = append(objects, binding)
 		for _, ns := range namespaces.Items {
 			if Protected(ns.Metadata.Name) || ns.Metadata.DeletionTimestamp != nil {
 				continue

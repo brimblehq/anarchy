@@ -44,6 +44,7 @@ type event struct {
 	Stage     string    `json:"stage"`
 	Timestamp time.Time `json:"requestReceivedTimestamp"`
 	Verb      string    `json:"verb"`
+	UserAgent string    `json:"userAgent"`
 	User      struct {
 		Username string `json:"username"`
 	} `json:"user"`
@@ -100,6 +101,12 @@ func opensSession(e event) bool {
 	return false
 }
 
+// checksOnly reports a question to the API server, such as "kubectl auth can-i". It is sent as a create, but nothing is
+// stored.
+func checksOnly(e event) bool {
+	return e.Object.APIGroup == "authorization.k8s.io" || e.Object.APIGroup == "authentication.k8s.io"
+}
+
 // bounded shortens a value instead of dropping its event: callers choose some of these values.
 func bounded(value string) string {
 	if len(value) > 253 {
@@ -126,12 +133,14 @@ func parse(raw []byte) *nodepb.CustomerAuditEvent {
 	if namespace == "" && e.Object.Resource == "namespaces" && e.Object.APIGroup == "" {
 		namespace = e.Object.Name
 	}
-	if namespace == "" || nodeaccess.Protected(namespace) || routine(e) {
+	// No namespace means a change to the whole cluster, such as a cluster role or an admission webhook.
+	if nodeaccess.Protected(namespace) || checksOnly(e) || routine(e) {
 		return nil
 	}
 	return &nodepb.CustomerAuditEvent{AuditId: bounded(e.AuditID), OccurredAtUnixNano: e.Timestamp.UnixNano(), Username: bounded(e.User.Username), Verb: e.Verb,
 		Namespace: bounded(e.Object.Namespace), Resource: bounded(e.Object.Resource), Name: bounded(e.Object.Name), ApiGroup: bounded(e.Object.APIGroup),
-		Subresource: bounded(e.Object.Subresource), StatusCode: e.Status.Code, Impersonated: e.ImpersonatedUser != nil}
+		Subresource: bounded(e.Object.Subresource), StatusCode: e.Status.Code, Impersonated: e.ImpersonatedUser != nil,
+		UserAgent: bounded(e.UserAgent)}
 }
 
 // Read complete records only. Oversized records are skipped without allocating their entire body.

@@ -261,7 +261,8 @@ func TestAdmissionRules(t *testing.T) {
 		"delete the API address":      {request{operation: "DELETE", group: "discovery.k8s.io", resource: "endpointslices", namespace: "default", old: named("kubernetes", nil)}, "api-address"},
 		"add an API address":          {request{operation: "CREATE", group: "discovery.k8s.io", resource: "endpointslices", namespace: "default", object: labelled(named("mine", nil), "labels", "kubernetes.io/service-name", "kubernetes")}, "api-address"},
 		"relabel onto the API":        {request{operation: "UPDATE", group: "discovery.k8s.io", resource: "endpointslices", namespace: "default", old: named("mine", nil), object: labelled(named("mine", nil), "labels", "kubernetes.io/service-name", "kubernetes")}, "api-address"},
-		"their service in default":    {request{operation: "CREATE", resource: "services", namespace: "default", object: named("web", object{"spec": object{}})}, ""},
+		"their service in default":    {request{operation: "CREATE", resource: "services", namespace: "default", object: named("web", object{"spec": object{"type": "ClusterIP"}})}, ""},
+		"load balancer with Local":    {request{operation: "CREATE", resource: "services", namespace: "shop", object: named("web", object{"spec": object{"type": "LoadBalancer", "externalTrafficPolicy": "Local"}})}, "load-balancer-services"},
 		"make a system namespace":     {request{operation: "CREATE", resource: "namespaces", object: named("kube-mine", nil)}, "customer-namespaces"},
 		"delete Brimble's mutation":   {request{operation: "DELETE", group: "admissionregistration.k8s.io", resource: "mutatingadmissionpolicybindings", old: named("brimble-x", nil)}, "admission-objects"},
 	} {

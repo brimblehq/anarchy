@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
 )
@@ -43,19 +44,28 @@ func checksum(plan *nodepb.InstallPlan) (string, error) {
 }
 
 func baseResources(plan *nodepb.InstallPlan) ([]byte, error) {
-	nodeData := map[string]string{}
-	for key, value := range plan.GetStorage().GetNodeSecretData() {
-		nodeData[key] = base64.StdEncoding.EncodeToString([]byte(value))
-	}
-	data := map[string]string{}
-	for key, value := range plan.GetStorage().GetSecretData() {
-		data[key] = base64.StdEncoding.EncodeToString([]byte(value))
-	}
+	nodeData := driverEnvironment(plan, plan.GetStorage().GetNodeSecretData())
+	data := driverEnvironment(plan, plan.GetStorage().GetSecretData())
 	return json.Marshal(object{"apiVersion": "v1", "kind": "List", "items": []object{
 		{"apiVersion": "v1", "kind": "Namespace", "metadata": object{"name": Namespace}},
 		{"apiVersion": "v1", "kind": "Secret", "metadata": metadata(ClassSecret+"-node", plan.GetClusterId(), true), "type": "Opaque", "data": nodeData},
 		{"apiVersion": "v1", "kind": "Secret", "metadata": metadata(ClassSecret, plan.GetClusterId(), true), "type": "Opaque", "data": data},
 	}})
+}
+
+// driverEnvironment holds every setting the driver reads. The driver's setting names contain the provider's name, so
+// they stay in the Secret and never appear on the pods, which customers can read.
+func driverEnvironment(plan *nodepb.InstallPlan, private map[string]string) map[string]string {
+	settings := map[string]string{
+		"NOBUS_DRIVER_VERSION": driverVersion(plan),
+		"NOBUS_DRIVER_NAME":    plan.GetStorage().GetDriver(),
+		"NOBUS_ALLOW_FAKE":     "false",
+	}
+	maps.Copy(settings, private)
+	for key, value := range settings {
+		settings[key] = base64.StdEncoding.EncodeToString([]byte(value))
+	}
+	return settings
 }
 
 // Resources returns only public deployment configuration. Credentials go to the API separately over stdin.
@@ -148,18 +158,13 @@ func container(name, image string, args []string, mounts []object) object {
 	return object{"name": name, "image": image, "args": args, "volumeMounts": mounts}
 }
 
-func driverContainer(image, mode, version, driverName string, mounts []object) object {
+func driverContainer(image, mode string, mounts []object) object {
 	c := container("driver", image, []string{"-mode=" + mode, "-endpoint=unix:///csi/csi.sock"}, mounts)
 	secretName := ClassSecret
 	if mode == "node" {
 		secretName += "-node"
 	}
 	c["envFrom"] = []object{{"secretRef": object{"name": secretName}}}
-	c["env"] = []object{
-		{"name": "NOBUS_DRIVER_VERSION", "value": version},
-		{"name": "NOBUS_DRIVER_NAME", "value": driverName},
-		{"name": "NOBUS_ALLOW_FAKE", "value": "false"},
-	}
 	return c
 }
 
@@ -180,11 +185,15 @@ func template(plan *nodepb.InstallPlan, role, hash string, containers, volumes [
 
 func controller(plan *nodepb.InstallPlan, images map[string]string, hash string) object {
 	mounts := []object{{"name": "socket", "mountPath": "/csi"}}
-	driver := driverContainer(images["storage-controller"], "controller", driverVersion(plan), plan.GetStorage().GetDriver(), mounts)
+	driver := driverContainer(images["storage-controller"], "controller", mounts)
 	driver["livenessProbe"] = livenessProbe()
 	containers := []object{driver, livenessContainer(images["storage-liveness"], mounts)}
 	for _, sidecar := range []string{"provisioner", "attacher", "resizer"} {
 		args := []string{"--csi-address=/csi/csi.sock", "--leader-election=true", "--leader-election-namespace=" + Namespace, "--timeout=5m"}
+		if sidecar == "provisioner" {
+			// All machines of a cluster are in one zone, and the driver's zone label contains the provider's name.
+			args = append(args, "--feature-gates=Topology=false")
+		}
 		containers = append(containers, container(sidecar, images["storage-"+sidecar], args, mounts))
 	}
 	if plan.GetStorage().GetSnapshotsEnabled() {
@@ -213,11 +222,7 @@ func node(plan *nodepb.InstallPlan, images map[string]string, hash string) objec
 	mounts := []object{{"name": "plugin", "mountPath": "/csi"}, {"name": "kubelet", "mountPath": "/var/lib/kubelet", "mountPropagation": "Bidirectional"},
 		{"name": "dev", "mountPath": "/dev"}, {"name": "sys", "mountPath": "/sys"}, {"name": "udev", "mountPath": "/run/udev"},
 		{"name": "identity", "mountPath": "/run/cloud-init/instance-data.json", "readOnly": true}}
-	driver := driverContainer(images["storage-node"], "node", driverVersion(plan), plan.GetStorage().GetDriver(), mounts)
-	driver["env"] = append(
-		driver["env"].([]object),
-		object{"name": "NOBUS_MAX_VOLUMES_PER_NODE", "value": plan.GetStorage().GetNodeSecretData()["NOBUS_MAX_VOLUMES_PER_NODE"]},
-	)
+	driver := driverContainer(images["storage-node"], "node", mounts)
 	driver["securityContext"] = object{"privileged": true}
 	driver["livenessProbe"] = livenessProbe()
 	containers := []object{driver,

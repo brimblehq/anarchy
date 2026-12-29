@@ -21,7 +21,7 @@ current=$(kubectl -n "$namespace" get pvc "$claim" -o 'jsonpath={.spec.resources
 [[ $(kubectl -n "$namespace" get pvc "$claim" -o 'jsonpath={.status.phase}') == Bound ]] || { echo "PVC must already be Bound" >&2; exit 2; }
 class=$(kubectl -n "$namespace" get pvc "$claim" -o 'jsonpath={.spec.storageClassName}')
 [[ $(kubectl get storageclass "$class" -o 'jsonpath={.allowVolumeExpansion}') == true ]] || { echo "StorageClass does not permit resize" >&2; exit 2; }
-[[ $(kubectl get storageclass "$class" -o 'jsonpath={.provisioner}') == csi.nobus.io ]] || { echo "Expected a Nobus CSI claim" >&2; exit 2; }
+[[ $(kubectl get storageclass "$class" -o 'jsonpath={.provisioner}') == block.csi.brimble.app ]] || { echo "Expected a Brimble block storage claim" >&2; exit 2; }
 
 # Refuse to write the marker unless this exact container/path mounts this claim.
 pod_json=$(kubectl -n "$namespace" get pod "$pod" -o json)

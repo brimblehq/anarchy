@@ -27,9 +27,11 @@ var componentNames = []string{
 	"storage-registrar",
 	"storage-liveness",
 }
-var pinnedVersion = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?$`)
 
-var pinnedImage = regexp.MustCompile(`^[A-Za-z0-9./:_-]+:v?\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?@sha256:[a-f0-9]{64}$`)
+// pinnedVersion is X.Y.Z, or the commit a storage driver image was built from.
+var pinnedVersion = regexp.MustCompile(`^(?:v?\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?|[0-9a-f]{7,40})$`)
+
+var pinnedImage = regexp.MustCompile(`^[A-Za-z0-9./:_-]+:(?:v?\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?|[0-9a-f]{7,40}-(?:controller|node))@sha256:[a-f0-9]{64}$`)
 var resourceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)
 
 func Supports(name string) bool {
@@ -54,7 +56,8 @@ func validate(plan *nodepb.InstallPlan) (map[string]string, error) {
 		return nil, fmt.Errorf("storage API must use HTTPS without embedded credentials or query strings")
 	}
 	for parameter, env := range map[string]string{"project_id": "NOBUS_PROJECT_ID", "availability_zone": "NOBUS_AVAILABILITY_ZONE"} {
-		if config.GetSecretData()[env] == "" || config.GetParameters()[parameter] != config.GetSecretData()[env] {
+		value, named := config.GetParameters()[parameter]
+		if config.GetSecretData()[env] == "" || named && value != config.GetSecretData()[env] {
 			return nil, fmt.Errorf("storage class must match the assigned credential's project and zone")
 		}
 	}

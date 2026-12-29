@@ -58,7 +58,11 @@ type installation struct {
 	// GatePending is set before the gate's files change, until the gate and k3s have both been restarted with them.
 	GatePending bool `json:"gatePending,omitempty"`
 	InstallRecord
-	ConfigHash  string `json:"configHash"`
+	ConfigHash string `json:"configHash"`
+	// LoadedConfigHash is the config k3s last became healthy with. It differs from ConfigHash when the agent stopped
+	// between writing the config and restarting k3s, which may then still run with the old settings.
+	LoadedConfigHash string `json:"loadedConfigHash,omitempty"`
+
 	BinaryHash  string `json:"binaryHash"`
 	ImagesHash  string `json:"imagesHash"`
 	EtcdHash    string `json:"etcdHash"`
@@ -102,6 +106,7 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		var existing installation
 		decodeErr := json.Unmarshal(old, &existing)
 		intent.Gate, intent.GatePending = existing.Gate, existing.GatePending
+		intent.LoadedConfigHash = existing.LoadedConfigHash
 		if decodeErr != nil || existing != intent {
 			return nil, fmt.Errorf("UNIMPLEMENTED: changing an installed node's identity, version or configuration requires a lifecycle operation")
 		}
@@ -267,7 +272,7 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		return nil, err
 	}
 	_, activeErr := i.Commands.Run(ctx, nil, "systemctl", "is-active", "--quiet", unit)
-	if changed || activeErr != nil {
+	if changed || activeErr != nil || intent.LoadedConfigHash != intent.ConfigHash {
 		if _, err := i.Commands.Run(ctx, nil, "systemctl", "restart", "--no-block", unit); err != nil {
 			return nil, err
 		}
@@ -283,13 +288,15 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		health, err := i.Health(ctx)
 		if err == nil && health.GetReady() && health.GetK3SVersion() == plan.GetK3SVersion() &&
 			(plan.GetRole() != "server-init" || i.ciliumReady(ctx, plan.GetCiliumVersion())) {
-			if i.Options.Role == Worker {
-				return health, nil
-			}
+			healthy := i.Options.Role == Worker
 			for _, member := range health.GetEtcdMembers() {
 				if member.GetName() == plan.GetNodeName() && member.GetHealthy() && !member.GetLearner() && health.GetCaCertificate() != "" {
-					return health, nil
+					healthy = true
 				}
+			}
+			if healthy {
+				intent.LoadedConfigHash = intent.ConfigHash
+				return health, i.saveRecord(intent)
 			}
 		}
 		select {

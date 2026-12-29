@@ -8,35 +8,8 @@ import (
 	"strings"
 )
 
-// customerRole is what a cluster admin may do across the whole cluster.
-const customerRole = "brimble-customer-access"
-
 // probeUser is a customer identity that never exists, used to ask the API server what it would refuse a customer.
 const probeUser = "system:serviceaccount:" + Namespace + ":member-00000000000000000000000000000000"
-
-// narrowRules name every kind of object a customer may touch. Operators do not fit in it: Kubernetes lets nobody
-// grant a permission they do not hold, and each operator needs a different set.
-func narrowRules() []manifest {
-	all := []string{"get", "list", "watch", "create", "update", "patch", "delete"}
-	read := []string{"get", "list", "watch"}
-	return []manifest{
-		{"apiGroups": []string{""}, "resources": []string{"nodes", "persistentvolumes"}, "verbs": read},
-		{"apiGroups": []string{""}, "resources": []string{"namespaces"}, "verbs": all},
-		{"apiGroups": []string{"apiextensions.k8s.io"}, "resources": []string{"customresourcedefinitions"}, "verbs": all},
-		{
-			"apiGroups": []string{"admissionregistration.k8s.io"},
-			"resources": []string{
-				"validatingadmissionpolicies",
-				"validatingadmissionpolicybindings",
-				"validatingwebhookconfigurations",
-				"mutatingwebhookconfigurations",
-			},
-			"verbs": all,
-		},
-		{"apiGroups": []string{"rbac.authorization.k8s.io"}, "resources": []string{"clusterroles", "clusterrolebindings"}, "verbs": all},
-		{"apiGroups": []string{"storage.k8s.io"}, "resources": []string{"storageclasses"}, "verbs": read},
-	}
-}
 
 // wideRules allow everything. The deny gate and the file-loaded admission rules take the platform's part back, so
 // these are only safe where both are running.
@@ -56,12 +29,12 @@ const (
 	enforced
 )
 
-// customerRules chooses the role, and reports whether it is the wide one. A role is shared by the whole cluster while
+// customerRules chooses what admins may do across the cluster, and reports whether it is the wide role. A role is shared by the whole cluster while
 // each control plane enforces its own rules, so one that is unprotected, or can't prove it is protected, makes the
 // role narrow again. An unreachable control plane looks the same as one that answers badly, so both count.
 func (w Worker) customerRules(ctx context.Context, enabled bool) ([]manifest, bool, error) {
 	if !enabled {
-		return narrowRules(), false, nil
+		return adminRules(), false, nil
 	}
 	raw, err := w.Kubectl.Run(ctx, nil, "get", "nodes", "-l", "node-role.kubernetes.io/control-plane", "-o", "json")
 	if err != nil {
@@ -79,7 +52,7 @@ func (w Worker) customerRules(ctx context.Context, enabled bool) ([]manifest, bo
 		if w.Logf != nil {
 			w.Logf("no control plane could be read from the node list: customers get the narrow role")
 		}
-		return narrowRules(), false, nil
+		return adminRules(), false, nil
 	}
 	result := enforced
 	for _, node := range nodes.Items {
@@ -94,14 +67,14 @@ func (w Worker) customerRules(ctx context.Context, enabled bool) ([]manifest, bo
 			w.Logf("control plane %s: customer protection is %s", node.Metadata.Name, map[protection]string{unknown: "not known", missing: "missing"}[state])
 		}
 		if state == missing {
-			return narrowRules(), false, nil
+			return adminRules(), false, nil
 		}
 		if state == unknown {
 			result = unknown
 		}
 	}
 	if result != enforced {
-		return narrowRules(), false, nil
+		return adminRules(), false, nil
 	}
 	return wideRules(), true, nil
 }

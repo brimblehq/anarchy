@@ -17,8 +17,8 @@ func storagePlan() *nodepb.InstallPlan {
 		Phase:     "components",
 		ClusterId: "cluster-a",
 		Storage: &nodepb.StorageConfig{
-			Driver:       "csi.nobus.io",
-			StorageClass: "nobus",
+			Driver:       "block.csi.brimble.app",
+			StorageClass: "brimble-block",
 			SecretData: map[string]string{
 				"NOBUS_API_KEY":           "private-test-key-never-in-chart",
 				"NOBUS_API_URL":           "https://cloud-api.nobus.io",
@@ -78,7 +78,7 @@ func fixture(t *testing.T, plan *nodepb.InstallPlan) *kube {
 			"replicas":               2,
 		}
 	}
-	return &kube{resources: items, providerID: "nobus://vm-a"}
+	return &kube{resources: items, providerID: "brimble://vm-a"}
 }
 
 func (k *kube) Run(_ context.Context, data []byte, args ...string) ([]byte, error) {
@@ -131,7 +131,7 @@ func (k *kube) Run(_ context.Context, data []byte, args ...string) ([]byte, erro
 			},
 		}
 	case "csinodes":
-		items = []object{{"metadata": object{"name": "node-a"}, "spec": object{"drivers": []object{{"name": "csi.nobus.io", "nodeID": "vm-a"}}}}}
+		items = []object{{"metadata": object{"name": "node-a"}, "spec": object{"drivers": []object{{"name": "block.csi.brimble.app", "nodeID": "vm-a"}}}}}
 	default:
 		return nil, errors.New("unexpected kubectl request")
 	}
@@ -192,7 +192,7 @@ func TestReadinessRefusesIdentityPinAndResizeDrift(t *testing.T) {
 					}
 				}
 			case "identity":
-				k.providerID = "nobus://another-vm"
+				k.providerID = "brimble://another-vm"
 			case "image":
 				for _, item := range k.resources {
 					if item["kind"] == "Deployment" {

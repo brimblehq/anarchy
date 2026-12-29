@@ -35,6 +35,41 @@ func TestMemberCannotHideAnAction(t *testing.T) {
 	}
 }
 
+func TestClusterWideChangesAreReported(t *testing.T) {
+	for name, test := range map[string]struct {
+		user, group, resource string
+		kept                  bool
+	}{
+		"admin grants access":       {user: member, group: "rbac.authorization.k8s.io", resource: "clusterrolebindings", kept: true},
+		"admin adds a webhook":      {user: member, group: "admissionregistration.k8s.io", resource: "validatingwebhookconfigurations", kept: true},
+		"customer operator":         {user: "system:serviceaccount:shop:operator", group: "apiextensions.k8s.io", resource: "customresourcedefinitions", kept: true},
+		"refused namespace":         {user: member, resource: "namespaces", kept: true},
+		"kubectl auth can-i":        {user: member, group: "authorization.k8s.io", resource: "selfsubjectaccessreviews"},
+		"kubectl auth whoami":       {user: member, group: "authentication.k8s.io", resource: "selfsubjectreviews"},
+		"this agent grants access":  {user: "system:admin", group: "rbac.authorization.k8s.io", resource: "clusterrolebindings"},
+		"managed add-on's own role": {user: "system:serviceaccount:kube-system:cilium-operator", group: "apiextensions.k8s.io", resource: "customresourcedefinitions"},
+	} {
+		got := parse(record(func(e, o map[string]any) {
+			e["verb"], e["user"], e["userAgent"] = "create", map[string]any{"username": test.user}, "kubectl/v1.36.6"
+			delete(o, "namespace")
+			delete(o, "name")
+			o["apiGroup"], o["resource"] = test.group, test.resource
+		}))
+		if (got != nil) != test.kept {
+			t.Errorf("%s: kept = %v, want %v", name, got != nil, test.kept)
+		}
+		if got != nil && (got.GetNamespace() != "" || got.GetUserAgent() != "kubectl/v1.36.6") {
+			t.Errorf("%s: namespace = %q, user agent = %q", name, got.GetNamespace(), got.GetUserAgent())
+		}
+	}
+	if parse(record(func(_, o map[string]any) {
+		delete(o, "namespace")
+		o["apiGroup"], o["resource"], o["name"] = "", "namespaces", "kube-system"
+	})) != nil {
+		t.Error("a change to a protected namespace was reported")
+	}
+}
+
 func TestRoutineActivityIsSkipped(t *testing.T) {
 	for name, test := range map[string]struct {
 		user, group, resource, subresource string

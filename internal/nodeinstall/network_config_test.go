@@ -53,6 +53,9 @@ func TestRenderAssignedNetworkConfig(t *testing.T) {
 		!strings.Contains(chart.Spec.ValuesContent, `"k8sServiceHost":"127.0.0.1"`) {
 		t.Fatalf("unexpected Cilium values: %s", chart.Spec.ValuesContent)
 	}
+	if !strings.Contains(chart.Spec.ValuesContent, `"tls":{"readSecretsOnlyFromSecretsNamespace":true,"secretSync":{"enabled":false}}`) {
+		t.Fatal("a customer's network policy could read any Secret in the cluster")
+	}
 	plan.Role = "agent"
 	raw, err = BuildConfig(healthyProbe(), plan)
 	if err != nil {

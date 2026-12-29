@@ -89,6 +89,7 @@ func setup(t *testing.T) *fixture {
 			MachineID:  "machine",
 			BootID:     "boot",
 			Now:        func() time.Time { return time.Now() },
+			lock:       func(string) (func(), error) { return func() {}, nil },
 		},
 		h: h,
 		a: a,

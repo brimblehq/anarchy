@@ -36,6 +36,8 @@ type Executor struct {
 	Identity          *age.X25519Identity
 	MachineID, BootID string
 	Now               func() time.Time
+	// lock takes the execution lock; nil uses lockFile.
+	lock func(path string) (func(), error)
 }
 type Facts struct {
 	StorageStaged       bool       `json:"storageStaged,omitempty"`
@@ -68,17 +70,13 @@ func Claim(t *pb.RecoveryTask) *pb.RecoveryClaim {
 	}
 }
 func destructive(action string) bool {
-	if action == "cleanup-retired-nodes" {
+	switch action {
+	case "reset", "rejoin", "resume-worker", "remove-member", "start",
+		"enable-agents", "release", "cleanup-retired-nodes", "refresh-storage":
 		return true
+	default:
+		return false
 	}
-	if action == "refresh-storage" {
-		return true
-	}
-	return action == "reset" || action == "rejoin" || action == "resume-worker" || action == "remove-member" || action == "start" ||
-		action == "enable-agents" ||
-		action == "release" ||
-		action == "cleanup-retired-nodes" ||
-		action == "refresh-storage"
 }
 
 func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryReport {
@@ -132,7 +130,11 @@ func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryR
 		report.ErrorCode = "unsafe-state"
 		return report
 	}
-	unlock, err := lockFile(e.Disk.Path(StateDir + "/execution.lock"))
+	lock := e.lock
+	if lock == nil {
+		lock = lockFile
+	}
+	unlock, err := lock(e.Disk.Path(StateDir + "/execution.lock"))
 	if err != nil {
 		report.ErrorCode = "busy"
 		return report
@@ -372,11 +374,14 @@ func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryR
 			report.Status = "failed"
 		}
 		journal.Status = report.Status
-		_ = e.Disk.Save(journal)
+		if err := e.Disk.Save(journal); err != nil {
+			report.Status = "uncertain"
+			report.ErrorCode = "result-not-durable"
+		}
 		return report
 	}
 	data, err := json.Marshal(facts)
-	if err != nil || len(data) > 256<<10 {
+	if err != nil || len(data) > maxFactsBytes {
 		report.ErrorCode = "evidence-limit"
 		return report
 	}

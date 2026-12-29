@@ -78,6 +78,32 @@ type Probe interface {
 
 var validHostname = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 
+// waitForClock reports whether the clock is synchronised, checking at least once and then until wait is over. The last
+// check ends with the wait too, so a slow one can't outlast it.
+func waitForClock(ctx context.Context, host Probe, wait time.Duration) bool {
+	synced := func(ctx context.Context) bool {
+		value, err := host.Run(ctx, "timedatectl", "show", "--property=NTPSynchronized", "--value")
+		return err == nil && strings.TrimSpace(value) == "yes"
+	}
+	if synced(ctx) {
+		return true
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	ticker := time.NewTicker(clockPollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-waitCtx.Done():
+			return false
+		case <-ticker.C:
+			if synced(waitCtx) {
+				return true
+			}
+		}
+	}
+}
+
 func Preflight(ctx context.Context, host Probe, options Options) (Result, error) {
 	if options.Role != Server && options.Role != Worker {
 		return Result{}, fmt.Errorf("role must be server or worker")
@@ -156,16 +182,11 @@ func Preflight(ctx context.Context, host Probe, options Options) (Result, error)
 		free, _ = strconv.ParseUint(fields[len(fields)-1], 10, 64)
 	}
 	add("disk", err == nil && free >= 10*1024*1024*1024, "at least 10 GiB must be free in /var/lib")
-	sync, err := host.Run(ctx, "timedatectl", "show", "--property=NTPSynchronized", "--value")
-	for deadline := time.Now().Add(options.ClockWait); (err != nil || strings.TrimSpace(sync) != "yes") && time.Now().Before(deadline); {
-		select {
-		case <-ctx.Done():
-			return Result{}, ctx.Err()
-		case <-time.After(clockPollInterval):
-		}
-		sync, err = host.Run(ctx, "timedatectl", "show", "--property=NTPSynchronized", "--value")
+	synced := waitForClock(ctx, host, options.ClockWait)
+	if !synced && ctx.Err() != nil {
+		return Result{}, ctx.Err()
 	}
-	add("clock", err == nil && strings.TrimSpace(sync) == "yes", "enable NTP/chrony and wait for clock synchronisation")
+	add("clock", synced, "enable NTP/chrony and wait for clock synchronisation")
 	unit := "k3s"
 	if options.Role == Worker {
 		unit = "k3s-agent"
