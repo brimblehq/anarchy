@@ -47,17 +47,20 @@ func (m Manager) PeerStatus(ctx context.Context) ([]*nodepb.WireGuardPeerStatus,
 	return peers, nil
 }
 
-// probeParallel bounds the pings in flight; each waits at most probeWait for its reply.
+// probeParallel bounds the pings in flight; each waits at most probeWait for its reply. noReply is ping's exit code
+// when it sent the request and no answer came; any other failure is a problem on this machine.
 const (
 	probeParallel = 16
 	probeWait     = "1"
+	noReply       = 1
 )
 
 // probePeers pings each peer's wg0 address once, over wg0. The request travels one way through the tunnel and the
 // reply the other, so a reply proves the tunnel carries packets both ways. A fresh handshake doesn't (a tunnel can
 // keep handshaking while packets get through one way only, as Fly.io saw on Linux 5.15), and neither do growing
 // received bytes, which count handshake packets too. Peers allow ICMP on wg0 (firewall.go). Without a ping program,
-// nothing is marked probed and the cluster service keeps judging on bytes.
+// nothing is marked probed and the cluster service keeps judging on bytes. A check that was cancelled or failed on
+// this machine says nothing about the peer, so that peer is not marked probed either.
 func (m Manager) probePeers(ctx context.Context, peers []*nodepb.WireGuardPeerStatus, addresses map[string]string) {
 	var missing atomic.Bool
 	limit := make(chan struct{}, probeParallel)
@@ -76,7 +79,15 @@ func (m Manager) probePeers(ctx context.Context, peers []*nodepb.WireGuardPeerSt
 				missing.Store(true)
 				return
 			}
-			peer.Probed, peer.Replied = true, err == nil
+			var exit *exec.ExitError
+			switch {
+			case ctx.Err() != nil:
+				return
+			case err == nil:
+				peer.Probed, peer.Replied = true, true
+			case errors.As(err, &exit) && exit.ExitCode() == noReply:
+				peer.Probed, peer.Replied = true, false
+			}
 		}()
 	}
 	wg.Wait()
