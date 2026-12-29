@@ -131,7 +131,7 @@ func ruleSafe(r string) string {
 // webhooks for their own namespaces. Like admissionObjectPolicy these exist only as static policies: API-created
 // policies are not run on admission objects.
 func admissionScopePolicies() []manifest {
-	policy := func(name string, resources []string, expression string) []manifest {
+	policy := func(name string, resources []string, expression, addresses string) []manifest {
 		name += StaticSuffix
 		return []manifest{{
 			"apiVersion": "admissionregistration.k8s.io/v1",
@@ -147,7 +147,10 @@ func admissionScopePolicies() []manifest {
 				}}},
 				"matchConditions": []manifest{{"name": "customer-identity", "expression": customerIdentity}},
 				"variables":       scopeVariables(),
-				"validations":     []manifest{{"expression": expression, "message": ScopeMessage}},
+				"validations": []manifest{
+					{"expression": expression, "message": ScopeMessage},
+					{"expression": addresses, "message": AddressMessage},
+				},
 			},
 		}, {
 			"apiVersion": "admissionregistration.k8s.io/v1",
@@ -159,8 +162,10 @@ func admissionScopePolicies() []manifest {
 	webhooks := "!has(object.webhooks) || object.webhooks.all(w, " + selectorSafe("w") + " && (!has(w.rules) || w.rules.all(r, " + ruleSafe("r") + ")))"
 	const constraints = "object.spec.matchConstraints"
 	policies := "has(" + constraints + ") && " + selectorSafe(constraints) + " && (!has(" + constraints + ".resourceRules) || " + constraints + ".resourceRules.all(r, " + ruleSafe("r") + "))"
+	webhookAddresses := "!has(object.webhooks) || object.webhooks.all(w, !" + reachesAddresses("w.rules") + " || " + skipsAddresses("w") + ")"
+	policyAddresses := "!has(" + constraints + ") || !" + reachesAddresses(constraints+".resourceRules") + " || " + skipsAddresses("object.spec")
 	// Webhook configurations and policies have different shapes, so each gets its own policy: one expression is
 	// type-checked against every kind its policy matches.
-	return append(policy("brimble-webhook-scope", []string{"validatingwebhookconfigurations", "mutatingwebhookconfigurations"}, webhooks),
-		policy("brimble-admission-policy-scope", []string{"validatingadmissionpolicies", "mutatingadmissionpolicies"}, policies)...)
+	return append(policy("brimble-webhook-scope", []string{"validatingwebhookconfigurations", "mutatingwebhookconfigurations"}, webhooks, webhookAddresses),
+		policy("brimble-admission-policy-scope", []string{"validatingadmissionpolicies", "mutatingadmissionpolicies"}, policies, policyAddresses)...)
 }

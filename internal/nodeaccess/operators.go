@@ -33,6 +33,7 @@ func owned(object string) string {
 
 type admissionRule struct {
 	name       string
+	callers    string // CEL test for who the rule judges; empty for customers
 	groups     []string
 	resources  []string
 	operations []string
@@ -44,6 +45,9 @@ type admissionRule struct {
 
 func (r admissionRule) manifests() []manifest {
 	conditions := []manifest{{"name": "customer-identity", "expression": customerIdentity}}
+	if r.callers != "" {
+		conditions = []manifest{{"name": "callers", "expression": r.callers}}
+	}
 	if r.namespaces != "" {
 		conditions = append(conditions, manifest{"name": "namespace", "expression": r.namespaces})
 	}
@@ -127,14 +131,17 @@ func operatorPolicies() []manifest {
 			message:    "RoleBindings can't be changed in Brimble's namespaces. The only one allowed is in kube-system, for the Role extension-apiserver-authentication-reader",
 		},
 		{
-			// Whoever controls these addresses receives every component's login token.
+			// Whoever controls these addresses receives every component's login token. Controllers are judged too: a
+			// customer's webhook can change what a controller writes, and this sees the result. Only the API server
+			// and Brimble's agent write these objects.
 			name:       "brimble-api-address",
+			callers:    "!(request.userInfo.username in ['system:apiserver', 'system:admin'])",
 			groups:     []string{"", "discovery.k8s.io"},
 			resources:  []string{"services", "endpoints", "endpointslices"},
 			operations: every,
 			namespaces: "request.namespace == 'default'",
 			variables:  []manifest{target},
-			expression: "![variables.target, request.operation == 'DELETE' ? oldObject : object].exists(o, o.metadata.name == 'kubernetes' || " +
+			expression: "![variables.target, request.operation == 'DELETE' ? oldObject : object].exists(o, (has(o.metadata.name) && o.metadata.name == 'kubernetes') || " +
 				"(has(o.metadata.labels) && 'kubernetes.io/service-name' in o.metadata.labels && o.metadata.labels['kubernetes.io/service-name'] == 'kubernetes'))",
 			message: "Brimble manages the kubernetes Service in the default namespace and its endpoints. Use another name for your own Service",
 		},
@@ -164,6 +171,35 @@ func addSelector(parent, path string) string {
 // limitScope returns the patches that keep rules on sensitive API groups to namespaced objects.
 func limitScope(rules, path string) string {
 	return rules + ".transformList(j, r, !" + ruleSafe("r") + ", " + patchOperation(path+" + string(j) + '/scope'", "'Namespaced'") + ")"
+}
+
+// skipAPIAddress is the match condition that keeps a customer's webhook or policy away from the objects that hold the
+// API server's address. The API server's own writes pass through webhooks as well, and brimble-api-address lets those
+// through, so a webhook that sees them could send every component's login token elsewhere.
+const skipAPIAddress = "!(request.resource.group in ['', 'discovery.k8s.io'] && " +
+	"request.resource.resource in ['services', 'endpoints', 'endpointslices'] && request.namespace == 'default')"
+
+// AddressMessage tells a customer which condition their webhook or policy needs.
+const AddressMessage = "Admission webhooks and policies can't see services, endpoints or endpointslices in the default namespace. Add this matchConditions expression: " + skipAPIAddress
+
+// reachesAddresses tests that some rule covers services, endpoints or endpointslices.
+func reachesAddresses(rules string) string {
+	return "(has(" + rules + ") && " + rules + ".exists(r, " +
+		"(!has(r.apiGroups) || r.apiGroups.exists(g, g in ['*', '', 'discovery.k8s.io'])) && " +
+		"(!has(r.resources) || r.resources.exists(s, ['*', 'services', 'endpoints', 'endpointslices'].exists(n, s == n || s.startsWith(n + '/'))))))"
+}
+
+// skipsAddresses tests for exactly our condition. All conditions must hold, so having it is enough.
+func skipsAddresses(parent string) string {
+	conditions := parent + ".matchConditions"
+	return "(has(" + conditions + ") && " + conditions + ".exists(c, c.expression == \"" + skipAPIAddress + "\"))"
+}
+
+// addSkip returns the patch that adds our condition, keeping the customer's own.
+func addSkip(parent, path string) string {
+	condition := "{'name': 'brimble-api-address', 'expression': \"" + skipAPIAddress + "\"}"
+	return "(!has(" + parent + ".matchConditions) ? " + patchOperation(path+" + '/matchConditions'", "["+condition+"]") +
+		" : " + patchOperation(path+" + '/matchConditions/-'", condition) + ")"
 }
 
 // StaticMutations fix customer webhooks and admission policies instead of refusing them. Most charts leave the
@@ -204,11 +240,15 @@ func StaticMutations() ([]byte, error) {
 			"has(object.webhooks) ? object.webhooks.transformList(i, w, !"+selectorSafe("w")+", "+addSelector("w", "'/webhooks/' + string(i)")+") : []",
 			"has(object.webhooks) ? object.webhooks.transformList(i, w, has(w.rules), "+
 				limitScope("w.rules", "'/webhooks/' + string(i) + '/rules/'")+").flatten() : []",
+			"has(object.webhooks) ? object.webhooks.transformList(i, w, "+reachesAddresses("w.rules")+" && !"+skipsAddresses("w")+", "+
+				addSkip("w", "'/webhooks/' + string(i)")+") : []",
 		),
 		policy("brimble-admission-policy-scope", []string{"validatingadmissionpolicies", "mutatingadmissionpolicies"},
 			"has("+constraints+") && !"+selectorSafe(constraints)+" ? ["+addSelector(constraints, "'/spec/matchConstraints'")+"] : []",
 			"has("+constraints+") && has("+constraints+".resourceRules) ? "+
 				limitScope(constraints+".resourceRules", "'/spec/matchConstraints/resourceRules/'")+" : []",
+			"has("+constraints+") && "+reachesAddresses(constraints+".resourceRules")+" && !"+skipsAddresses("object.spec")+" ? ["+
+				addSkip("object.spec", "'/spec'")+"] : []",
 		)...)
 	return json.MarshalIndent(manifest{"apiVersion": "v1", "kind": "List", "items": items}, "", "  ")
 }
