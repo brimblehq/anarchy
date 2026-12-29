@@ -89,6 +89,7 @@ type CustomerAuditEvent struct {
 	Subresource        string                 `protobuf:"bytes,9,opt,name=subresource,proto3" json:"subresource,omitempty"`
 	StatusCode         uint32                 `protobuf:"varint,10,opt,name=status_code,json=statusCode,proto3" json:"status_code,omitempty"`
 	Impersonated       bool                   `protobuf:"varint,11,opt,name=impersonated,proto3" json:"impersonated,omitempty"`
+	UserAgent          string                 `protobuf:"bytes,12,opt,name=user_agent,json=userAgent,proto3" json:"user_agent,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -198,6 +199,13 @@ func (x *CustomerAuditEvent) GetImpersonated() bool {
 		return x.Impersonated
 	}
 	return false
+}
+
+func (x *CustomerAuditEvent) GetUserAgent() string {
+	if x != nil {
+		return x.UserAgent
+	}
+	return ""
 }
 
 type ReportCustomerAuditRequest struct {
@@ -5109,7 +5117,7 @@ var File_node_proto protoreflect.FileDescriptor
 const file_node_proto_rawDesc = "" +
 	"\n" +
 	"\n" +
-	"node.proto\x12\vclusternode\"\xe4\x02\n" +
+	"node.proto\x12\vclusternode\"\x83\x03\n" +
 	"\x12CustomerAuditEvent\x12\x19\n" +
 	"\baudit_id\x18\x01 \x01(\tR\aauditId\x121\n" +
 	"\x15occurred_at_unix_nano\x18\x02 \x01(\x03R\x12occurredAtUnixNano\x12\x1a\n" +
@@ -5123,7 +5131,9 @@ const file_node_proto_rawDesc = "" +
 	"\vstatus_code\x18\n" +
 	" \x01(\rR\n" +
 	"statusCode\x12\"\n" +
-	"\fimpersonated\x18\v \x01(\bR\fimpersonated\"U\n" +
+	"\fimpersonated\x18\v \x01(\bR\fimpersonated\x12\x1d\n" +
+	"\n" +
+	"user_agent\x18\f \x01(\tR\tuserAgent\"U\n" +
 	"\x1aReportCustomerAuditRequest\x127\n" +
 	"\x06events\x18\x01 \x03(\v2\x1f.clusternode.CustomerAuditEventR\x06events\"\x1d\n" +
 	"\x1bReportCustomerAuditResponse\"@\n" +

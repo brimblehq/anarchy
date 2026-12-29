@@ -19,6 +19,7 @@ message CustomerAuditEvent {
   string subresource = 9;
   uint32 status_code = 10;
   bool impersonated = 11;
+  string user_agent = 12;
 }
 message ReportCustomerAuditRequest { repeated CustomerAuditEvent events = 1; }
 message ReportCustomerAuditResponse {}
