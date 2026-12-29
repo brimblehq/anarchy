@@ -79,6 +79,34 @@ func destructive(action string) bool {
 	}
 }
 
+// readOnly steps change nothing on the machine or the cluster, so they may run again.
+func readOnly(action string) bool {
+	switch action {
+	case "prepare", "inspect", "inspect-live", "inspect-quorum", "inventory", "validate-applications":
+		return true
+	default:
+		return false
+	}
+}
+
+// statusAuthorizing: the step waits for its permission and has not run.
+const statusAuthorizing = "authorizing"
+
+// neverStarted tells the cluster service that a step may be issued again, whatever it does.
+const neverStarted = "never-started"
+
+// finished reports whether nothing of the journal's operation is left on this machine, so a new one may start.
+func (j *Journal) finished() bool {
+	if j.Released || j.Action == "release" {
+		return j.Status == "succeeded"
+	}
+	if j.Held || j.ResetStarted {
+		return false
+	}
+	// Never held: a surviving machine that had no release step, or a recovery cancelled before it changed anything.
+	return j.Status == "succeeded" || j.Status == statusAuthorizing || readOnly(j.Action)
+}
+
 func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryReport {
 	report := &pb.RecoveryReport{Claim: Claim(t), Status: "failed", ErrorCode: "invalid-task"}
 	if e.Host == nil || e.Authorizer == nil || e.Identity == nil || e.Now == nil || t.GetMachineId() != e.MachineID || t.GetBootId() != e.BootID ||
@@ -145,8 +173,7 @@ func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryR
 		report.ErrorCode = "invalid-journal"
 		return report
 	}
-	if journal.Operation != "" && journal.Operation != t.GetOperationId() && (journal.Released || journal.Action == "release") &&
-		journal.Status == "succeeded" {
+	if journal.Operation != "" && journal.Operation != t.GetOperationId() && journal.finished() {
 		if _, err := os.Lstat(e.Disk.Path(HoldPath)); !errors.Is(err, os.ErrNotExist) {
 			report.ErrorCode = "previous-recovery-held"
 			return report
@@ -172,8 +199,11 @@ func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryR
 		report.ErrorCode = "previous-recovery-held"
 		return report
 	}
+	// A step that never ran or only reads can come again as a new task.
+	repeatable := journal.Status == statusAuthorizing || readOnly(journal.Action)
 	if journal.Sequence > t.GetSequence() ||
-		(journal.Sequence == t.GetSequence() && (journal.Task != t.GetTaskId() || journal.Input != t.GetInputSha256() || journal.Action != t.GetAction())) {
+		(journal.Sequence == t.GetSequence() && journal.Task != t.GetTaskId() && !repeatable) ||
+		(journal.Task == t.GetTaskId() && (journal.Input != t.GetInputSha256() || journal.Action != t.GetAction())) {
 		report.ErrorCode = "stale-task"
 		return report
 	}
@@ -187,12 +217,22 @@ func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryR
 		report.FactsJson = journal.Facts
 		return report
 	}
+	if journal.Task == t.GetTaskId() && journal.Status == "failed" {
+		// It ran, and only its report was lost.
+		report.ErrorCode = "host-step-failed"
+		return report
+	}
+	if journal.Task == t.GetTaskId() && journal.Status == "started" && readOnly(journal.Action) {
+		report.ErrorCode = "interrupted"
+		return report
+	}
 	if journal.BootID != "" && journal.BootID != e.BootID && journal.ResetStarted {
 		report.Status = "uncertain"
 		report.ErrorCode = "boot-changed-after-mutation"
 		return report
 	}
-	if (journal.Status == "started" || journal.Status == "uncertain") && destructive(journal.Action) {
+	if (journal.Status == "started" || journal.Status == "uncertain") && !readOnly(journal.Action) &&
+		(destructive(journal.Action) || journal.Task == t.GetTaskId()) {
 		report.Status = "uncertain"
 		report.ErrorCode = "previous-command-outcome-unknown"
 		return report
@@ -248,20 +288,24 @@ func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryR
 	journal.Input = t.GetInputSha256()
 	journal.PlanHash = input.GetPlanHash()
 	journal.Action = t.GetAction()
-	journal.Status = "started"
+	journal.Status = statusAuthorizing
 	journal.Facts = nil
-	// Persist intent BEFORE asking for a one-use destructive grant. Losing the
-	// grant response is uncertainty, never permission to retry a reset.
-	if t.GetAction() == "reset" || t.GetAction() == "rejoin" {
-		journal.ResetStarted = true
-	}
 	if err = e.Disk.Save(journal); err != nil {
 		report.ErrorCode = "journal-write-failed"
 		return report
 	}
 	if err = e.Authorizer.Authorize(ctx, Claim(t)); err != nil {
-		report.Status = "uncertain"
-		report.ErrorCode = "authorization-unavailable"
+		// Refused, or the answer was lost: either way the step never ran, and the cluster service may issue it again.
+		report.ErrorCode = neverStarted
+		return report
+	}
+	// Persist that it runs BEFORE it does. From here a lost outcome is uncertainty, never permission to run it again.
+	journal.Status = "started"
+	if t.GetAction() == "reset" || t.GetAction() == "rejoin" {
+		journal.ResetStarted = true
+	}
+	if err = e.Disk.Save(journal); err != nil {
+		report.ErrorCode = "journal-write-failed"
 		return report
 	}
 	directory := StateDir + "/" + t.GetOperationId()

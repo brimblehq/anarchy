@@ -55,7 +55,7 @@ func (i Installer) UpgradeCilium(ctx context.Context, plan *nodepb.InstallPlan) 
 	if err := checkChart(chart, "cilium", plan.GetCiliumVersion()); err != nil {
 		return err
 	}
-	manifest, err := CiliumManifest(plan, chart)
+	manifest, err := i.ciliumManifest(plan, chart)
 	if err != nil {
 		return err
 	}

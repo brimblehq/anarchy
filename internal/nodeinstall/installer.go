@@ -62,6 +62,8 @@ type installation struct {
 	// LoadedConfigHash is the config k3s last became healthy with. It differs from ConfigHash when the agent stopped
 	// between writing the config and restarting k3s, which may then still run with the old settings.
 	LoadedConfigHash string `json:"loadedConfigHash,omitempty"`
+	// LoadedFilesHash is the same for every file in startupFiles.
+	LoadedFilesHash string `json:"loadedFilesHash,omitempty"`
 
 	BinaryHash  string `json:"binaryHash"`
 	ImagesHash  string `json:"imagesHash"`
@@ -106,7 +108,7 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		var existing installation
 		decodeErr := json.Unmarshal(old, &existing)
 		intent.Gate, intent.GatePending = existing.Gate, existing.GatePending
-		intent.LoadedConfigHash = existing.LoadedConfigHash
+		intent.LoadedConfigHash, intent.LoadedFilesHash = existing.LoadedConfigHash, existing.LoadedFilesHash
 		if decodeErr != nil || existing != intent {
 			return nil, fmt.Errorf("UNIMPLEMENTED: changing an installed node's identity, version or configuration requires a lifecycle operation")
 		}
@@ -128,6 +130,12 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if intent.LoadedFilesHash == "" && intent.LoadedConfigHash == intent.ConfigHash {
+		// Installed before this hash existed: k3s runs with the files as they are now, before the writes below.
+		if intent.LoadedFilesHash, err = i.startupFilesHash(); err != nil {
+			return nil, err
+		}
 	}
 	if err := i.saveRecord(intent); err != nil {
 		return nil, err
@@ -165,29 +173,9 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		if err := checkChart(chart, "cilium", plan.GetCiliumVersion()); err != nil {
 			return nil, err
 		}
-		enabled := i.AppEgress
-		if marker, markerErr := os.ReadFile(i.Files.Path(AppEgressMarker)); markerErr == nil {
-			if string(marker) != "enabled\n" {
-				return nil, fmt.Errorf("invalid persisted application egress opt-in")
-			}
-			enabled = true
-		} else if !errors.Is(markerErr, os.ErrNotExist) {
-			return nil, markerErr
-		}
-		cilium, err = CiliumEgressManifest(plan, chart, enabled)
+		cilium, err = i.ciliumManifest(plan, chart)
 		if err != nil {
 			return nil, err
-		}
-		if marker, markerErr := os.ReadFile(i.Files.Path(EgressHostRoutingMarker)); markerErr == nil {
-			if string(marker) != "enabled\n" {
-				return nil, fmt.Errorf("invalid persisted egress host-routing opt-in")
-			}
-			cilium, err = CiliumHostRoutingManifest(cilium)
-			if err != nil {
-				return nil, err
-			}
-		} else if !errors.Is(markerErr, os.ErrNotExist) {
-			return nil, markerErr
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -225,11 +213,8 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		return nil, err
 	}
 	changed = changed || configChanged
-	unit := "k3s"
-	if i.Options.Role == Worker {
-		unit = "k3s-agent"
-	}
-	unitChanged, err := i.Files.Write("/etc/systemd/system/"+unit+".service", Unit(i.Options.Role), 0o644)
+	unit := unitName(i.Options.Role)
+	unitChanged, err := i.Files.Write(unitPath(i.Options.Role), Unit(i.Options.Role), 0o644)
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +227,7 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 			return nil, err
 		}
 		audit := recoveryAuditPolicy()
-		auditChanged, err := i.Files.Write("/var/lib/rancher/k3s/server/audit-policy.yaml", audit, 0o600)
+		auditChanged, err := i.Files.Write(auditPolicyPath, audit, 0o600)
 		if err != nil {
 			return nil, err
 		}
@@ -271,8 +256,12 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 	if _, err := i.Commands.Run(ctx, nil, "systemctl", "enable", unit); err != nil {
 		return nil, err
 	}
+	filesHash, err := i.startupFilesHash()
+	if err != nil {
+		return nil, err
+	}
 	_, activeErr := i.Commands.Run(ctx, nil, "systemctl", "is-active", "--quiet", unit)
-	if changed || activeErr != nil || intent.LoadedConfigHash != intent.ConfigHash {
+	if changed || activeErr != nil || intent.LoadedConfigHash != intent.ConfigHash || intent.LoadedFilesHash != filesHash {
 		if _, err := i.Commands.Run(ctx, nil, "systemctl", "restart", "--no-block", unit); err != nil {
 			return nil, err
 		}
@@ -295,7 +284,7 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 				}
 			}
 			if healthy {
-				intent.LoadedConfigHash = intent.ConfigHash
+				intent.LoadedConfigHash, intent.LoadedFilesHash = intent.ConfigHash, filesHash
 				return health, i.saveRecord(intent)
 			}
 		}
@@ -306,6 +295,37 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		}
 	}
 }
+
+const auditPolicyPath = "/var/lib/rancher/k3s/server/audit-policy.yaml"
+
+// startupFiles are the files k3s reads only when it starts. The binary and images have their own hashes.
+func (i Installer) startupFiles() []string {
+	if i.Options.Role == Worker {
+		return []string{ConfigPath, unitPath(Worker)}
+	}
+	return []string{ConfigPath, unitPath(Server), AdmissionConfigPath, auditPolicyPath}
+}
+
+func (i Installer) startupFilesHash() (string, error) {
+	sum := sha256.New()
+	for _, name := range i.startupFiles() {
+		data, err := os.ReadFile(i.Files.Path(name))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		fmt.Fprintf(sum, "%s %d %x\n", name, len(data), sha256.Sum256(data))
+	}
+	return hex.EncodeToString(sum.Sum(nil)), nil
+}
+
+func unitName(role Role) string {
+	if role == Worker {
+		return "k3s-agent"
+	}
+	return "k3s"
+}
+
+func unitPath(role Role) string { return "/etc/systemd/system/" + unitName(role) + ".service" }
 
 func (i Installer) saveRecord(record installation) error {
 	encoded, err := json.MarshalIndent(record, "", "  ")

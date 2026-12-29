@@ -69,13 +69,9 @@ func (m Manager) expireBrimbleMachines(ctx context.Context, applied *string) err
 	if !m.confirmationExpired() {
 		return nil
 	}
-	config, err := m.saved()
-	if err != nil || config == nil {
+	stripped, changed, err := m.networkWithoutBrimbleMachines()
+	if err != nil || !changed {
 		return err
-	}
-	stripped, changed := withoutBrimbleMachines(config)
-	if !changed {
-		return nil
 	}
 	m.logf("the cluster service has not confirmed the network for %s: removing access hubs and load balancer edges", BrimbleMachineGrace)
 	if err := m.Apply(ctx, stripped); err != nil {
@@ -85,6 +81,29 @@ func (m Manager) expireBrimbleMachines(ctx context.Context, applied *string) err
 		*applied = ""
 	}
 	return nil
+}
+
+// networkWithoutBrimbleMachines looks at the last applied network and at one that was only partly applied: wg0 may hold
+// the peers of either. The newer one is the base. It reports whether either still had hubs or edges.
+func (m Manager) networkWithoutBrimbleMachines() (*nodepb.NetworkConfig, bool, error) {
+	saved, err := m.saved()
+	if err != nil {
+		return nil, false, err
+	}
+	pending, err := m.pending()
+	if err != nil {
+		return nil, false, err
+	}
+	var stripped *nodepb.NetworkConfig
+	changed := false
+	for _, config := range []*nodepb.NetworkConfig{saved, pending} {
+		if config == nil {
+			continue
+		}
+		without, had := withoutBrimbleMachines(config)
+		stripped, changed = without, changed || had
+	}
+	return stripped, changed, nil
 }
 
 // withoutBrimbleMachines removes the access hubs and load balancer edges: peers whose every allowed address is in the

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -188,6 +189,10 @@ func (r Remover) unmount(ctx context.Context) error {
 	return nil
 }
 
+// ciliumPodInterface matches the names Cilium gives a pod's interface: lxc and part of a hash. LXC's own bridge is
+// lxcbr0, and it isn't ours.
+var ciliumPodInterface = regexp.MustCompile(`^lxc(_health|[0-9a-f]+)$`)
+
 // removeInterfaces deletes the network interfaces Cilium and WireGuard created.
 func (r Remover) removeInterfaces(ctx context.Context) error {
 	out, err := r.Commands.Run(ctx, nil, "ip", "-o", "link", "show")
@@ -199,8 +204,9 @@ func (r Remover) removeInterfaces(ctx context.Context) error {
 		if len(fields) < 2 {
 			continue
 		}
-		name, _, _ := strings.Cut(strings.TrimSuffix(fields[1], ":"), "@")
-		if name == nodenetwork.Interface || strings.HasPrefix(name, "cilium_") || strings.HasPrefix(name, "lxc") {
+		// Only one end of a pair has a peer after "@", so a bridge never does.
+		name, _, paired := strings.Cut(strings.TrimSuffix(fields[1], ":"), "@")
+		if name == nodenetwork.Interface || strings.HasPrefix(name, "cilium_") || paired && ciliumPodInterface.MatchString(name) {
 			r.run(ctx, "ip", "link", "delete", name)
 		}
 	}
