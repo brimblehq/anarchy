@@ -197,6 +197,8 @@ func resourceGroups(addon string) [][]string {
 	return [][]string{{"apiservices,clusterroles,clusterrolebindings"}, {"deployments,serviceaccounts,services,rolebindings", "-n", helmNamespace}}
 }
 
+var relayResources = []string{"get", "deployments,services,pods", "-n", helmNamespace, "-l", "k8s-app=hubble-relay", "-o", "json"}
+
 func (m Manager) removeOptional(ctx context.Context, p *nodepb.InstallPlan, addon string) error {
 	if addon == Relay {
 		manifest, err := optionalManifest(p, selection{}, addon, false)
@@ -213,7 +215,10 @@ func (m Manager) removeOptional(ctx context.Context, p *nodepb.InstallPlan, addo
 		if err = m.apply(ctx, manifest); err != nil {
 			return err
 		}
-		return m.wait(ctx, func() (bool, error) { return m.optionalGone(ctx, p.GetClusterId(), Relay) == nil, nil })
+		return m.wait(ctx, func() (bool, error) {
+			remaining, err := m.resourcesRemain(ctx, relayResources...)
+			return !remaining && err == nil, err
+		})
 	}
 	for _, group := range resourceGroups(addon) {
 		args := append([]string{"delete"}, group...)
@@ -226,7 +231,7 @@ func (m Manager) removeOptional(ctx context.Context, p *nodepb.InstallPlan, addo
 }
 func (m Manager) optionalGone(ctx context.Context, cluster, addon string) error {
 	if addon == Relay {
-		return m.requireEmpty(ctx, "get", "deployments,services,pods", "-n", helmNamespace, "-l", "k8s-app=hubble-relay", "-o", "json")
+		return m.requireEmpty(ctx, relayResources...)
 	}
 	for _, group := range resourceGroups(addon) {
 		args := append([]string{"get"}, group...)

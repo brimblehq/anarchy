@@ -108,20 +108,28 @@ func (m Manager) crdPresent(ctx context.Context, name string) (bool, error) {
 }
 
 func (m Manager) requireEmpty(ctx context.Context, args ...string) error {
+	remaining, err := m.resourcesRemain(ctx, args...)
+	if err != nil {
+		return err
+	}
+	if remaining {
+		return fmt.Errorf("add-on removal has not completed")
+	}
+	return nil
+}
+
+func (m Manager) resourcesRemain(ctx context.Context, args ...string) (bool, error) {
 	data, err := m.Kubectl.Run(ctx, nil, args...)
 	if err != nil {
-		return fmt.Errorf("could not verify add-on removal")
+		return false, fmt.Errorf("could not verify add-on removal")
 	}
 	var list struct {
 		Items *[]json.RawMessage `json:"items"`
 	}
 	if err := json.Unmarshal(data, &list); err != nil || list.Items == nil {
-		return fmt.Errorf("invalid add-on removal observation")
+		return false, fmt.Errorf("invalid add-on removal observation")
 	}
-	if len(*list.Items) != 0 {
-		return fmt.Errorf("add-on removal has not completed")
-	}
-	return nil
+	return len(*list.Items) != 0, nil
 }
 
 // ObserveRemoved confirms the add-on's charts, workloads and webhooks are gone.
