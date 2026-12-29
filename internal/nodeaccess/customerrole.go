@@ -51,20 +51,21 @@ func wideRules() []manifest {
 type protection int
 
 const (
-	unknown protection = iota // the API server did not answer
+	unknown protection = iota // the API server did not answer, or not in a way we understand
 	missing
 	enforced
 )
 
 // customerRules chooses the role, and reports whether it is the wide one. A role is shared by the whole cluster while
-// each control plane enforces its own rules, so one unprotected control plane is enough to stay narrow.
+// each control plane enforces its own rules, so one that is unprotected, or can't prove it is protected, makes the
+// role narrow again. An unreachable control plane looks the same as one that answers badly, so both count.
 func (w Worker) customerRules(ctx context.Context, enabled bool) ([]manifest, bool, error) {
 	if !enabled {
 		return narrowRules(), false, nil
 	}
 	raw, err := w.Kubectl.Run(ctx, nil, "get", "nodes", "-l", "node-role.kubernetes.io/control-plane", "-o", "json")
 	if err != nil {
-		return nil, false, fmt.Errorf("list control planes failed")
+		return nil, false, fmt.Errorf("list control planes: %w", err)
 	}
 	var nodes struct {
 		Items []struct {
@@ -74,13 +75,13 @@ func (w Worker) customerRules(ctx context.Context, enabled bool) ([]manifest, bo
 			}
 		}
 	}
-	if json.Unmarshal(raw, &nodes) != nil {
-		return nil, false, fmt.Errorf("decode control planes failed")
+	if json.Unmarshal(raw, &nodes) != nil || len(nodes.Items) == 0 {
+		if w.Logf != nil {
+			w.Logf("no control plane could be read from the node list: customers get the narrow role")
+		}
+		return narrowRules(), false, nil
 	}
 	result := enforced
-	if len(nodes.Items) == 0 {
-		result = unknown
-	}
 	for _, node := range nodes.Items {
 		state := unknown
 		for _, address := range node.Status.Addresses {
@@ -99,24 +100,10 @@ func (w Worker) customerRules(ctx context.Context, enabled bool) ([]manifest, bo
 			result = unknown
 		}
 	}
-	if result == enforced {
-		return wideRules(), true, nil
+	if result != enforced {
+		return narrowRules(), false, nil
 	}
-	// A control plane that is down serves nobody, so an outage must not take a customer's permissions away.
-	raw, err = w.Kubectl.Run(ctx, nil, "get", "clusterrole", customerRole, "--ignore-not-found", "-o", "json")
-	if err != nil {
-		return nil, false, fmt.Errorf("read the customer role failed")
-	}
-	var current struct {
-		Rules []struct{ APIGroups []string }
-	}
-	if len(strings.TrimSpace(string(raw))) != 0 && json.Unmarshal(raw, &current) != nil {
-		return nil, false, fmt.Errorf("decode the customer role failed")
-	}
-	if len(current.Rules) != 0 && len(current.Rules[0].APIGroups) == 1 && current.Rules[0].APIGroups[0] == "*" {
-		return wideRules(), true, nil
-	}
-	return narrowRules(), false, nil
+	return wideRules(), true, nil
 }
 
 // protection asks one control plane whether it refuses a customer two things: reading a platform Secret, which only

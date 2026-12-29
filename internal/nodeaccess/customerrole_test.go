@@ -16,7 +16,6 @@ import (
 type controlPlanes struct {
 	fakeKubectl
 	states map[string]string
-	role   string
 	probed []string
 }
 
@@ -31,8 +30,6 @@ func (k *controlPlanes) Run(ctx context.Context, input []byte, args ...string) (
 			}}})
 		}
 		return json.Marshal(manifest{"items": items})
-	case strings.HasPrefix(command, "get clusterrole "):
-		return []byte(k.role), nil
 	case strings.HasPrefix(command, "create -f -"):
 		for address, state := range k.states {
 			if !slices.Contains(args, "--server=https://"+address+":6443") {
@@ -59,26 +56,22 @@ func (k *controlPlanes) Run(ctx context.Context, input []byte, args ...string) (
 }
 
 func TestWideRoleNeedsEveryControlPlaneProtected(t *testing.T) {
-	const wide, narrow = `{"rules":[{"apiGroups":["*"]}]}`, `{"rules":[{"apiGroups":[""]}]}`
 	for name, c := range map[string]struct {
 		off    bool
 		states []string
-		role   string
 		want   bool
 	}{
 		"all protected":               {states: []string{"enforced", "enforced", "enforced"}, want: true},
-		"switched off":                {off: true, states: []string{"enforced"}, role: wide},
-		"one has no gate":             {states: []string{"enforced", "no gate", "enforced"}, role: wide},
-		"one has no file rules":       {states: []string{"enforced", "no rules"}, role: wide},
-		"one down, never wide":        {states: []string{"enforced", "down"}, role: narrow},
-		"one down, new cluster":       {states: []string{"enforced", "down"}},
-		"one down, already wide":      {states: []string{"enforced", "down"}, role: wide, want: true},
-		"one down and one unguarded":  {states: []string{"down", "no gate"}, role: wide},
-		"no control planes were seen": {role: narrow},
+		"switched off":                {off: true, states: []string{"enforced"}},
+		"one has no gate":             {states: []string{"enforced", "no gate", "enforced"}},
+		"one has no file rules":       {states: []string{"enforced", "no rules"}},
+		"one down":                    {states: []string{"enforced", "down"}},
+		"one down and one unguarded":  {states: []string{"down", "no gate"}},
+		"no control planes were seen": {},
 	} {
 		t.Run(name, func(t *testing.T) {
 			now := time.Unix(1700000000, 0)
-			k := &controlPlanes{states: map[string]string{}, role: c.role}
+			k := &controlPlanes{states: map[string]string{}}
 			for i, state := range c.states {
 				k.states[fmt.Sprintf("10.0.0.%d", i+1)] = state
 			}

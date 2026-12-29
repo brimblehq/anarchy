@@ -97,7 +97,7 @@ The added admission rules refuse: changing or deleting cluster objects that Brim
 
 ### When the wide role is given
 
-Heracle's `CLUSTER_CUSTOMER_OPERATORS_ENABLED` is on by default. While it is on, the caretaker asks every control plane, by its own address, two questions as a customer that does not exist: may I read a Secret in `kube-system`, and may I take over a `k8s.io` API group (a dry run). Only when all of them refuse both does it write the wide role. One that answers without refusing means the narrow role. One that is down leaves the role as it is. The report tells heracle which role is in place.
+Heracle's `CLUSTER_CUSTOMER_OPERATORS_ENABLED` is on by default. While it is on, the caretaker asks every control plane, by its own address, two questions as a customer that does not exist: may I read a Secret in `kube-system`, and may I take over a `k8s.io` API group (a dry run). Only when all of them refuse both does it write the wide role. Anything else means the narrow role, also on a cluster that already had the wide one: a control plane that does not refuse, is down, or gives an answer the caretaker does not understand. The wide role comes back by itself once every control plane passes again. The report tells heracle which role is in place.
 
 - New managed clusters on Kubernetes 1.36 or later get the gate even while the switch is off. Existing ones get it at their next Kubernetes upgrade, because it needs an API server restart. Bring-your-own clusters never do.
 - Turning the switch off stops new grants. It does not remove operators already installed or the roles they hold, so keep the gate on any cluster that ever had the wide role, and do not add control planes to it with an older CLI.
