@@ -372,7 +372,10 @@ func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryR
 			report.Status = "failed"
 		}
 		journal.Status = report.Status
-		_ = e.Disk.Save(journal)
+		if err := e.Disk.Save(journal); err != nil {
+			report.Status = "uncertain"
+			report.ErrorCode = "result-not-durable"
+		}
 		return report
 	}
 	data, err := json.Marshal(facts)
