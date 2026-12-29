@@ -16,6 +16,12 @@ const StateDir = "/var/lib/rancher/brimble/recovery"
 const HoldPath = StateDir + "/hold.json"
 const K3sBlock = StateDir + "/k3s.block"
 
+// The journal holds a task's facts and the task's own fields, so it needs more room than the facts alone.
+const (
+	maxFactsBytes   = 256 << 10
+	maxJournalBytes = maxFactsBytes + 64<<10
+)
+
 var operationID = regexp.MustCompile(`^[a-f0-9]{24}$`)
 var digestID = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
@@ -115,7 +121,7 @@ func (d Disk) Load() (*Journal, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() > 256<<10 {
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() > maxJournalBytes {
 		return nil, errors.New("unsafe recovery journal")
 	}
 	if d.Root == "" && (!secureOwner(info) || info.Mode().Perm()&0077 != 0) {
@@ -135,6 +141,10 @@ func (d Disk) Save(j *Journal) error {
 	b, err := json.Marshal(j)
 	if err != nil {
 		return err
+	}
+	// Load refuses a larger file, so keep the last good copy instead of replacing it with one nobody can read.
+	if len(b) > maxJournalBytes {
+		return fmt.Errorf("recovery journal exceeds %d bytes", maxJournalBytes)
 	}
 	return d.Write(StateDir+"/journal.json", b)
 }

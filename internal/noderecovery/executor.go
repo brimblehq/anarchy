@@ -376,7 +376,7 @@ func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryR
 		return report
 	}
 	data, err := json.Marshal(facts)
-	if err != nil || len(data) > 256<<10 {
+	if err != nil || len(data) > maxFactsBytes {
 		report.ErrorCode = "evidence-limit"
 		return report
 	}
