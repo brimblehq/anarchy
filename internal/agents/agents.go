@@ -102,7 +102,9 @@ type Agent struct {
 	serversKey string
 	entry      func(Options) serverEntry
 	path       func(Env) string
-	detect     func(Env) bool
+	// projectPath is the config file inside a project; empty when the agent has none.
+	projectPath string
+	detect      func(Env) bool
 
 	NextOAuth string
 	NextKey   string
@@ -110,6 +112,8 @@ type Agent struct {
 }
 
 func (a Agent) IsManual() bool { return a.kind == kindManual }
+
+func (a Agent) Installed(env Env) bool { return a.detect(env) }
 
 func (a Agent) Next(opts Options) string {
 	if opts.APIKey != "" || !a.OAuth {
@@ -174,17 +178,20 @@ func All() []Agent {
 	return []Agent{
 		{
 			ID: "claude-code", Name: "Claude Code", Aliases: []string{"claude"}, OAuth: true,
-			kind:      kindClaude,
-			path:      func(e Env) string { return filepath.Join(e.Home, ".claude.json") },
-			detect:    func(e Env) bool { return claudeBinary(e) != "" },
-			NextOAuth: "In Claude Code, run /mcp, choose brimble and sign in",
-			NextKey:   "Start a new Claude Code session to use it",
+			kind: kindClaude, serversKey: "mcpServers",
+			entry:       func(o Options) serverEntry { return withHeaders(serverEntry{Type: "http", URL: o.URL}, o) },
+			projectPath: ".mcp.json",
+			path:        func(e Env) string { return filepath.Join(e.Home, ".claude.json") },
+			detect:      func(e Env) bool { return claudeBinary(e) != "" },
+			NextOAuth:   "In Claude Code, run /mcp, choose brimble and sign in",
+			NextKey:     "Start a new Claude Code session to use it",
 		},
 		{
 			ID: "cursor", Name: "Cursor", OAuth: true,
 			kind: kindJSON, serversKey: "mcpServers",
-			entry: func(o Options) serverEntry { return withHeaders(serverEntry{URL: o.URL}, o) },
-			path:  func(e Env) string { return filepath.Join(e.Home, ".cursor", "mcp.json") },
+			entry:       func(o Options) serverEntry { return withHeaders(serverEntry{URL: o.URL}, o) },
+			path:        func(e Env) string { return filepath.Join(e.Home, ".cursor", "mcp.json") },
+			projectPath: filepath.Join(".cursor", "mcp.json"),
 			detect: func(e Env) bool {
 				return exists(filepath.Join(e.Home, ".cursor")) || onPath(e, "cursor") || macApp(e, "Cursor")
 			},
@@ -197,7 +204,8 @@ func All() []Agent {
 			entry: func(o Options) serverEntry {
 				return withHeaders(serverEntry{Type: "http", URL: o.URL}, o)
 			},
-			path: func(e Env) string { return filepath.Join(codeUserDir(e), "mcp.json") },
+			path:        func(e Env) string { return filepath.Join(codeUserDir(e), "mcp.json") },
+			projectPath: filepath.Join(".vscode", "mcp.json"),
 			detect: func(e Env) bool {
 				return exists(codeUserDir(e)) || onPath(e, "code") || macApp(e, "Visual Studio Code")
 			},
@@ -217,11 +225,12 @@ func All() []Agent {
 		},
 		{
 			ID: "codex", Name: "Codex", Aliases: []string{"codex-cli"}, OAuth: true,
-			kind:      kindCodex,
-			path:      func(e Env) string { return filepath.Join(e.CodexHome, "config.toml") },
-			detect:    func(e Env) bool { return onPath(e, "codex") || exists(e.CodexHome) },
-			NextOAuth: "Run `codex mcp login brimble` to sign in",
-			NextKey:   "Start a new Codex session to use it",
+			kind:        kindCodex,
+			path:        func(e Env) string { return filepath.Join(e.CodexHome, "config.toml") },
+			projectPath: filepath.Join(".codex", "config.toml"),
+			detect:      func(e Env) bool { return onPath(e, "codex") || exists(e.CodexHome) },
+			NextOAuth:   "Run `codex mcp login brimble` to sign in",
+			NextKey:     "Start a new Codex session to use it",
 		},
 		{
 			ID: "gemini", Name: "Gemini CLI", Aliases: []string{"gemini-cli"}, OAuth: true,
@@ -331,7 +340,7 @@ func IDs() []string {
 }
 
 func (a Agent) Status(env Env) (Status, error) {
-	st := Status{Installed: a.detect(env), Path: a.ConfigPath(env)}
+	st := Status{Installed: a.Installed(env), Path: a.ConfigPath(env)}
 	switch a.kind {
 	case kindJSON:
 		entry, err := a.jsonServer(env).read()
