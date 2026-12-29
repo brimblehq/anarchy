@@ -118,29 +118,26 @@ func (m Manager) privateKey() (*ecdh.PrivateKey, error) {
 	return private, nil
 }
 
-// Sync fetches the network once and applies it when it changed. When the cluster service can't be reached, access
-// hubs and load balancer edges are taken off wg0 once BrimbleMachineGrace has passed since it last confirmed the
-// network, so a revocation the node never heard of still ends.
+// Sync fetches the network once and applies it when it changed. When that fails at any step, access hubs and load
+// balancer edges are taken off wg0 once BrimbleMachineGrace has passed since the node last matched the network, so a
+// revocation the node never heard of, or could not apply, still ends.
 func (m Manager) Sync(ctx context.Context, applied *string) error {
 	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	config, err := m.Agent.GetNetwork(callCtx, &nodepb.GetNetworkRequest{Capabilities: Capabilities})
 	cancel()
 	if err != nil {
-		if expireErr := m.expireBrimbleMachines(ctx, applied); expireErr != nil {
-			return errors.Join(err, expireErr)
-		}
-		return err
+		return errors.Join(err, m.expireBrimbleMachines(ctx, applied))
 	}
 	fingerprint, err := fingerprintOf(config)
 	if err != nil {
-		return err
+		return errors.Join(err, m.expireBrimbleMachines(ctx, applied))
 	}
 	if applied != nil && *applied == fingerprint {
 		m.confirm()
 		return nil
 	}
 	if err := m.Apply(ctx, config); err != nil {
-		return err
+		return errors.Join(err, m.expireBrimbleMachines(ctx, applied))
 	}
 	if applied != nil {
 		*applied = fingerprint
