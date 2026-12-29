@@ -33,7 +33,7 @@ func TestJournalStartsEmptyAndRoundTrips(t *testing.T) {
 func TestJournalRefusesDamagedOrOversizedFiles(t *testing.T) {
 	for name, content := range map[string][]byte{
 		"not json":  []byte("{"),
-		"oversized": []byte(`{"machine":"` + strings.Repeat("x", 300<<10) + `"}`),
+		"oversized": []byte(`{"machine":"` + strings.Repeat("x", maxJournalBytes) + `"}`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			disk := Disk{Root: t.TempDir()}
