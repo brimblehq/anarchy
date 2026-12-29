@@ -22,7 +22,7 @@ jobs:
             local: proto/node.proto
             repository: brimblehq/heracle
             peer: proto/node.proto
-            ref: ${{ vars.PROTO_NODE_PEER_REF || 'feat/node-token-swap' }}
+            ref: ${{ vars.PROTO_NODE_PEER_REF || 'integration/kubernetes-beta' }}
     steps:
       - name: Check companion repository access
         env:
