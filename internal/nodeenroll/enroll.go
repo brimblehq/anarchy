@@ -106,6 +106,39 @@ func ReplaceToken(path, token string) error {
 	return writeToken(path, token, func(temp string) error { return os.Rename(temp, path) })
 }
 
+// rolePath is where the role given at enrollment is kept: next to the machine token.
+func rolePath(tokenPath string) string { return tokenPath + ".role" }
+
+// SaveRole keeps the role the cluster service gave this machine, so a later run without --role still knows it.
+func SaveRole(tokenPath, role string) error {
+	if !validRole(role) {
+		return fmt.Errorf("refusing to save an invalid machine role %q", role)
+	}
+	path := rolePath(tokenPath)
+	if err := writePrivate(path, role, func(temp string) error { return os.Rename(temp, path) }); err != nil {
+		return fmt.Errorf("save the machine role: %w", err)
+	}
+	return nil
+}
+
+// SavedRole reads the role SaveRole kept; "" for a machine enrolled before the role was kept.
+func SavedRole(tokenPath string) (string, error) {
+	data, err := os.ReadFile(rolePath(tokenPath))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the machine role: %w", err)
+	}
+	role := strings.TrimSpace(string(data))
+	if !validRole(role) {
+		return "", fmt.Errorf("%s does not hold a valid machine role", rolePath(tokenPath))
+	}
+	return role, nil
+}
+
+func validRole(role string) bool { return role == "server" || role == "worker" }
+
 func writeToken(path, token string, place func(temp string) error) error {
 	if !validToken(token) {
 		return errors.New("refusing to save an invalid machine token")

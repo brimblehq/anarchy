@@ -299,10 +299,17 @@ func enrollIfNeeded(
 ) (string, error) {
 	// An enrolled machine never reads the join token: its file is deleted after enrollment, so a restart must not need it.
 	if _, err := os.Lstat(tokenFile); !errors.Is(err, os.ErrNotExist) {
-		if role == "" {
-			return "", fmt.Errorf("--role is required once the machine is enrolled")
+		if role != "" {
+			return role, nil
 		}
-		return role, nil
+		saved, err := nodeenroll.SavedRole(tokenFile)
+		if err != nil {
+			return "", err
+		}
+		if saved == "" {
+			return "", fmt.Errorf("--role is required: this machine was enrolled before its role was saved")
+		}
+		return saved, nil
 	}
 	joinToken, err := nodeenroll.JoinToken(joinTokenFile, os.Getenv)
 	if err != nil {
@@ -343,6 +350,10 @@ func enrollIfNeeded(
 	}
 	if role != "" && enrolled.GetRole() != role {
 		return "", fmt.Errorf("the join token is for a %s, not a %s: use the install command for this machine's role", enrolled.GetRole(), role)
+	}
+	// The role goes first: once the token exists, the machine counts as enrolled and never asks for its role again.
+	if err := nodeenroll.SaveRole(tokenFile, enrolled.GetRole()); err != nil {
+		return "", err
 	}
 	if err := nodeenroll.SaveToken(tokenFile, enrolled.GetMachineToken()); err != nil {
 		return "", err

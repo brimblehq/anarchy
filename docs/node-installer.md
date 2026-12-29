@@ -76,10 +76,10 @@ A bring-your-own machine has no machine token at first. The install command from
 1. creates the WireGuard key and finds the endpoint;
 2. calls `NodeAgent/Enroll` with the join token, its hostname, key and endpoint, retrying while the service is unavailable;
 3. checks the role it was given matches `--role` (which may be left out: the join token decides it);
-4. saves the machine token to `--token-file` (0600, written to a temporary file and linked into place, never replacing an existing file);
+4. saves its role next to the token file (`<token-file>.role`), then the machine token to `--token-file` (0600, written to a temporary file and linked into place, never replacing an existing file);
 5. reconnects with the machine token and installs as usual.
 
-When the token file already exists, the join token is ignored, so rerunning the command is safe. An enrollment retried after a lost reply gets the same node and a new token. A refused join token, a full role and a cluster that is no longer being created stop the command with a clear message. Join tokens are refused without `--bring-your-own`.
+When the token file already exists, the join token is ignored, so rerunning the command is safe. Without `--role`, the saved role is used; a machine enrolled by an older CLI has none and still needs `--role`. An enrollment retried after a lost reply gets the same node and a new token. A refused join token, a full role and a cluster that is no longer being created stop the command with a clear message. Join tokens are refused without `--bring-your-own`.
 
 ## Replacing the first-boot token (managed machines)
 
