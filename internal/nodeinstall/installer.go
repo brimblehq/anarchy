@@ -41,6 +41,8 @@ type Installer struct {
 	// phases this agent listed.
 	AgentVersion string
 	Capabilities []string
+	// GateServing waits until the deny gate answers with this certificate; nil asks the gate on this machine.
+	GateServing func(ctx context.Context, certificate []byte) error
 }
 
 // PeerReporter is the WireGuard network (nodenetwork.Manager implements it).
@@ -53,6 +55,8 @@ type installation struct {
 	AppEgress bool `json:"appEgress,omitempty"`
 	// Gate is set where the deny gate is installed. Nodes installed before it existed get it at their next upgrade.
 	Gate bool `json:"gate,omitempty"`
+	// GatePending is set before the gate's files change, until the gate and k3s have both been restarted with them.
+	GatePending bool `json:"gatePending,omitempty"`
 	InstallRecord
 	ConfigHash  string `json:"configHash"`
 	BinaryHash  string `json:"binaryHash"`
@@ -97,7 +101,7 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 	if old, err := os.ReadFile(i.Files.Path(IntentPath)); err == nil {
 		var existing installation
 		decodeErr := json.Unmarshal(old, &existing)
-		intent.Gate = existing.Gate
+		intent.Gate, intent.GatePending = existing.Gate, existing.GatePending
 		if decodeErr != nil || existing != intent {
 			return nil, fmt.Errorf("UNIMPLEMENTED: changing an installed node's identity, version or configuration requires a lifecycle operation")
 		}
@@ -120,8 +124,7 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	encoded, _ := json.MarshalIndent(intent, "", "  ")
-	if _, err := i.Files.Write(IntentPath, encoded, 0o600); err != nil {
+	if err := i.saveRecord(intent); err != nil {
 		return nil, err
 	}
 	cache := func(a *nodepb.Artifact) string {
@@ -207,16 +210,10 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		changed = changed || admissionChanged
 	}
 	if intent.Gate {
-		service, server, err := i.installGate()
-		if err != nil {
+		if err := i.updateGate(ctx, &intent); err != nil {
 			return nil, err
 		}
-		if service {
-			if err := i.restartGate(ctx); err != nil {
-				return nil, err
-			}
-		}
-		changed = changed || server
+		changed = changed || intent.GatePending
 	}
 	configChanged, err := i.Files.Write(ConfigPath, config, 0o600)
 	if err != nil {
@@ -275,6 +272,9 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 			return nil, err
 		}
 	}
+	if err := i.gateDone(&intent); err != nil {
+		return nil, err
+	}
 	poll := i.Poll
 	if poll <= 0 {
 		poll = 5 * time.Second
@@ -298,6 +298,15 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		case <-time.After(poll):
 		}
 	}
+}
+
+func (i Installer) saveRecord(record installation) error {
+	encoded, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = i.Files.Write(IntentPath, encoded, 0o600)
+	return err
 }
 
 func (i Installer) installEtcd(path string) error {

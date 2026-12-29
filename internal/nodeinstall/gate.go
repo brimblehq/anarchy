@@ -1,6 +1,7 @@
 package nodeinstall
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,47 +22,91 @@ func (i Installer) wantsGate(plan *nodepb.InstallPlan) bool {
 	return i.Options.Role == Server && supported && !plan.GetBringYourOwn()
 }
 
-// installGate writes the gate's files, the API server flag last. It reports whether the gate service and whether k3s
-// need a restart to pick them up; the authorization rules themselves are reloaded by the API server.
-func (i Installer) installGate() (service, server bool, err error) {
+// gateFile is one file of the gate. A change to it needs a restart of the gate and k3s, unless reloaded says that the
+// API server or systemd picks it up without one.
+type gateFile struct {
+	path     string
+	data     []byte
+	mode     os.FileMode
+	reloaded bool
+}
+
+// gateFiles are the files of the gate, the API server flag last. An installed certificate is kept while it is valid.
+func (i Installer) gateFiles() ([]gateFile, error) {
 	certificate, certErr := os.ReadFile(i.Files.Path(nodegate.CertificatePath))
 	key, keyErr := os.ReadFile(i.Files.Path(nodegate.KeyPath))
 	if certErr != nil || keyErr != nil || !nodegate.CertificateValid(certificate, key, time.Now()) {
+		var err error
 		if certificate, key, err = nodegate.NewCertificate(time.Now()); err != nil {
-			return false, false, err
+			return nil, err
 		}
 	}
-	for _, file := range []struct {
-		path            string
-		data            []byte
-		mode            os.FileMode
-		service, server bool
-	}{
-		{nodegate.KeyPath, key, 0o600, true, true},
-		{nodegate.CertificatePath, certificate, 0o600, true, true},
-		{nodegate.WebhookPath, nodegate.Webhook(), 0o600, false, true},
-		{nodegate.AuthorizationPath, nodegate.Authorization(), 0o600, false, false},
-		{nodegate.UnitPath, nodegate.Unit(), 0o644, true, false},
-		{nodegate.ServerUnitPath, nodegate.ServerUnit(), 0o644, false, false},
-		{nodegate.ServerConfigPath, nodegate.ServerConfig(), 0o600, false, true},
-	} {
-		changed, err := i.Files.Write(file.path, file.data, file.mode)
-		if err != nil {
-			return false, false, err
-		}
-		service = service || changed && file.service
-		server = server || changed && file.server
-	}
-	return service, server, nil
+	return []gateFile{
+		{path: nodegate.KeyPath, data: key, mode: 0o600},
+		{path: nodegate.CertificatePath, data: certificate, mode: 0o600},
+		{path: nodegate.WebhookPath, data: nodegate.Webhook(), mode: 0o600},
+		{path: nodegate.AuthorizationPath, data: nodegate.Authorization(), mode: 0o600, reloaded: true},
+		{path: nodegate.UnitPath, data: nodegate.Unit(), mode: 0o644},
+		{path: nodegate.ServerUnitPath, data: nodegate.ServerUnit(), mode: 0o644, reloaded: true},
+		{path: nodegate.ServerConfigPath, data: nodegate.ServerConfig(), mode: 0o600},
+	}, nil
 }
 
-// restartGate loads the unit and starts it before k3s asks for it.
-func (i Installer) restartGate(ctx context.Context) error {
+func (i Installer) writeGateFiles(files []gateFile) error {
+	for _, file := range files {
+		if _, err := i.Files.Write(file.path, file.data, file.mode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// updateGate writes the gate's files and has the gate run with them before k3s asks for it. It records the restart
+// before it changes a file: if it fails or stops anywhere after that, the files already match on the next run and
+// only the record still says that a restart is due. The caller restarts k3s and then calls gateDone.
+func (i Installer) updateGate(ctx context.Context, record *installation) error {
+	files, err := i.gateFiles()
+	if err != nil {
+		return err
+	}
+	var certificate []byte
+	due := record.GatePending
+	for _, file := range files {
+		if file.path == nodegate.CertificatePath {
+			certificate = file.data
+		}
+		current, err := os.ReadFile(i.Files.Path(file.path))
+		due = due || !file.reloaded && (err != nil || !bytes.Equal(current, file.data))
+	}
+	if due && !record.GatePending {
+		record.GatePending = true
+		if err := i.saveRecord(*record); err != nil {
+			return err
+		}
+	}
+	if err := i.writeGateFiles(files); err != nil || !due {
+		return err
+	}
 	if _, err := i.Commands.Run(ctx, nil, "systemctl", "daemon-reload"); err != nil {
 		return err
 	}
-	_, err := i.Commands.Run(ctx, nil, "systemctl", "restart", "brimble-gate")
-	return err
+	if _, err := i.Commands.Run(ctx, nil, "systemctl", "restart", "brimble-gate"); err != nil {
+		return err
+	}
+	serving := i.GateServing
+	if serving == nil {
+		serving = nodegate.WaitServing
+	}
+	return serving(ctx, certificate)
+}
+
+// gateDone records that the gate and k3s were both restarted with the gate's current files.
+func (i Installer) gateDone(record *installation) error {
+	if !record.GatePending {
+		return nil
+	}
+	record.GatePending = false
+	return i.saveRecord(*record)
 }
 
 // RefreshRules brings an installed control plane's rule files up to this agent's version. The API server reloads them

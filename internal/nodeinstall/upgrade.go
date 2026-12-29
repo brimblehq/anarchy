@@ -77,8 +77,7 @@ func (i Installer) Upgrade(ctx context.Context, plan *nodepb.InstallPlan) error 
 	}
 	// The record moves first, so a restart part way through still knows which release the node is going to.
 	if next != installed {
-		encoded, _ := json.MarshalIndent(next, "", "  ")
-		if _, err := i.Files.Write(IntentPath, encoded, 0o600); err != nil {
+		if err := i.saveRecord(next); err != nil {
 			return err
 		}
 	}
@@ -98,24 +97,21 @@ func (i Installer) Upgrade(ctx context.Context, plan *nodepb.InstallPlan) error 
 		if _, err := i.installAdmission(plan); err != nil {
 			return err
 		}
-		service, _, err := i.installGate()
-		if err != nil {
+		if err := i.updateGate(ctx, &next); err != nil {
 			return err
-		}
-		if service {
-			if err := i.restartGate(ctx); err != nil {
-				return err
-			}
 		}
 	}
 	unit := "k3s"
 	if i.Options.Role == Worker {
 		unit = "k3s-agent"
 	}
-	if i.runningVersion(ctx) != plan.GetK3SVersion() {
+	if next.GatePending || i.runningVersion(ctx) != plan.GetK3SVersion() {
 		if _, err := i.Commands.Run(ctx, nil, "systemctl", "restart", "--no-block", unit); err != nil {
 			return err
 		}
+	}
+	if err := i.gateDone(&next); err != nil {
+		return err
 	}
 	poll := i.Poll
 	if poll <= 0 {
