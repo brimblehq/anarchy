@@ -149,7 +149,8 @@ Usually you just commit the file and push; plan is for checking a change
 first. If you apply from here, commit the same file so the next push keeps it.
 
 With --environment, the file is applied into an environment that needs no
-existing project: every service in it must set an image.`,
+existing project: every new service in it must set a repo
+or an image.`,
 		Example: `  brimble config plan
   brimble config plan my-api -f apps/api/brimble.toml
   brimble config plan -f brimble.toml --environment production`,

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -70,6 +71,7 @@ Quick start:
   brimble link                  Connect this directory to a project
   brimble deploy                Deploy and follow the build
   brimble logs                  Stream live application logs
+  brimble init                  Teach coding agents to deploy this project
 
 Inside a linked directory, commands default to the linked project, so
 "brimble env list" or "brimble status" need no arguments.`,
@@ -106,13 +108,13 @@ Inside a linked directory, commands default to the linked project, so
 
 	add(groupStart,
 		newLoginCmd(), newLogoutCmd(), newWhoamiCmd(),
-		newLinkCmd(), newUnlinkCmd(), newMCPCmd(),
+		newLinkCmd(), newUnlinkCmd(), newInitCmd(), newMCPCmd(),
 	)
 	add(groupDeploy,
 		newDeployCmd(), newStatusCmd(), newOpenCmd(), newLogCmd(), newSSHCmd(),
 	)
 	add(groupManage,
-		newProjectCmd(), newDatabaseCmd(), newClusterCmd(), newConfigCmd(), newEnvCmd(), newDomainCmd(), newEnvironmentCmd(),
+		newProjectCmd(), newDatabaseCmd(), newVolumeCmd(), newClusterCmd(), newConfigCmd(), newEnvCmd(), newDomainCmd(), newEnvironmentCmd(),
 		newTeamCmd(), newMetaCmd(), newAuthCmd(), newUpgradeCmd(), newCICmd(), newNodeCmd(),
 	)
 	root.SetHelpCommandGroupID(groupManage)
@@ -131,7 +133,7 @@ func isLocalCommand(cmd *cobra.Command) bool {
 	switch {
 	case parent == "auth" && (name == "login" || name == "logout"):
 		return true
-	case parent == "brimble" && (name == "login" || name == "logout" || name == "unlink" || name == "mcp" || name == "upgrade"):
+	case parent == "brimble" && (name == "login" || name == "logout" || name == "unlink" || name == "init" || name == "mcp" || name == "upgrade"):
 		return true
 	case parent == "mcp":
 		return true
@@ -251,6 +253,9 @@ func exitWithError(err error) {
 	ui.Fail(friendlyError(err))
 }
 
+// apiKeyPermissionMarker is how Core starts the message when the key, not the team role, is what lacks a permission.
+const apiKeyPermissionMarker = "API key lacks required permission"
+
 // friendlyError adds a next step to errors users can act on.
 func friendlyError(err error) error {
 	var apiErr *client.APIError
@@ -259,6 +264,9 @@ func friendlyError(err error) error {
 		case http.StatusUnauthorized:
 			return fmt.Errorf("%w\n  Your API key is invalid or expired — run `brimble login` to use a new one", err)
 		case http.StatusForbidden:
+			if strings.Contains(apiErr.Message, apiKeyPermissionMarker) {
+				return fmt.Errorf("%w\n  An API key keeps the permissions it was created with. Create one that includes this permission, then run `brimble login`", err)
+			}
 			return fmt.Errorf("%w\n  Your API key or team role lacks permission for this action", err)
 		}
 	}
