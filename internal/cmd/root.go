@@ -69,6 +69,7 @@ Quick start:
   brimble link                  Connect this directory to a project
   brimble deploy                Deploy and follow the build
   brimble logs                  Stream live application logs
+  brimble init                  Teach coding agents to deploy this project
 
 Inside a linked directory, commands default to the linked project, so
 "brimble env list" or "brimble status" need no arguments.`,
@@ -105,7 +106,7 @@ Inside a linked directory, commands default to the linked project, so
 
 	add(groupStart,
 		newLoginCmd(), newLogoutCmd(), newWhoamiCmd(),
-		newLinkCmd(), newUnlinkCmd(), newMCPCmd(),
+		newLinkCmd(), newUnlinkCmd(), newInitCmd(), newMCPCmd(),
 	)
 	add(groupDeploy,
 		newDeployCmd(), newStatusCmd(), newOpenCmd(), newLogCmd(), newSSHCmd(),
@@ -130,7 +131,7 @@ func isLocalCommand(cmd *cobra.Command) bool {
 	switch {
 	case parent == "auth" && (name == "login" || name == "logout"):
 		return true
-	case parent == "brimble" && (name == "login" || name == "logout" || name == "unlink" || name == "mcp" || name == "upgrade"):
+	case parent == "brimble" && (name == "login" || name == "logout" || name == "unlink" || name == "init" || name == "mcp" || name == "upgrade"):
 		return true
 	case parent == "mcp":
 		return true
