@@ -36,6 +36,8 @@ type Executor struct {
 	Identity          *age.X25519Identity
 	MachineID, BootID string
 	Now               func() time.Time
+	// lock takes the execution lock; nil uses lockFile.
+	lock func(path string) (func(), error)
 }
 type Facts struct {
 	StorageStaged       bool       `json:"storageStaged,omitempty"`
@@ -128,7 +130,11 @@ func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryR
 		report.ErrorCode = "unsafe-state"
 		return report
 	}
-	unlock, err := lockFile(e.Disk.Path(StateDir + "/execution.lock"))
+	lock := e.lock
+	if lock == nil {
+		lock = lockFile
+	}
+	unlock, err := lock(e.Disk.Path(StateDir + "/execution.lock"))
 	if err != nil {
 		report.ErrorCode = "busy"
 		return report
