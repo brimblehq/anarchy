@@ -98,11 +98,10 @@ type Agent struct {
 	Aliases []string
 	OAuth   bool
 
-	kind       kind
-	serversKey string
-	entry      func(Options) serverEntry
-	path       func(Env) string
-	// projectPath is the config file inside a project; empty when the agent has none.
+	kind        kind
+	serversKey  string
+	entry       func(Options) serverEntry
+	path        func(Env) string
 	projectPath string
 	detect      func(Env) bool
 

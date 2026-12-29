@@ -22,7 +22,6 @@ const (
 //go:embed instructions.md
 var instructions string
 
-// SupportsProject reports whether the agent reads an MCP config from the project folder.
 func (a Agent) SupportsProject() bool { return a.projectPath != "" }
 
 func ProjectIDs() []string {
@@ -35,8 +34,6 @@ func ProjectIDs() []string {
 	return out
 }
 
-// ConnectProject adds Brimble to the agent's config inside root. These files
-// are meant to be committed, so they never carry an API key.
 func (a Agent) ConnectProject(root, teamID string) (Result, error) {
 	opts := Options{URL: DefaultURL, TeamID: teamID}
 	path := filepath.Join(root, a.projectPath)
@@ -49,8 +46,6 @@ func (a Agent) ConnectProject(root, teamID string) (Result, error) {
 	return Result{Changed: changed, Path: path}, err
 }
 
-// WriteInstructions puts the Brimble section in AGENTS.md and makes sure
-// Claude Code, which ignores AGENTS.md when a CLAUDE.md exists, sees it too.
 func WriteInstructions(root string) ([]Result, error) {
 	agentsMD, err := writeSection(filepath.Join(root, AgentsFile))
 	if err != nil {
@@ -83,7 +78,6 @@ func sameFile(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }
 
-// writeSection replaces the marked Brimble section, or appends it, and leaves the rest of the file alone.
 func writeSection(path string) (Result, error) {
 	b, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
