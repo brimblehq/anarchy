@@ -2,7 +2,9 @@ package nodeinstall
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
 )
@@ -11,6 +13,37 @@ import (
 // an app removes its policies; disabling the cluster datapath needs a migration.
 const AppEgressMarker = "/var/lib/brimble/cluster-egress/application-egress-enabled"
 const EgressHostRoutingMarker = "/var/lib/brimble/cluster-egress/host-routing-enabled"
+
+// ciliumManifest is this node's Cilium manifest with the egress features that were turned on for the cluster. Every
+// writer of that file must use it, or fixed outgoing IPs would stop working.
+func (i Installer) ciliumManifest(plan *nodepb.InstallPlan, chart []byte) ([]byte, error) {
+	marked, err := i.optedIn(AppEgressMarker)
+	if err != nil {
+		return nil, err
+	}
+	manifest, err := CiliumEgressManifest(plan, chart, i.AppEgress || marked)
+	if err != nil {
+		return nil, err
+	}
+	if marked, err = i.optedIn(EgressHostRoutingMarker); err != nil || !marked {
+		return manifest, err
+	}
+	return CiliumHostRoutingManifest(manifest)
+}
+
+func (i Installer) optedIn(marker string) (bool, error) {
+	data, err := os.ReadFile(i.Files.Path(marker))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if string(data) != "enabled\n" {
+		return false, fmt.Errorf("invalid saved egress setting in %s", marker)
+	}
+	return true, nil
+}
 
 // CiliumEgressManifest changes only explicitly selected application-egress
 // clusters. The false path returns the baseline manifest byte for byte.

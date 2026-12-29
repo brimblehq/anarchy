@@ -166,29 +166,9 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		if err := checkChart(chart, "cilium", plan.GetCiliumVersion()); err != nil {
 			return nil, err
 		}
-		enabled := i.AppEgress
-		if marker, markerErr := os.ReadFile(i.Files.Path(AppEgressMarker)); markerErr == nil {
-			if string(marker) != "enabled\n" {
-				return nil, fmt.Errorf("invalid persisted application egress opt-in")
-			}
-			enabled = true
-		} else if !errors.Is(markerErr, os.ErrNotExist) {
-			return nil, markerErr
-		}
-		cilium, err = CiliumEgressManifest(plan, chart, enabled)
+		cilium, err = i.ciliumManifest(plan, chart)
 		if err != nil {
 			return nil, err
-		}
-		if marker, markerErr := os.ReadFile(i.Files.Path(EgressHostRoutingMarker)); markerErr == nil {
-			if string(marker) != "enabled\n" {
-				return nil, fmt.Errorf("invalid persisted egress host-routing opt-in")
-			}
-			cilium, err = CiliumHostRoutingManifest(cilium)
-			if err != nil {
-				return nil, err
-			}
-		} else if !errors.Is(markerErr, os.ErrNotExist) {
-			return nil, markerErr
 		}
 	}
 	if err := ctx.Err(); err != nil {
