@@ -50,7 +50,6 @@ var paths = []string{
 	"/run/k3s",
 	"/var/run/cilium",
 	"/etc/cni/net.d/05-cilium.conflist",
-	"/etc/brimble", // machine and join tokens, WireGuard keys
 	"/etc/brimble-telemetry",
 	"/etc/systemd/system/brimble-node.service",
 	"/etc/systemd/system/k3s.service",
@@ -59,7 +58,13 @@ var paths = []string{
 	"/etc/systemd/system/brimble-lb-envoy.service",
 }
 
-const cliPath = "/usr/local/bin/brimble"
+// identityPath holds the machine and join tokens, the WireGuard keys and the note that the server was removed. It goes
+// after dataPath: a server that still holds an old cluster's data must not look like a new one.
+const (
+	dataPath     = "/var/lib/rancher"
+	identityPath = "/etc/brimble"
+	cliPath      = "/usr/local/bin/brimble"
+)
 
 // mountRoots are where Kubernetes mounts pod volumes and container filesystems.
 var mountRoots = []string{"/run/k3s", "/var/lib/kubelet", "/var/lib/rancher/k3s", "/run/netns/cni-"}
@@ -82,11 +87,19 @@ func (r Remover) Uninstall(ctx context.Context) error {
 	for _, tool := range []string{"iptables", "ip6tables"} {
 		step(r.removeFirewallRules(ctx, tool))
 	}
+	dataLeft := false
 	for _, path := range paths {
-		step(r.remove(path))
+		err := r.remove(path)
+		step(err)
+		dataLeft = dataLeft || err != nil && path == dataPath
 	}
 	r.run(ctx, "systemctl", "daemon-reload")
 	r.run(ctx, "userdel", "brimble-lb-envoy")
+	if dataLeft {
+		step(fmt.Errorf("%s and the CLI were kept, because old cluster data is left in %s: fix that and run the uninstall again", identityPath, dataPath))
+		return errors.Join(failures...)
+	}
+	step(r.remove(identityPath))
 	if !r.KeepCLI {
 		step(r.remove(cliPath))
 	}
@@ -112,6 +125,12 @@ func (r Remover) remove(path string) error {
 		return fmt.Errorf("remove %s: %w", path, err)
 	}
 	return nil
+}
+
+// KillContainers ends every container of k3s on this machine. Stopping the k3s service alone leaves them running. Stop it
+// first, or it starts them again. No file is deleted.
+func KillContainers(ctx context.Context, commands Runner) error {
+	return Remover{Commands: commands, Logf: func(string, ...any) {}}.killContainers(ctx)
 }
 
 // killContainers stops every process started by k3s's containerd: each container shim and everything under it.

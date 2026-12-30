@@ -318,6 +318,8 @@ message Preflight {
 
 message RegisterRequest {
   bool pool_management_supported = 7;
+  // Supports BYO worker shutdown and overlay-bound Kubernetes removal.
+  bool byo_detach_supported = 9;
   // The hostname, which becomes the Kubernetes node name.
   string node_name = 1;
   // amd64 or arm64
@@ -392,6 +394,8 @@ message WorkerAction {
   bool control_plane = 14;
   // The control plane's address inside the cluster, which identifies its etcd member.
   string node_ip = 15;
+  // BYO only: the customer accepts losing the volumes stored on a dead machine's own disk. Only valid with lost.
+  bool abandon_local_data = 16;
 }
 
 message NodeResources {

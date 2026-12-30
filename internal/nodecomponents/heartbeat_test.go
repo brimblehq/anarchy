@@ -34,8 +34,30 @@ func TestHeartbeatStopsOnReleaseOrCredentialRefusal(t *testing.T) {
 		if refusal == nil && context.Cause(ctx) != errNodeReleased {
 			t.Fatal("released node was not distinguished from a transport error")
 		}
+		if refusal != nil && status.Code(context.Cause(ctx)) != status.Code(refusal) {
+			t.Fatal("the refusal's cause was lost, so a revoked credential can't be recognised")
+		}
 		cancel(context.Canceled)
 	}
+}
+
+func TestWorkerSaysWhenItsMachineWasReleased(t *testing.T) {
+	for name, server := range map[string]Agent{
+		"heartbeat":  refusedHeartbeatAgent{},
+		"assignment": releasedAgent{heartbeatAgent{make(chan *nodepb.ReportRequest, 16)}},
+	} {
+		released := 0
+		w := Worker{Agent: server, Components: &blockedInstaller{}, OnReleased: func() { released++ }}
+		if err := w.Run(context.Background()); err != nil || released != 1 {
+			t.Fatalf("%s: %v after %d release calls", name, err, released)
+		}
+	}
+}
+
+type releasedAgent struct{ heartbeatAgent }
+
+func (releasedAgent) GetAssignment(context.Context, *nodepb.GetAssignmentRequest, ...grpc.CallOption) (*nodepb.Assignment, error) {
+	return &nodepb.Assignment{Action: nodepb.Assignment_RELEASED}, nil
 }
 
 func (a heartbeatAgent) GetAssignment(context.Context, *nodepb.GetAssignmentRequest, ...grpc.CallOption) (*nodepb.Assignment, error) {

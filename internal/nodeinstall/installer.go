@@ -18,6 +18,7 @@ import (
 
 	"github.com/brimblehq/anarchy/internal/nodenetguard"
 	"github.com/brimblehq/anarchy/internal/nodepb"
+	"github.com/brimblehq/anarchy/internal/nodeuninstall"
 )
 
 type CommandRunner interface {
@@ -102,6 +103,11 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		var existing installation
 		decodeErr := json.Unmarshal(old, &existing)
 		intent.LoadedConfigHash, intent.LoadedFilesHash = existing.LoadedConfigHash, existing.LoadedFilesHash
+		// k3s was never healthy with the saved config, so nothing depends on it yet. The control plane this server had to
+		// join through may be gone by now, and only a new address lets it join at all.
+		if plan.GetBringYourOwn() && existing.LoadedConfigHash == "" {
+			existing.ConfigHash = intent.ConfigHash
+		}
 		if decodeErr != nil || existing != intent {
 			return nil, fmt.Errorf("UNIMPLEMENTED: changing an installed node's identity, version or configuration requires a lifecycle operation")
 		}
@@ -409,4 +415,32 @@ func ChartMetadata(data []byte, name, version string) (map[string]string, error)
 		}
 		return values, nil
 	}
+}
+
+const PhaseDetachWorker = "detach-byo-worker"
+
+// DetachWorker runs only after a successful drain. Keep the server, binaries and data intact.
+func (i Installer) DetachWorker(ctx context.Context, plan *nodepb.InstallPlan) error {
+	if i.Options.Role != Worker || i.Options.RequireInstanceData || !plan.GetBringYourOwn() || plan.GetRole() != "agent" || plan.GetPhase() != PhaseDetachWorker || plan.GetNodeName() == "" || plan.GetClusterId() == "" {
+		return fmt.Errorf("expected a bring-your-own worker detach assignment")
+	}
+	hostname, err := i.Probe.Run(ctx, "hostname")
+	if err != nil || !strings.EqualFold(strings.TrimSpace(hostname), plan.GetNodeName()) {
+		return fmt.Errorf("worker hostname does not match the detach assignment")
+	}
+	data, err := i.Probe.ReadFile(IntentPath)
+	var record InstallRecord
+	if err != nil || json.Unmarshal(data, &record) != nil || record.Owner != "brimble-node-installer-v1" || record.Role != Worker || record.ClusterID != plan.GetClusterId() || record.NodeName != plan.GetNodeName() {
+		return fmt.Errorf("worker install record does not match this cluster and node")
+	}
+	unit, err := i.Probe.ReadFile(unitPath(Worker))
+	if err != nil || !strings.Contains(string(unit), "installed by Brimble") || !strings.Contains(string(unit), "ExecStart=/usr/local/bin/k3s agent") {
+		return fmt.Errorf("refusing to stop an unrecognized worker service")
+	}
+	if _, err = i.Commands.Run(ctx, nil, "systemctl", "disable", "--now", unitName(Worker)); err != nil {
+		return err
+	}
+	// Only DaemonSet pods are left after the drain. Failing here would hold the removal for them, so it is best effort.
+	_ = nodeuninstall.KillContainers(ctx, i.Commands)
+	return nil
 }

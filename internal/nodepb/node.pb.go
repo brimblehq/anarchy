@@ -2577,6 +2577,8 @@ func (x *Preflight) GetFailures() []string {
 type RegisterRequest struct {
 	state                   protoimpl.MessageState `protogen:"open.v1"`
 	PoolManagementSupported bool                   `protobuf:"varint,7,opt,name=pool_management_supported,json=poolManagementSupported,proto3" json:"pool_management_supported,omitempty"`
+	// Supports BYO worker shutdown and overlay-bound Kubernetes removal.
+	ByoDetachSupported bool `protobuf:"varint,9,opt,name=byo_detach_supported,json=byoDetachSupported,proto3" json:"byo_detach_supported,omitempty"`
 	// The hostname, which becomes the Kubernetes node name.
 	NodeName string `protobuf:"bytes,1,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
 	// amd64 or arm64
@@ -2628,6 +2630,13 @@ func (*RegisterRequest) Descriptor() ([]byte, []int) {
 func (x *RegisterRequest) GetPoolManagementSupported() bool {
 	if x != nil {
 		return x.PoolManagementSupported
+	}
+	return false
+}
+
+func (x *RegisterRequest) GetByoDetachSupported() bool {
+	if x != nil {
+		return x.ByoDetachSupported
 	}
 	return false
 }
@@ -3083,9 +3092,11 @@ type WorkerAction struct {
 	// majority: pool-drain checks that, and finalize_removal checks it again and then removes the member.
 	ControlPlane bool `protobuf:"varint,14,opt,name=control_plane,json=controlPlane,proto3" json:"control_plane,omitempty"`
 	// The control plane's address inside the cluster, which identifies its etcd member.
-	NodeIp        string `protobuf:"bytes,15,opt,name=node_ip,json=nodeIp,proto3" json:"node_ip,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	NodeIp string `protobuf:"bytes,15,opt,name=node_ip,json=nodeIp,proto3" json:"node_ip,omitempty"`
+	// BYO only: the customer accepts losing the volumes stored on a dead machine's own disk. Only valid with lost.
+	AbandonLocalData bool `protobuf:"varint,16,opt,name=abandon_local_data,json=abandonLocalData,proto3" json:"abandon_local_data,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *WorkerAction) Reset() {
@@ -3221,6 +3232,13 @@ func (x *WorkerAction) GetNodeIp() string {
 		return x.NodeIp
 	}
 	return ""
+}
+
+func (x *WorkerAction) GetAbandonLocalData() bool {
+	if x != nil {
+		return x.AbandonLocalData
+	}
+	return false
 }
 
 type NodeResources struct {
@@ -5316,9 +5334,10 @@ const file_node_proto_rawDesc = "" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\"?\n" +
 	"\tPreflight\x12\x16\n" +
 	"\x06passed\x18\x01 \x01(\bR\x06passed\x12\x1a\n" +
-	"\bfailures\x18\x02 \x03(\tR\bfailures\"\xd9\x02\n" +
+	"\bfailures\x18\x02 \x03(\tR\bfailures\"\x8b\x03\n" +
 	"\x0fRegisterRequest\x12:\n" +
-	"\x19pool_management_supported\x18\a \x01(\bR\x17poolManagementSupported\x12\x1b\n" +
+	"\x19pool_management_supported\x18\a \x01(\bR\x17poolManagementSupported\x120\n" +
+	"\x14byo_detach_supported\x18\t \x01(\bR\x12byoDetachSupported\x12\x1b\n" +
 	"\tnode_name\x18\x01 \x01(\tR\bnodeName\x12\x12\n" +
 	"\x04arch\x18\x02 \x01(\tR\x04arch\x12\x1f\n" +
 	"\vcli_version\x18\x03 \x01(\tR\n" +
@@ -5354,7 +5373,7 @@ const file_node_proto_rawDesc = "" +
 	"\tNodeTaint\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x16\n" +
-	"\x06effect\x18\x03 \x01(\tR\x06effect\"\x9d\x05\n" +
+	"\x06effect\x18\x03 \x01(\tR\x06effect\"\xcb\x05\n" +
 	"\fWorkerAction\x12)\n" +
 	"\x10finalize_removal\x18\t \x01(\bR\x0ffinalizeRemoval\x12\x1b\n" +
 	"\tnode_name\x18\x01 \x01(\tR\bnodeName\x12\x1f\n" +
@@ -5372,7 +5391,8 @@ const file_node_proto_rawDesc = "" +
 	"\x1aforce_eviction_before_unix\x18\f \x01(\x03R\x17forceEvictionBeforeUnix\x12\x12\n" +
 	"\x04lost\x18\r \x01(\bR\x04lost\x12#\n" +
 	"\rcontrol_plane\x18\x0e \x01(\bR\fcontrolPlane\x12\x17\n" +
-	"\anode_ip\x18\x0f \x01(\tR\x06nodeIp\x1a9\n" +
+	"\anode_ip\x18\x0f \x01(\tR\x06nodeIp\x12,\n" +
+	"\x12abandon_local_data\x18\x10 \x01(\bR\x10abandonLocalData\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xf3\x03\n" +

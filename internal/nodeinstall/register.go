@@ -31,6 +31,7 @@ func Register(ctx context.Context, client Registrar, host Probe, options Options
 	name = strings.ToLower(strings.TrimSpace(name))
 	request := &nodepb.RegisterRequest{
 		PoolManagementSupported: true,
+		ByoDetachSupported:      true,
 		NodeName:                name,
 		Arch:                    arch,
 		CliVersion:              cliVersion,
@@ -67,7 +68,7 @@ func Register(ctx context.Context, client Registrar, host Probe, options Options
 		case codes.Unauthenticated, codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted:
 		default:
 			if status.Code(err) == codes.PermissionDenied {
-				return nil, &nodeagent.ExitError{Code: 78, Message: "node credential revoked; operator intervention required"}
+				return nil, &nodeagent.ExitError{Code: 78, Message: "node credential revoked; operator intervention required", Err: err}
 			}
 			return nil, fmt.Errorf("node registration failed: %w", err)
 		}

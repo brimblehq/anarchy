@@ -3,8 +3,10 @@ package nodecomponents
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/brimblehq/anarchy/internal/nodeetcd"
@@ -23,7 +25,8 @@ type poolNode struct {
 		Unschedulable bool        `json:"unschedulable"`
 	} `json:"spec"`
 	Status struct {
-		Conditions []struct{ Type, Status string } `json:"conditions"`
+		Addresses  []struct{ Type, Address string } `json:"addresses"`
+		Conditions []struct{ Type, Status string }  `json:"conditions"`
 	} `json:"status"`
 }
 
@@ -72,7 +75,11 @@ func MaintainWorkers(ctx context.Context, k Kubectl, etcd nodeetcd.Commands, pla
 		}
 	}
 	for _, action := range plan.GetWorkerActions() {
-		if action.GetNodeName() == "" || action.GetProviderId() == "" || (action.GetPool() == "") != action.GetControlPlane() || strings.HasPrefix(action.GetNodeName(), "-") {
+		if plan.GetBringYourOwn() &&
+			(len(plan.GetWorkerActions()) != 1 || !action.GetRemove() || action.GetNodeIp() == "" || action.GetProviderId() != "") {
+			return fmt.Errorf("expected one selected BYO machine with an overlay address")
+		}
+		if action.GetNodeName() == "" || (!plan.GetBringYourOwn() && action.GetProviderId() == "") || (action.GetPool() == "") != action.GetControlPlane() || strings.HasPrefix(action.GetNodeName(), "-") {
 			return fmt.Errorf("worker identity is required")
 		}
 		if action.GetFinalizeRemoval() && (!action.GetRemove() || plan.GetPhase() != "pool-configure") {
@@ -83,6 +90,9 @@ func MaintainWorkers(ctx context.Context, k Kubectl, etcd nodeetcd.Commands, pla
 		}
 		if action.GetLost() && (!action.GetRemove() || plan.GetPhase() != "pool-drain") {
 			return fmt.Errorf("a dead worker can only be released by a worker removal")
+		}
+		if action.GetAbandonLocalData() && (!plan.GetBringYourOwn() || !action.GetLost()) {
+			return fmt.Errorf("local data can only be abandoned on a dead BYO machine")
 		}
 		if action.GetControlPlane() && (!action.GetRemove() || plan.GetPhase() == "pool-drain" && !action.GetLost()) {
 			return fmt.Errorf("a control plane can only be removed when it is dead")
@@ -110,6 +120,10 @@ func MaintainWorkers(ctx context.Context, k Kubectl, etcd nodeetcd.Commands, pla
 					return err
 				}
 			}
+			// A dead BYO machine may never have joined. One that should be healthy must have its Node.
+			if plan.GetBringYourOwn() && plan.GetPhase() == "pool-drain" && !action.GetLost() {
+				return fmt.Errorf("selected worker is missing; cannot confirm safe drain")
+			}
 			if action.GetRemove() {
 				continue
 			}
@@ -130,7 +144,12 @@ func MaintainWorkers(ctx context.Context, k Kubectl, etcd nodeetcd.Commands, pla
 		if node.Metadata.UID == "" || node.Metadata.Name != action.GetNodeName() || node.Metadata.Labels["brimble.app/cluster"] != plan.GetClusterId() ||
 			node.Metadata.Labels["brimble.app/role"] != role ||
 			(!repair && pool != action.GetPool()) ||
-			node.Spec.ProviderID != action.GetProviderId() {
+			(!plan.GetBringYourOwn() && node.Spec.ProviderID != action.GetProviderId()) {
+			return fmt.Errorf("worker Kubernetes identity does not match the assignment")
+		}
+		// A BYO machine has no provider id. The kubelet sets this address and the labels above when it creates the Node,
+		// so a machine that never finished joining has them too.
+		if plan.GetBringYourOwn() && !node.matchesOverlay(action.GetNodeIp()) {
 			return fmt.Errorf("worker Kubernetes identity does not match the assignment")
 		}
 		if !action.GetRemove() {
@@ -146,14 +165,17 @@ func MaintainWorkers(ctx context.Context, k Kubectl, etcd nodeetcd.Commands, pla
 			continue
 		}
 		if !action.GetFinalizeRemoval() {
+			if plan.GetBringYourOwn() && !action.GetLost() && !node.ready() {
+				return fmt.Errorf("waiting for selected worker to be Ready before draining")
+			}
 			if err := poolDNSGate(ctx, k, removing); err != nil {
 				return err
 			}
 			if action.GetLost() {
-				if err := releaseLostNode(ctx, k, node); err != nil {
+				if err := releaseLostNode(ctx, k, node, plan.GetBringYourOwn(), action.GetAbandonLocalData()); err != nil {
 					return err
 				}
-			} else if err := drainPoolNode(ctx, k, node); err != nil {
+			} else if err := drainPoolNode(ctx, k, node, plan.GetBringYourOwn()); err != nil {
 				return err
 			}
 		}
@@ -161,6 +183,16 @@ func MaintainWorkers(ctx context.Context, k Kubectl, etcd nodeetcd.Commands, pla
 			return err
 		}
 		if action.GetFinalizeRemoval() {
+			// The Node of a machine that died while joining, or that came back after its removal began, was never
+			// cordoned. It can go once it is not Ready, because its kubelet no longer answers.
+			if plan.GetBringYourOwn() && node.ready() {
+				if action.GetControlPlane() {
+					return fmt.Errorf("control plane is Ready in Kubernetes, so it is not dead")
+				}
+				if !node.Spec.Unschedulable {
+					return fmt.Errorf("worker is no longer cordoned")
+				}
+			}
 			if action.GetControlPlane() {
 				// Before its Node is deleted, so a retry still finds the Node if this fails.
 				if err := nodeetcd.RemoveDeadMember(ctx, etcd, action.GetNodeIp()); err != nil {
@@ -203,12 +235,17 @@ func poolVolumeGate(ctx context.Context, k Kubectl, nodeName string) error {
 	return nil
 }
 
-func drainPoolNode(ctx context.Context, k Kubectl, node poolNode) error {
+func drainPoolNode(ctx context.Context, k Kubectl, node poolNode, byo bool) error {
 	if err := cordonPoolNode(ctx, k, node); err != nil {
 		return err
 	}
-	if err := poolLocalDataGate(ctx, k, node.Metadata.Name, false); err != nil {
+	if err := poolLocalDataGate(ctx, k, node.Metadata.Name, false, false); err != nil {
 		return err
+	}
+	if byo {
+		if err := boundLocalVolumeGate(ctx, k, node); err != nil {
+			return err
+		}
 	}
 	// emptyDir is scratch space that Kubernetes deletes whenever a pod moves, so it is
 	// not customer data. Pods without a controller still block: deleting them is permanent.
@@ -227,13 +264,19 @@ func drainPoolNode(ctx context.Context, k Kubectl, node poolNode) error {
 
 // releaseLostNode frees the pods and volumes of a dead worker. Its pods are already down, so a disruption budget or a
 // pod without a controller doesn't hold it back. A persistent volume that lives on the machine does: deleting the
-// machine would destroy it, and that is a person's decision. The caller then waits until every volume is detached.
-func releaseLostNode(ctx context.Context, k Kubectl, node poolNode) error {
+// machine would destroy it, and that is a person's decision: abandonLocalData says the owner of a BYO machine made it.
+// The caller then waits until every volume is detached.
+func releaseLostNode(ctx context.Context, k Kubectl, node poolNode, byo, abandonLocalData bool) error {
 	if node.ready() {
 		return fmt.Errorf("worker is Ready in Kubernetes, so it is not dead")
 	}
-	if err := poolLocalDataGate(ctx, k, node.Metadata.Name, true); err != nil {
+	if err := poolLocalDataGate(ctx, k, node.Metadata.Name, true, abandonLocalData); err != nil {
 		return err
+	}
+	if byo && !abandonLocalData {
+		if err := boundLocalVolumeGate(ctx, k, node); err != nil {
+			return err
+		}
 	}
 	for _, taint := range node.Spec.Taints {
 		if taint.Key == outOfServiceTaint {
@@ -320,7 +363,10 @@ func uncordonPoolNode(ctx context.Context, k Kubectl, node poolNode) error {
 	return err
 }
 
-func poolLocalDataGate(ctx context.Context, k Kubectl, nodeName string, lost bool) error {
+// The cluster service looks for these words.
+var errLocalVolume = errors.New("worker has a local persistent volume; migration is required")
+
+func poolLocalDataGate(ctx context.Context, k Kubectl, nodeName string, lost, abandonLocalData bool) error {
 	data, err := k.Run(ctx, nil, "get", "pods", "--all-namespaces", "--field-selector", "spec.nodeName="+nodeName, "-o", "json")
 	if err != nil {
 		return err
@@ -390,13 +436,71 @@ func poolLocalDataGate(ctx context.Context, k Kubectl, nodeName string, lost boo
 			if err := json.Unmarshal(data, &pv); err != nil {
 				return fmt.Errorf("decode volume: %w", err)
 			}
-			if len(pv.Spec.Local) > 0 && string(pv.Spec.Local) != "null" || len(pv.Spec.HostPath) > 0 && string(pv.Spec.HostPath) != "null" {
-				return fmt.Errorf("worker has a local persistent volume; migration is required")
+			if (isSet(pv.Spec.Local) || isSet(pv.Spec.HostPath)) && !abandonLocalData {
+				return errLocalVolume
 			}
 		}
 	}
 	return nil
 }
+
+// boundLocalVolumeGate finds claimed volumes on the machine's own disk that no pod uses right now, for example of an
+// app scaled to zero. A hostPath volume without a node affinity doesn't say which machine holds its data, so only a pod
+// that uses it can block, in poolLocalDataGate.
+func boundLocalVolumeGate(ctx context.Context, k Kubectl, node poolNode) error {
+	data, err := k.Run(ctx, nil, "get", "pv", "-o", "json")
+	if err != nil {
+		return err
+	}
+	type match struct {
+		Key, Operator string
+		Values        []string
+	}
+	var volumes struct {
+		Items []struct {
+			Spec struct {
+				Local        json.RawMessage `json:"local"`
+				HostPath     json.RawMessage `json:"hostPath"`
+				NodeAffinity struct {
+					Required struct {
+						NodeSelectorTerms []struct {
+							MatchExpressions []match `json:"matchExpressions"`
+							MatchFields      []match `json:"matchFields"`
+						} `json:"nodeSelectorTerms"`
+					} `json:"required"`
+				} `json:"nodeAffinity"`
+			} `json:"spec"`
+			Status struct {
+				Phase string `json:"phase"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(data, &volumes); err != nil {
+		return fmt.Errorf("decode volumes: %w", err)
+	}
+	hostname := node.Metadata.Labels["kubernetes.io/hostname"]
+	if hostname == "" {
+		hostname = node.Metadata.Name
+	}
+	names := func(matches []match, key, value string) bool {
+		return slices.ContainsFunc(matches, func(m match) bool {
+			return m.Key == key && m.Operator == "In" && slices.Contains(m.Values, value)
+		})
+	}
+	for _, volume := range volumes.Items {
+		if volume.Status.Phase != "Bound" || !isSet(volume.Spec.Local) && !isSet(volume.Spec.HostPath) {
+			continue
+		}
+		for _, term := range volume.Spec.NodeAffinity.Required.NodeSelectorTerms {
+			if names(term.MatchExpressions, "kubernetes.io/hostname", hostname) || names(term.MatchFields, "metadata.name", node.Metadata.Name) {
+				return errLocalVolume
+			}
+		}
+	}
+	return nil
+}
+
+func isSet(value json.RawMessage) bool { return len(value) > 0 && string(value) != "null" }
 
 func poolDNSGate(ctx context.Context, k Kubectl, removing map[string]bool) error {
 	data, err := k.Run(ctx, nil, "get", "pods", "-n", "kube-system", "-l", "k8s-app=kube-dns", "-o", "json")
@@ -521,6 +625,15 @@ func protectedPoolKey(key string) bool {
 	}
 	for _, reserved := range []string{"brimble.app", "kubernetes.io", "k8s.io"} {
 		if domain == reserved || strings.HasSuffix(domain, "."+reserved) {
+			return true
+		}
+	}
+	return false
+}
+
+func (n poolNode) matchesOverlay(ip string) bool {
+	for _, a := range n.Status.Addresses {
+		if a.Type == "InternalIP" && a.Address == ip && ip != "" {
 			return true
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -427,5 +428,40 @@ func TestChartRejectsWrongVersion(t *testing.T) {
 	data := archiveBytes(t, map[string]string{"cilium/Chart.yaml": "name: cilium\nversion: 99\n"})
 	if err := checkChart(data, "cilium", "1.20.5"); err == nil {
 		t.Fatal("wrong chart version accepted")
+	}
+}
+
+func TestDetachWorkerOnlyDisablesK3sAgent(t *testing.T) {
+	r := &runnerSimulator{}
+	probe := healthyProbe()
+	data, _ := json.Marshal(InstallRecord{Owner: "brimble-node-installer-v1", Role: Worker, ClusterID: "c", NodeName: "node-1"})
+	probe.files[IntentPath] = string(data)
+	probe.files[unitPath(Worker)] = string(Unit(Worker))
+	i := Installer{Options: Options{Role: Worker}, Probe: probe, Commands: r}
+	p := &nodepb.InstallPlan{ClusterId: "c", NodeName: "node-1", Phase: PhaseDetachWorker, Role: "agent", BringYourOwn: true}
+	// Twice: the cluster service repeats a detach whose result it never received.
+	for range 2 {
+		if err := i.DetachWorker(context.Background(), p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.ClusterId = "different"
+	if i.DetachWorker(context.Background(), p) == nil {
+		t.Fatal("other cluster accepted")
+	}
+	p.ClusterId = "c"
+	p.BringYourOwn = false
+	if i.DetachWorker(context.Background(), p) == nil {
+		t.Fatal("managed machine accepted")
+	}
+	p.BringYourOwn = true
+	i.Options.Role = Server
+	if i.DetachWorker(context.Background(), p) == nil {
+		t.Fatal("server accepted")
+	}
+	// Stopping k3s leaves its containers running, so they are ended too.
+	const stop, list = "systemctl disable --now k3s-agent", "ps -e -o pid=,ppid=,args="
+	if !slices.Equal(r.calls, []string{stop, list, stop, list}) {
+		t.Fatalf("unexpected commands: %v", r.calls)
 	}
 }

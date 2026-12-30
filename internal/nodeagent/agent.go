@@ -30,9 +30,12 @@ const Trial = "BRIMBLE_NODE_AGENT_TRIAL"
 type ExitError struct {
 	Code    int
 	Message string
+	// Err is the cause, when a caller needs to know it.
+	Err error
 }
 
 func (e *ExitError) Error() string { return e.Message }
+func (e *ExitError) Unwrap() error { return e.Err }
 func (e *ExitError) ExitCode() int { return e.Code }
 
 type Request struct {

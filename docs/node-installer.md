@@ -135,12 +135,26 @@ A disabled plan explicitly removes the four telemetry components. Removal delete
 2. It ends the cluster's containers: every process under k3s's containerd shims. Other containers on the machine (Docker, Podman) are left alone.
 3. It unmounts Kubernetes' mounts (deepest first) and deletes `wg0` and Cilium's interfaces.
 4. It removes Kubernetes, Cilium and `BRIMBLE-WG0` firewall rules and keeps every other rule.
-5. It deletes a fixed list of paths: k3s, `brimble-etcdctl`, `/etc/rancher/k3s`, `/etc/rancher/node`, `/var/lib/rancher` (cluster data, etcd, local volumes, backups, telemetry buffers), `/var/lib/kubelet`, `/run/k3s`, Cilium's state and CNI config, `/etc/brimble` (tokens, WireGuard keys), `/etc/brimble-telemetry` and the unit files.
-6. Last, it deletes the CLI itself, unless you pass `--keep-cli`.
+5. It deletes a fixed list of paths: k3s, `brimble-etcdctl`, `/etc/rancher/k3s`, `/etc/rancher/node`, `/var/lib/rancher` (cluster data, etcd, local volumes, backups, telemetry buffers), `/var/lib/kubelet`, `/run/k3s`, Cilium's state and CNI config, `/etc/brimble-telemetry` and the unit files.
+6. Last, it deletes `/etc/brimble` (tokens, WireGuard keys, the note below) and the CLI itself, unless you pass `--keep-cli`. If `/var/lib/rancher` could not be deleted, it keeps both, so you can run the uninstall again and the server never looks new while old cluster data is left.
 
 It deletes all cluster data on the machine, including local volumes, so it refuses to run without `--yes`. `--dry-run` prints every step without changing anything. A failed step doesn't stop the others; all failures are reported at the end.
 
 If the cluster is still running, remove the machine from the cluster first. Otherwise it stays in the cluster as a node that's never ready.
+
+### Servers removed from their cluster (bring-your-own machines)
+
+Removing a bring-your-own server from its cluster never wipes it. Its old token no longer works, so the agent leaves a note in `/etc/brimble/removed` (0600, plain text, no token):
+
+- `Status: detached`: written after the agent stopped k3s for a worker detach. The agent still runs, and may start again: Heracle repeats the detach until it receives the result.
+- `Status: removed, Kubernetes stopped`: written when Heracle says that this server was removed from its cluster. The agent then stops and disables k3s and ends its containers, because the cluster goes on and may run the same apps elsewhere. It deletes no data. If it is interrupted, the next start finishes the stop.
+- `Status: removed`: written when Heracle says only that the credential was revoked, which is also what a deleted cluster looks like. Kubernetes is left as it is.
+
+  Both are written at enrollment, at registration or at any later call. `node install --bring-your-own` then refuses to start with exit status 78, before it changes anything, so systemd doesn't restart it.
+
+Only an explicit revocation counts. An unknown token, an outage or a proxy's 403 never writes the file, and managed machines never get it. If the file can't be written, the agent logs that and carries on.
+
+To use the server again, run `sudo brimble node uninstall --yes` and then the install command. The uninstall removes the note with the rest of `/etc/brimble`. It also erases the old cluster's data, including local volumes, so copy anything you need first.
 
 ## Storage and load balancers (BRI-773)
 

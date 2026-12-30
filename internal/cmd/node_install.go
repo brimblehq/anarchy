@@ -49,6 +49,17 @@ func newNodeInstallCmd() *cobra.Command {
 			if runtime.GOOS != "linux" || os.Geteuid() != 0 {
 				return fmt.Errorf("node install must run as root on Linux")
 			}
+			files := nodeinstall.Files{}
+			logf := func(format string, args ...any) { fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...) }
+			stopKubernetes := func() { nodeinstall.StopKubernetes(cmd.Context(), files, nodeinstall.LocalRunner{}, logf) }
+			if byo {
+				if err := nodeinstall.CheckRemoved(files); err != nil {
+					if nodeinstall.MustStayStopped(files) {
+						stopKubernetes()
+					}
+					return err
+				}
+			}
 			if os.Getenv(nodeagent.Child) != "1" {
 				args := []string{"node", "install"}
 				cmd.Flags().Visit(func(f *pflag.Flag) { args = append(args, "--"+f.Name+"="+f.Value.String()) })
@@ -84,7 +95,14 @@ func newNodeInstallCmd() *cobra.Command {
 					return err
 				}
 			}
-			logf := func(format string, args ...any) { fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...) }
+			// Only the owner of a bring-your-own server can clean it up, so it is marked and told how. The heartbeat and
+			// every other call end in one of the places that use this.
+			stopped := func(err error) error {
+				if !byo {
+					return err
+				}
+				return nodeinstall.StopIfRevoked(files, err, stopKubernetes, logf)
+			}
 			options := nodeinstall.Options{
 				ServiceAddress:        address,
 				RequireInstanceData:   !byo,
@@ -98,7 +116,7 @@ func newNodeInstallCmd() *cobra.Command {
 			}
 			options.WireGuardPublicKey, options.WireGuardEndpoint = identity.PublicKey, identity.Endpoint
 			if role, err = enrollIfNeeded(cmd.Context(), byo, role, tokenFile, joinTokenFile, address, caFile, options, logf); err != nil {
-				return err
+				return stopped(err)
 			}
 			options.Role = nodeinstall.Role(role)
 			// Every call reads the token file again if it changed, so the token Register swaps in is used at once.
@@ -114,7 +132,7 @@ func newNodeInstallCmd() *cobra.Command {
 			warnings, err := nodeinstall.Register(registrationCtx, client, nodeinstall.LocalProbe{}, options, version, replace)
 			cancel()
 			if err != nil {
-				return err
+				return stopped(err)
 			}
 			for _, warning := range warnings {
 				fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", warning)
@@ -192,6 +210,17 @@ func newNodeInstallCmd() *cobra.Command {
 			}
 			jobs[nodeinstall.PhaseUpgrade] = installer.Upgrade
 			jobs[nodeinstall.PhaseReservations] = installer.ApplyReservations
+			if byo && role == "worker" {
+				jobs[nodeinstall.PhaseDetachWorker] = func(ctx context.Context, plan *nodepb.InstallPlan) error {
+					if err := installer.DetachWorker(ctx, plan); err != nil {
+						return err
+					}
+					if err := files.MarkDetached(); err != nil {
+						logf("could not write %s: %v", nodeinstall.RemovedPath, err)
+					}
+					return nil
+				}
+			}
 			if role == "server" {
 				jobs[nodeinstall.PhaseCiliumUpgrade] = installer.UpgradeCilium
 			}
@@ -272,7 +301,23 @@ func newNodeInstallCmd() *cobra.Command {
 					}
 				},
 			}
-			return worker.Run(cmd.Context())
+			if byo {
+				worker.OnReleased = func() {
+					// The release came in the middle of a call. Any next call says whether the cluster goes on without it.
+					ctx, cancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), 15*time.Second)
+					defer cancel()
+					_, err := client.GetAssignment(ctx, &nodepb.GetAssignmentRequest{})
+					if nodeinstall.CredentialRevoked(err) {
+						logf("%v", stopped(err))
+						return
+					}
+					if err := files.MarkRemoved(); err != nil {
+						logf("could not write %s: %v", nodeinstall.RemovedPath, err)
+					}
+					logf("%s", nodeinstall.RemovedMessage)
+				}
+			}
+			return stopped(worker.Run(cmd.Context()))
 		},
 	}
 	cmd.Flags().StringVar(&role, "role", "", "Machine role label: server or worker (bring-your-own: optional, the join token decides)")

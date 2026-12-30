@@ -122,9 +122,36 @@ func TestUninstallRemovesOnlyWhatTheInstallerAdded(t *testing.T) {
 		t.Fatalf("removed %v", m.removed)
 	}
 	for _, path := range m.removed {
-		if !slices.Contains(paths, path) && path != cliPath {
+		if !slices.Contains(paths, path) && path != identityPath && path != cliPath {
 			t.Fatalf("removed %s, which isn't on the list", path)
 		}
+	}
+}
+
+func TestUninstallKeepsTheIdentityWhileClusterDataIsLeft(t *testing.T) {
+	m := &machine{failRm: dataPath}
+	if err := uninstall(t, m, Remover{}); err == nil || !strings.Contains(err.Error(), "run the uninstall again") {
+		t.Fatalf("want a hint to run it again, got %v", err)
+	}
+	if slices.Contains(m.removed, identityPath) || slices.Contains(m.removed, cliPath) {
+		t.Fatalf("the server looks new although the old data is left: %v", m.removed)
+	}
+	m.failRm, m.removed = "", nil
+	if err := uninstall(t, m, Remover{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(m.removed); m.removed[n-2] != identityPath || m.removed[n-1] != cliPath {
+		t.Fatalf("removed %v", m.removed)
+	}
+}
+
+func TestKillContainersLeavesOtherContainersAlone(t *testing.T) {
+	m := &machine{}
+	if err := KillContainers(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	if last := m.commands[len(m.commands)-1]; last != "kill -9 100 101 102 103" || len(m.removed) != 0 {
+		t.Fatalf("ran %v, removed %v", m.commands, m.removed)
 	}
 }
 

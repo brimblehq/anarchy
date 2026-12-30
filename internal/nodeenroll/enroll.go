@@ -69,6 +69,8 @@ func Enroll(ctx context.Context, client Enroller, request *nodepb.EnrollRequest,
 			logf("enrollment: %s; retrying in %s", status.Convert(err).Message(), delay)
 		case codes.Unauthenticated:
 			return nil, errors.New("the join token was refused: copy the install command again from the dashboard")
+		case codes.PermissionDenied:
+			return nil, fmt.Errorf("enrollment was refused: %w", err) // The caller checks whether this machine was removed.
 		case codes.ResourceExhausted:
 			return nil, fmt.Errorf("the cluster has every machine it needs for this join token: %s", status.Convert(err).Message())
 		default:

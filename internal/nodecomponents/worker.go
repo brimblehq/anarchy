@@ -34,6 +34,8 @@ type Worker struct {
 	MaintainWorkers func(context.Context, *nodepb.InstallPlan) error
 	// Jobs run node maintenance phases (os-patch, reboot) by phase name; only phases this agent advertised.
 	Jobs map[string]func(context.Context, *nodepb.InstallPlan) error
+	// OnReleased runs when the cluster service says it let go of this machine, just before Run returns.
+	OnReleased func()
 	// JobTimeout bounds one maintenance job (default 45 minutes); package installs are slower than component applies.
 	JobTimeout                      time.Duration
 	OnHeartbeat                     func()
@@ -70,12 +72,16 @@ func (w Worker) Run(ctx context.Context) (result error) {
 	} else {
 		close(stopped)
 	}
+	released := false
 	defer func() {
 		cause := context.Cause(ctx)
 		cancel(context.Canceled)
 		<-stopped
-		if errors.Is(cause, errNodeReleased) {
+		if released || errors.Is(cause, errNodeReleased) {
 			result = nil
+			if w.OnReleased != nil {
+				w.OnReleased()
+			}
 		} else if cause != nil && result != nil {
 			result = cause
 		}
@@ -106,6 +112,7 @@ func (w Worker) Run(ctx context.Context) (result error) {
 		}
 		reconnect.Reset()
 		if assignment.GetAction() == nodepb.Assignment_RELEASED {
+			released = true
 			return nil
 		}
 		plan := assignment.GetPlan()
