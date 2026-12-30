@@ -112,7 +112,7 @@ func TestRefusalsSayWhatToChange(t *testing.T) {
 			if len(message) < 40 || strings.Contains(message, "denied this request") {
 				t.Errorf("%s: %q doesn't say what to change", item.Metadata.Name, message)
 			}
-			if other, taken := seen[message]; taken && message != ScopeMessage {
+			if other, taken := seen[message]; taken && message != ScopeMessage && message != AddressMessage {
 				t.Errorf("%s and %s refuse with the same message", item.Metadata.Name, other)
 			}
 			seen[message] = item.Metadata.Name
@@ -255,9 +255,14 @@ func TestStaticPoliciesLimitWhatCustomerWebhooksCanReach(t *testing.T) {
 					t.Fatalf("%s lets cluster-scoped rules reach API group %q", item.Metadata.Name, group)
 				}
 			}
-			if len(spec.Validations) != 1 || spec.Validations[0].Message != ScopeMessage ||
-				!strings.Contains(spec.Validations[0].Expression, "namespaceSelector") {
+			if len(spec.Validations) != 2 {
+				t.Fatalf("%s has %d checks, want the namespace selector and the API address", item.Metadata.Name, len(spec.Validations))
+			}
+			if selector := spec.Validations[0]; selector.Message != ScopeMessage || !strings.Contains(selector.Expression, "namespaceSelector") {
 				t.Fatalf("%s must require a namespace selector and say how to fix it", item.Metadata.Name)
+			}
+			if address := spec.Validations[1]; address.Message != AddressMessage || !strings.Contains(address.Expression, skipAPIAddress) {
+				t.Fatalf("%s must require the API address exclusion and say how to fix it", item.Metadata.Name)
 			}
 		}
 		if len(found) != len(want) {

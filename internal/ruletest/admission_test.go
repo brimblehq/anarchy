@@ -258,9 +258,6 @@ func TestAdmissionRules(t *testing.T) {
 		"take over apps":              {request{operation: "UPDATE", group: apis, resource: "apiservices", old: named("v1.apps", object{"spec": object{"group": "apps"}}), object: named("v1.apps", object{"spec": object{"group": "apps"}})}, "api-groups"},
 		"take over rbac":              {request{operation: "DELETE", group: apis, resource: "apiservices", old: named("v1."+rbac, object{"spec": object{"group": rbac}})}, "api-groups"},
 		"take over Cilium":            {request{operation: "CREATE", group: apis, resource: "apiservices", object: named("v2.cilium.io", object{"spec": object{"group": "cilium.io"}})}, "api-groups"},
-		"delete the API address":      {request{operation: "DELETE", group: "discovery.k8s.io", resource: "endpointslices", namespace: "default", old: named("kubernetes", nil)}, "api-address"},
-		"add an API address":          {request{operation: "CREATE", group: "discovery.k8s.io", resource: "endpointslices", namespace: "default", object: labelled(named("mine", nil), "labels", "kubernetes.io/service-name", "kubernetes")}, "api-address"},
-		"relabel onto the API":        {request{operation: "UPDATE", group: "discovery.k8s.io", resource: "endpointslices", namespace: "default", old: named("mine", nil), object: labelled(named("mine", nil), "labels", "kubernetes.io/service-name", "kubernetes")}, "api-address"},
 		"their service in default":    {request{operation: "CREATE", resource: "services", namespace: "default", object: named("web", object{"spec": object{"type": "ClusterIP"}})}, ""},
 		"load balancer with Local":    {request{operation: "CREATE", resource: "services", namespace: "shop", object: named("web", object{"spec": object{"type": "LoadBalancer", "externalTrafficPolicy": "Local"}})}, "load-balancer-services"},
 		"make a system namespace":     {request{operation: "CREATE", resource: "namespaces", object: named("kube-mine", nil)}, "customer-namespaces"},
@@ -278,6 +275,90 @@ func TestAdmissionRules(t *testing.T) {
 				c.user = user
 				if _, refusal := admit(t, c.request); refusal != "" {
 					t.Errorf("platform user %s is refused: %s", user, refusal)
+				}
+			}
+		})
+	}
+}
+
+// Whoever writes these addresses receives every component's login token, so even Brimble's own Helm account is refused.
+func TestOnlyTheAPIServerAndBrimbleChangeTheAPIAddress(t *testing.T) {
+	for name, r := range map[string]request{
+		"delete the API address": {operation: "DELETE", group: "discovery.k8s.io", resource: "endpointslices", namespace: "default", old: named("kubernetes", nil)},
+		"add an API address":     {operation: "CREATE", group: "discovery.k8s.io", resource: "endpointslices", namespace: "default", object: labelled(named("mine", nil), "labels", "kubernetes.io/service-name", "kubernetes")},
+		"relabel onto the API":   {operation: "UPDATE", group: "discovery.k8s.io", resource: "endpointslices", namespace: "default", old: named("mine", nil), object: labelled(named("mine", nil), "labels", "kubernetes.io/service-name", "kubernetes")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, user := range []string{"system:apiserver", "system:admin"} {
+				r.user = user
+				if _, refusal := admit(t, r); refusal != "" {
+					t.Errorf("%s is refused: %s", user, refusal)
+				}
+			}
+			for _, user := range []string{
+				operator, "alice", "system:serviceaccount:brimble-access:member-0123",
+				"system:serviceaccount:kube-system:helm-brimble-cilium", "system:serviceaccount:kube-system:endpointslice-controller",
+			} {
+				r.user = user
+				if _, refusal := admit(t, r); !strings.Contains(refusal, "api-address") {
+					t.Errorf("%s: got %q", user, refusal)
+				}
+			}
+		})
+	}
+}
+
+// Customer webhooks and policies must not see the API server's address in default, and must keep working elsewhere.
+func TestCustomerAdmissionSkipsTheAPIAddressOnly(t *testing.T) {
+	theirs := object{"name": "theirs", "expression": "request.operation != 'DELETE'"}
+	rules := func(group, resource string) []any {
+		return []any{object{"apiGroups": []any{group}, "resources": []any{resource}, "scope": "Namespaced"}}
+	}
+	build := map[string]func(rules []any) object{
+		"mutatingwebhookconfigurations": func(rules []any) object {
+			return named("theirs", object{"webhooks": []any{object{"name": "a.example.com", "rules": rules, "matchConditions": []any{theirs}}}})
+		},
+		"validatingadmissionpolicies": func(rules []any) object {
+			return named("theirs", object{"spec": object{"matchConstraints": object{"resourceRules": rules}, "matchConditions": []any{theirs}}})
+		},
+	}
+	conditions := func(resource string, stored object) []any {
+		if resource == "validatingadmissionpolicies" {
+			return stored["spec"].(object)["matchConditions"].([]any)
+		}
+		return stored["webhooks"].([]any)[0].(object)["matchConditions"].([]any)
+	}
+	for resource, build := range build {
+		t.Run(resource, func(t *testing.T) {
+			stored := func(rules []any) []any {
+				result, refusal := admit(t, request{user: operator, operation: "CREATE", group: "admissionregistration.k8s.io", resource: resource, object: build(rules)})
+				if refusal != "" {
+					t.Fatal(refusal)
+				}
+				return conditions(resource, result)
+			}
+			if kept := stored(rules("apps", "deployments")); !reflect.DeepEqual(kept, []any{theirs}) {
+				t.Errorf("rules that can't see the address were changed: %v", kept)
+			}
+			added := stored(rules("discovery.k8s.io", "endpointslices"))
+			if len(added) != 2 || !reflect.DeepEqual(added[0], theirs) {
+				t.Fatalf("want the customer's condition and ours, got %v", added)
+			}
+			skip := added[1].(object)["expression"].(string)
+			for _, c := range []struct {
+				group, resource, namespace string
+				seen                       bool
+			}{
+				{"discovery.k8s.io", "endpointslices", "default", false},
+				{"", "endpoints", "default", false},
+				{"", "services", "default", false},
+				{"", "pods", "default", true},
+				{"discovery.k8s.io", "endpointslices", "shop", true},
+				{"", "services", "shop", true},
+			} {
+				r := request{operation: "UPDATE", group: c.group, resource: c.resource, namespace: c.namespace}
+				if evaluate(t, skip, r.input()) != c.seen {
+					t.Errorf("%s in %s: want seen=%v", c.resource, c.namespace, c.seen)
 				}
 			}
 		})
@@ -367,10 +448,14 @@ func TestPatchesReturnTheTypeKubernetesRequires(t *testing.T) {
 		t.Fatal(err)
 	}
 	mutations, err := nodeaccess.StaticMutations()
-	count := 0
+	produced := map[string][]string{}
 	for _, p := range policies(t, mutations, err, "MutatingAdmissionPolicy") {
 		for _, m := range p.Spec.Mutations {
-			count++
+			for _, field := range []string{"namespaceSelector", "scope", "matchConditions"} {
+				if strings.Contains(m.JSONPatch.Expression, "'/"+field+"'") {
+					produced[p.Metadata.Name] = append(produced[p.Metadata.Name], field)
+				}
+			}
 			ast, issues := env.Compile(standIn(m.JSONPatch.Expression, "patch(", ")"))
 			if issues.Err() != nil {
 				t.Fatal(issues.Err())
@@ -380,7 +465,12 @@ func TestPatchesReturnTheTypeKubernetesRequires(t *testing.T) {
 			}
 		}
 	}
-	if count != 4 {
-		t.Fatalf("checked %d patches", count)
+	fields := []string{"namespaceSelector", "scope", "matchConditions"}
+	want := map[string][]string{
+		"brimble-webhook-scope" + nodeaccess.StaticSuffix:          fields,
+		"brimble-admission-policy-scope" + nodeaccess.StaticSuffix: fields,
+	}
+	if !reflect.DeepEqual(produced, want) {
+		t.Fatalf("each policy must fix the selector, the scope and the API address: got %v", produced)
 	}
 }
