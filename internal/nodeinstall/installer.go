@@ -42,6 +42,8 @@ type Installer struct {
 	// phases this agent listed.
 	AgentVersion string
 	Capabilities []string
+	// GateServing waits until the deny gate answers with this certificate; nil asks the gate on this machine.
+	GateServing func(ctx context.Context, certificate []byte) error
 }
 
 // PeerReporter is the WireGuard network (nodenetwork.Manager implements it).
@@ -52,6 +54,10 @@ type PeerReporter interface {
 
 type installation struct {
 	AppEgress bool `json:"appEgress,omitempty"`
+	// Gate is set where the deny gate is installed. Nodes installed before it existed get it at their next upgrade.
+	Gate bool `json:"gate,omitempty"`
+	// GatePending is set before the gate's files change, until the gate and k3s have both been restarted with them.
+	GatePending bool `json:"gatePending,omitempty"`
 	InstallRecord
 	ConfigHash string `json:"configHash"`
 	// LoadedConfigHash is the config k3s last became healthy with. It differs from ConfigHash when the agent stopped
@@ -98,10 +104,11 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		ServiceCIDR: plan.GetServiceCidr(),
 		CiliumMTU:   plan.GetCiliumMtu(),
 	}
-	intent.AppEgress = i.AppEgress
+	intent.AppEgress, intent.Gate = i.AppEgress, i.wantsGate(plan)
 	if old, err := os.ReadFile(i.Files.Path(IntentPath)); err == nil {
 		var existing installation
 		decodeErr := json.Unmarshal(old, &existing)
+		intent.Gate, intent.GatePending = existing.Gate, existing.GatePending
 		intent.LoadedConfigHash, intent.LoadedFilesHash = existing.LoadedConfigHash, existing.LoadedFilesHash
 		// k3s was never healthy with the saved config, so nothing depends on it yet. The control plane this server had to
 		// join through may be gone by now, and only a new address lets it join at all.
@@ -201,6 +208,12 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		}
 		changed = changed || admissionChanged
 	}
+	if intent.Gate {
+		if err := i.updateGate(ctx, &intent); err != nil {
+			return nil, err
+		}
+		changed = changed || intent.GatePending
+	}
 	configChanged, err := i.Files.Write(ConfigPath, config, 0o600)
 	if err != nil {
 		return nil, err
@@ -258,6 +271,9 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		if _, err := i.Commands.Run(ctx, nil, "systemctl", "restart", "--no-block", unit); err != nil {
 			return nil, err
 		}
+	}
+	if err := i.gateDone(&intent); err != nil {
+		return nil, err
 	}
 	poll := i.Poll
 	if poll <= 0 {

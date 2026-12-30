@@ -148,6 +148,8 @@ func installerFixture(t *testing.T) (Installer, *nodepb.InstallPlan, *runnerSimu
 		Fetcher:  Fetcher{Client: server.Client(), RetryDelay: time.Millisecond},
 		Options:  checkOptions(),
 		Poll:     time.Millisecond,
+		// There is no real gate behind the simulated systemctl.
+		GateServing: func(context.Context, []byte) error { return nil },
 	}
 	if _, err := installer.Files.Write("/var/lib/rancher/k3s/server/tls/server-ca.crt", []byte("CA fixture"), 0o600); err != nil {
 		t.Fatal(err)

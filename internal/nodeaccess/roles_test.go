@@ -56,7 +56,7 @@ func TestClusterWideReads(t *testing.T) {
 // What Brimble installs must be usable, by everyone who may edit and only for reading by viewers.
 func TestAddOnObjectsJoinTheBuiltInRoles(t *testing.T) {
 	joined := map[string][]manifest{}
-	for _, role := range customerRoles() {
+	for _, role := range customerRoles(adminRules()) {
 		for label := range role["metadata"].(manifest)["labels"].(manifest) {
 			if builtIn, ok := strings.CutPrefix(label, "rbac.authorization.k8s.io/aggregate-to-"); ok {
 				joined[builtIn] = append(joined[builtIn], role["rules"].([]manifest)...)

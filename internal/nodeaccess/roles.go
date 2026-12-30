@@ -27,7 +27,8 @@ func memberRules() []manifest {
 }
 
 // adminRules let an admin list workloads in every namespace, Brimble's included, as "kubectl get pods -A" does.
-// Secrets, ConfigMaps, logs and exec stay out: those hold or reach platform keys.
+// Secrets, ConfigMaps, logs and exec stay out: those hold or reach platform keys. Operators do not fit in these rules:
+// Kubernetes lets nobody grant a permission they do not hold, and each operator needs a different set.
 func adminRules() []manifest {
 	return append(memberRules(),
 		rule("", readVerbs, "nodes", "persistentvolumes", "persistentvolumeclaims", "pods", "services", "endpoints", "events",
@@ -76,9 +77,10 @@ func addOnRoles() []manifest {
 }
 
 // customerRoles are the cluster roles members are given on top of the built-in ones in their namespaces.
-func customerRoles() []manifest {
+// forAdmins are the narrow or the wide rules, see customerRules.
+func customerRoles(forAdmins []manifest) []manifest {
 	admin := resource("rbac.authorization.k8s.io/v1", "ClusterRole", adminRole, "")
-	admin["rules"] = adminRules()
+	admin["rules"] = forAdmins
 	member := resource("rbac.authorization.k8s.io/v1", "ClusterRole", readRole, "")
 	member["rules"] = memberRules()
 	return append(addOnRoles(), admin, member)

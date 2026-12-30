@@ -110,9 +110,11 @@ func TestInstallerWritesStaticPoliciesBeforeStartingServer(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &config) != nil {
 		t.Fatalf("admission config: %v", err)
 	}
-	if len(config.Plugins) != 2 || config.Plugins[0].Name != "PodSecurity" || config.Plugins[1].Name != "ValidatingAdmissionPolicy" ||
+	if len(config.Plugins) != 3 || config.Plugins[0].Name != "PodSecurity" || config.Plugins[1].Name != "ValidatingAdmissionPolicy" ||
 		config.Plugins[1].Configuration.Kind != "ValidatingAdmissionPolicyConfiguration" ||
-		config.Plugins[1].Configuration.StaticManifestsDir != StaticPolicyDir {
+		config.Plugins[1].Configuration.StaticManifestsDir != StaticPolicyDir ||
+		config.Plugins[2].Name != "MutatingAdmissionPolicy" || config.Plugins[2].Configuration.Kind != "MutatingAdmissionPolicyConfiguration" ||
+		config.Plugins[2].Configuration.StaticManifestsDir != StaticMutationDir {
 		t.Fatalf("unexpected admission config %+v", config)
 	}
 	if filepath.Dir(AdmissionConfigPath) == StaticPolicyDir {
@@ -131,7 +133,7 @@ func TestInstallerWorkerHasNoStaticPolicies(t *testing.T) {
 	if _, err := i.Install(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{StaticPolicyPath, AdmissionConfigPath} {
+	for _, path := range []string{StaticPolicyPath, StaticMutationPath, AdmissionConfigPath} {
 		if _, err := os.Stat(i.Files.Path(path)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("worker wrote %s", path)
 		}

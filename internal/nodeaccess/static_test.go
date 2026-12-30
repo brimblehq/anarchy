@@ -112,7 +112,7 @@ func TestRefusalsSayWhatToChange(t *testing.T) {
 			if len(message) < 40 || strings.Contains(message, "denied this request") {
 				t.Errorf("%s: %q doesn't say what to change", item.Metadata.Name, message)
 			}
-			if other, taken := seen[message]; taken && message != ScopeMessage {
+			if other, taken := seen[message]; taken && message != ScopeMessage && message != AddressMessage {
 				t.Errorf("%s and %s refuse with the same message", item.Metadata.Name, other)
 			}
 			seen[message] = item.Metadata.Name
@@ -141,7 +141,7 @@ func TestLoadBalancerSettingsBrimbleIgnoresAreRefused(t *testing.T) {
 func TestAdmissionObjectPolicyOnlyGuardsBrimbleNamesFromCustomers(t *testing.T) {
 	policy := admissionObjectPolicy()[0]["spec"].(manifest)
 	conditions := policy["matchConditions"].([]manifest)
-	if len(conditions) != 1 || !strings.Contains(conditions[0]["expression"].(string), "system:serviceaccount:brimble-access:member-") {
+	if len(conditions) != 1 || conditions[0]["expression"] != customerIdentity {
 		t.Fatal("the guard must only match customer identities, so Brimble's own repairs still work")
 	}
 	expression := policy["validations"].([]manifest)[0]["expression"].(string)
@@ -172,9 +172,12 @@ func TestNetworkGuardrailsCannotBeRemovedByCustomers(t *testing.T) {
 		if guard == nil || !bound {
 			t.Fatalf("dedicated=%v: the network rules guard and its binding must be in the common set", dedicated)
 		}
+		if condition := guard["spec"].(map[string]interface{})["matchConditions"].([]interface{})[0].(map[string]interface{}); condition["expression"] != customerIdentity {
+			t.Fatal("the guard must match every customer identity")
+		}
 		raw, _ := json.Marshal(guard["spec"])
 		spec := string(raw)
-		for _, want := range []string{`"cilium.io"`, `"ciliumclusterwidenetworkpolicies"`, `"customresourcedefinitions"`, `"DELETE"`, `"UPDATE"`, "endsWith('.cilium.io')", "startsWith('brimble-')", "oldObject.metadata.name", "system:serviceaccount:brimble-access:member-"} {
+		for _, want := range []string{`"cilium.io"`, `"ciliumclusterwidenetworkpolicies"`, `"customresourcedefinitions"`, `"DELETE"`, `"UPDATE"`, "endsWith('.cilium.io')", "startsWith('brimble-')", "oldObject.metadata.name"} {
 			if !strings.Contains(spec, want) {
 				t.Fatalf("guard is missing %s", want)
 			}
@@ -252,9 +255,14 @@ func TestStaticPoliciesLimitWhatCustomerWebhooksCanReach(t *testing.T) {
 					t.Fatalf("%s lets cluster-scoped rules reach API group %q", item.Metadata.Name, group)
 				}
 			}
-			if len(spec.Validations) != 1 || spec.Validations[0].Message != ScopeMessage ||
-				!strings.Contains(spec.Validations[0].Expression, "namespaceSelector") {
+			if len(spec.Validations) != 2 {
+				t.Fatalf("%s has %d checks, want the namespace selector and the API address", item.Metadata.Name, len(spec.Validations))
+			}
+			if selector := spec.Validations[0]; selector.Message != ScopeMessage || !strings.Contains(selector.Expression, "namespaceSelector") {
 				t.Fatalf("%s must require a namespace selector and say how to fix it", item.Metadata.Name)
+			}
+			if address := spec.Validations[1]; address.Message != AddressMessage || !strings.Contains(address.Expression, skipAPIAddress) {
+				t.Fatalf("%s must require the API address exclusion and say how to fix it", item.Metadata.Name)
 			}
 		}
 		if len(found) != len(want) {

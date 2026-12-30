@@ -251,6 +251,9 @@ func newNodeInstallCmd() *cobra.Command {
 					go proxy.Run(snapshots)
 				}
 				if role == "server" {
+					if err := installer.RefreshRules(); err != nil {
+						logf("Kubernetes access rules were not refreshed: %v", err)
+					}
 					if issuer != nil {
 						go issuer.Run(snapshots, kubectl, logf)
 					}
