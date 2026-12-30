@@ -66,13 +66,23 @@ func CheckRemoved(files Files) error {
 // CredentialRevoked reports whether the cluster service said this machine's credential was revoked. The code alone is
 // not enough: gRPC also turns a proxy's or firewall's HTTP 403 into PermissionDenied.
 func CredentialRevoked(err error) bool {
-	return status.Code(err) == codes.PermissionDenied && strings.Contains(status.Convert(err).Message(), "credential revoked")
+	return strings.Contains(refusal(err), "credential revoked")
+}
+
+// refusal is what the cluster service itself said when it denied a request, or "". status.Convert would return the text
+// of the outermost error instead, which hides the reason once an error has its own message for the user.
+func refusal(err error) string {
+	var answer interface{ GRPCStatus() *status.Status }
+	if !errors.As(err, &answer) || answer.GRPCStatus().Code() != codes.PermissionDenied {
+		return ""
+	}
+	return answer.GRPCStatus().Message()
 }
 
 // RemovedFromCluster reports whether the cluster goes on without this machine. After a cluster was deleted the cluster
 // service says only that the credential was revoked.
 func RemovedFromCluster(err error) bool {
-	return CredentialRevoked(err) && strings.Contains(status.Convert(err).Message(), "removed from its cluster")
+	return CredentialRevoked(err) && strings.Contains(refusal(err), "removed from its cluster")
 }
 
 // MustStayStopped reports a server on which Kubernetes was, or still has to be, stopped after its removal.

@@ -77,6 +77,10 @@ func TestServerRemovedFromALivingClusterStopsKubernetes(t *testing.T) {
 	logf := func(string, ...any) {}
 	files := Files{Root: t.TempDir()}
 	removed := status.Error(codes.PermissionDenied, "node credential revoked: this server was removed from its cluster")
+	// Registration gives the refusal its own message, which must not hide the reason.
+	if !RemovedFromCluster(&nodeagent.ExitError{Code: 78, Message: "node credential revoked; operator intervention required", Err: removed}) {
+		t.Fatal("a removed server that restarts would keep Kubernetes running")
+	}
 	stops := 0
 	var exit *nodeagent.ExitError
 	err := StopIfRevoked(files, fmt.Errorf("enrollment was refused: %w", removed), func() {
