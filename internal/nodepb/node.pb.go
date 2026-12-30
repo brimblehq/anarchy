@@ -4064,7 +4064,10 @@ type Health struct {
 	// The node has peer rules but could not read all their counters, so peer_rule_drops is incomplete or empty. A
 	// missing count is not a zero. Legacy agents omit this.
 	PeerRuleDropsUnknown bool `protobuf:"varint,11,opt,name=peer_rule_drops_unknown,json=peerRuleDropsUnknown,proto3" json:"peer_rule_drops_unknown,omitempty"`
-	// 12-19 are free.
+	// The node could not read its WireGuard peers, so wireguard_peers is empty: its private network may be gone. That is
+	// not a node without peers. Legacy agents omit this.
+	WireguardPeersUnknown bool `protobuf:"varint,12,opt,name=wireguard_peers_unknown,json=wireguardPeersUnknown,proto3" json:"wireguard_peers_unknown,omitempty"`
+	// 13-19 are free.
 	// The running agent's version, sent on every heartbeat so a self-update shows without registering again.
 	AgentVersion string `protobuf:"bytes,20,opt,name=agent_version,json=agentVersion,proto3" json:"agent_version,omitempty"`
 	// Maintenance phases this agent can run: os-patch, reboot, upgrade, agent-update. Heracle never assigns a
@@ -4194,6 +4197,13 @@ func (x *Health) GetPeerRuleDrops() []*PeerRuleDrops {
 func (x *Health) GetPeerRuleDropsUnknown() bool {
 	if x != nil {
 		return x.PeerRuleDropsUnknown
+	}
+	return false
+}
+
+func (x *Health) GetWireguardPeersUnknown() bool {
+	if x != nil {
+		return x.WireguardPeersUnknown
 	}
 	return false
 }
@@ -5462,7 +5472,7 @@ const file_node_proto_rawDesc = "" +
 	"EtcdMember\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\alearner\x18\x02 \x01(\bR\alearner\x12\x18\n" +
-	"\ahealthy\x18\x03 \x01(\bR\ahealthy\"\xad\x06\n" +
+	"\ahealthy\x18\x03 \x01(\bR\ahealthy\"\xe5\x06\n" +
 	"\x06Health\x12+\n" +
 	"\x11autoscaler_status\x18\x18 \x01(\tR\x10autoscalerStatus\x128\n" +
 	"\tresources\x18\x17 \x01(\v2\x1a.clusternode.NodeResourcesR\tresources\x12\x1f\n" +
@@ -5478,7 +5488,8 @@ const file_node_proto_rawDesc = "" +
 	"\fetcd_storage\x18\t \x01(\v2\x18.clusternode.EtcdStorageR\vetcdStorage\x12B\n" +
 	"\x0fpeer_rule_drops\x18\n" +
 	" \x03(\v2\x1a.clusternode.PeerRuleDropsR\rpeerRuleDrops\x125\n" +
-	"\x17peer_rule_drops_unknown\x18\v \x01(\bR\x14peerRuleDropsUnknown\x12#\n" +
+	"\x17peer_rule_drops_unknown\x18\v \x01(\bR\x14peerRuleDropsUnknown\x126\n" +
+	"\x17wireguard_peers_unknown\x18\f \x01(\bR\x15wireguardPeersUnknown\x12#\n" +
 	"\ragent_version\x18\x14 \x01(\tR\fagentVersion\x12\"\n" +
 	"\fcapabilities\x18\x15 \x03(\tR\fcapabilities\x12F\n" +
 	"\x0fdeprecated_apis\x18\x16 \x03(\v2\x1d.clusternode.DeprecatedAPIUseR\x0edeprecatedApis\"\xa9\x01\n" +

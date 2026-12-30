@@ -314,7 +314,8 @@ func (p peerReport) PeerStatus(context.Context) ([]*nodepb.WireGuardPeerStatus, 
 	return p.peers, p.err
 }
 
-func TestHealthReportsWireGuardPeersBestEffort(t *testing.T) {
+// A node that can't read WireGuard says so, which is different from having no peers, and the rest still goes out.
+func TestHealthReportsUnreadableWireGuardAsUnknown(t *testing.T) {
 	i, p, _, _ := installerFixture(t)
 	if _, err := i.Install(context.Background(), p); err != nil {
 		t.Fatal(err)
@@ -322,12 +323,17 @@ func TestHealthReportsWireGuardPeersBestEffort(t *testing.T) {
 	seen := []*nodepb.WireGuardPeerStatus{{PublicKey: "peer", LatestHandshake: 1764676800, Endpoint: "198.51.100.7:40001"}}
 	i.Peers = peerReport{peers: seen}
 	health, err := i.Health(context.Background())
-	if err != nil || len(health.GetWireguardPeers()) != 1 || health.GetWireguardPeers()[0].GetEndpoint() != "198.51.100.7:40001" {
+	if err != nil || health.GetWireguardPeersUnknown() || len(health.GetWireguardPeers()) != 1 || health.GetWireguardPeers()[0].GetEndpoint() != "198.51.100.7:40001" {
 		t.Fatalf("health: %+v %v", health.GetWireguardPeers(), err)
 	}
-	i.Peers = peerReport{err: errors.New("wg: not found")}
+	i.Peers = peerReport{}
 	health, err = i.Health(context.Background())
-	if err != nil || len(health.GetWireguardPeers()) != 0 || len(health.GetEtcdMembers()) != 1 {
+	if err != nil || health.GetWireguardPeersUnknown() {
+		t.Fatalf("a node without peers was reported as unreadable: %v", err)
+	}
+	i.Peers = peerReport{err: errors.New("Unable to access interface: No such device")}
+	health, err = i.Health(context.Background())
+	if err != nil || !health.GetWireguardPeersUnknown() || len(health.GetWireguardPeers()) != 0 || len(health.GetEtcdMembers()) != 1 {
 		t.Fatalf("an unreadable WireGuard spoiled the rest of the report: %+v %v", health, err)
 	}
 }

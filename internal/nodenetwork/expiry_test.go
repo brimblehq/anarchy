@@ -100,8 +100,8 @@ func TestUnreachableClusterServiceExpiresBrimbleMachines(t *testing.T) {
 	a.err = errors.New("unavailable")
 	now = now.Add(BrimbleMachineGrace - time.Minute)
 	m.calls = nil
-	if err := manager.Sync(context.Background(), &applied); err == nil || len(m.calls) != 0 {
-		t.Fatalf("within the grace: %v, %v", err, m.commands())
+	if err := manager.Sync(context.Background(), &applied); err == nil || len(m.changes()) != 0 {
+		t.Fatalf("within the grace: %v, %v", err, m.changes())
 	}
 
 	now = now.Add(time.Minute)
@@ -120,8 +120,8 @@ func TestUnreachableClusterServiceExpiresBrimbleMachines(t *testing.T) {
 	}
 
 	m.calls = nil
-	if err := manager.Sync(context.Background(), &applied); err == nil || len(m.calls) != 0 {
-		t.Fatalf("an already stripped network was applied again: %v", m.commands())
+	if err := manager.Sync(context.Background(), &applied); err == nil || len(m.changes()) != 0 {
+		t.Fatalf("an already stripped network was applied again: %v", m.changes())
 	}
 
 	a.err = nil
@@ -130,6 +130,74 @@ func TestUnreachableClusterServiceExpiresBrimbleMachines(t *testing.T) {
 	}
 	if applied != full || !strings.Contains(syncconfInput(m), edgeKey) {
 		t.Fatal("the cluster service's unchanged answer was not applied again after the expiry")
+	}
+}
+
+// wg0 can disappear while the cluster service is down too. The node then goes by the last network it knows: with its
+// hubs and edges within the grace, without them after it.
+func TestUnreachableClusterServiceStillRepairsWG0(t *testing.T) {
+	for name, test := range map[string]struct {
+		outage time.Duration
+		peers  []string
+	}{
+		"within the grace": {time.Hour, []string{peerKey, hubKey, edgeKey}},
+		"after the grace":  {BrimbleMachineGrace, []string{peerKey}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+			m := &machine{hasWG: true, hasIPTables: true}
+			a := &agent{config: withBrimbleMachines()}
+			manager := newManager(t, m, a)
+			manager.Now = func() time.Time { return now }
+			var applied string
+			if err := manager.Sync(context.Background(), &applied); err != nil {
+				t.Fatal(err)
+			}
+			full := applied
+
+			a.err = errors.New("unavailable")
+			now = now.Add(test.outage)
+			m.hasInterface = false
+			if err := manager.Sync(context.Background(), &applied); err == nil {
+				t.Fatal("the failed call was not reported")
+			}
+			if !m.hasInterface || !m.up || !slices.Equal(m.peers, test.peers) {
+				t.Fatalf("wg0 was not repaired: exists %v, up %v, peers %v", m.hasInterface, m.up, m.peers)
+			}
+			if applied != "" {
+				t.Fatal("applied was not cleared, so a different rule in the next answer could be missed")
+			}
+
+			a.err = nil
+			if err := manager.Sync(context.Background(), &applied); err != nil || applied != full || len(m.peers) != 3 {
+				t.Fatalf("the next answer was not applied in full: %v, peers %v", err, m.peers)
+			}
+		})
+	}
+}
+
+// A revocation that was only partly applied is newer than the saved network: a repair must not bring the hub back.
+func TestRepairPrefersAPartlyAppliedNetwork(t *testing.T) {
+	m := &machine{hasWG: true, hasIPTables: true}
+	a := &agent{config: withBrimbleMachines()}
+	manager := newManager(t, m, a)
+	var applied string
+	if err := manager.Sync(context.Background(), &applied); err != nil {
+		t.Fatal(err)
+	}
+	a.config = config()
+	manager.Commands = failing{machine: m, command: "wg syncconf"}
+	if err := manager.Sync(context.Background(), &applied); err == nil {
+		t.Fatal("a half applied network was not reported")
+	}
+	manager.Commands = m
+	a.err = errors.New("unavailable")
+	m.hasInterface = false
+	if err := manager.Sync(context.Background(), &applied); err == nil {
+		t.Fatal("the failed call was not reported")
+	}
+	if !m.up || !slices.Equal(m.peers, []string{peerKey}) {
+		t.Fatalf("the repair used the older network: up %v, peers %v", m.up, m.peers)
 	}
 }
 

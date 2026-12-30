@@ -46,17 +46,18 @@ type nodeView struct {
 	} `json:"status"`
 }
 
-// peerStatus is best effort, like the rest of the health report. A node that sends no peers is one the cluster service
-// says nothing about, rather than blaming every peer.
-func (i Installer) peerStatus(ctx context.Context) []*nodepb.WireGuardPeerStatus {
+// peerStatus returns the peers and whether they are unknown. When WireGuard can't be read, for example because wg0 is
+// missing, no peers are sent and they are reported unknown: the cluster service then blames none of them, and can
+// alert on a node whose private network stays broken instead of reading it as a node without peers.
+func (i Installer) peerStatus(ctx context.Context) ([]*nodepb.WireGuardPeerStatus, bool) {
 	if i.Peers == nil {
-		return nil
+		return nil, false
 	}
 	peers, err := i.Peers.PeerStatus(ctx)
 	if err != nil {
-		return nil
+		return nil, true
 	}
-	return peers
+	return peers, false
 }
 
 // peerRuleDrops returns the counts and whether they are unknown. When the counters can't be read the counts are
@@ -142,7 +143,7 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 			health.K3SVersion = running
 		}
 	}
-	health.WireguardPeers = i.peerStatus(ctx)
+	health.WireguardPeers, health.WireguardPeersUnknown = i.peerStatus(ctx)
 	health.PeerRuleDrops, health.PeerRuleDropsUnknown = i.peerRuleDrops(ctx)
 	if record.Role == Worker {
 		return health, nil

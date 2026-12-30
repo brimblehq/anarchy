@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"google.golang.org/grpc"
@@ -31,6 +32,23 @@ type machine struct {
 	hasApt       bool
 	// jumps are the INPUT rules already in place, by iptables binary and rule.
 	jumps map[string]bool
+	// What wg0 holds now, as the commands left it.
+	up      bool
+	address string
+	peers   []string
+}
+
+// failing makes one command fail, as on a machine whose kernel can't create wg0.
+type failing struct {
+	*machine
+	command string
+}
+
+func (f failing) Run(ctx context.Context, input []byte, name string, args ...string) ([]byte, error) {
+	if strings.HasPrefix(call{name: name, args: args}.String(), f.command) {
+		return nil, errors.New("Operation not supported")
+	}
+	return f.machine.Run(ctx, input, name, args...)
 }
 
 // jumpKey names an INPUT rule the same way for -C and -I.
@@ -75,14 +93,50 @@ func (m *machine) Run(_ context.Context, input []byte, name string, args ...stri
 		}
 	case name == "env" && strings.Contains(strings.Join(args, " "), "install -y"):
 		m.hasWG, m.hasIPTables = true, true
-	case name == "ip" && len(args) >= 2 && args[0] == "link" && args[1] == "show":
+	case name == "ip" && slices.Contains(args, "show") || name == "wg" && len(args) > 0 && args[0] == "show":
 		if !m.hasInterface {
 			return nil, errors.New("Device \"wg0\" does not exist.")
 		}
+		return []byte(m.show(name, args)), nil
 	case name == "ip" && len(args) >= 2 && args[0] == "link" && args[1] == "add":
-		m.hasInterface = true
+		m.hasInterface, m.up, m.address, m.peers = true, false, "", nil
+	case name == "ip" && len(args) >= 3 && args[0] == "address" && args[1] == "replace":
+		m.address = args[2]
+	case name == "ip" && len(args) >= 2 && args[0] == "link" && args[1] == "set":
+		m.up = slices.Contains(args, "up")
+	case name == "wg" && len(args) > 0 && args[0] == "syncconf":
+		m.peers = nil
+		for _, line := range strings.Split(string(input), "\n") {
+			if key, ok := strings.CutPrefix(line, "PublicKey = "); ok {
+				m.peers = append(m.peers, key)
+			}
+		}
 	}
 	return nil, nil
+}
+
+// show prints wg0 the way iproute2 and wg do.
+func (m *machine) show(name string, args []string) string {
+	switch {
+	case name == "wg":
+		return strings.Join(m.peers, "\n") + "\n"
+	case slices.Contains(args, "address"):
+		if m.address == "" {
+			return ""
+		}
+		return "5: wg0    inet " + m.address + " scope global wg0\\       valid_lft forever preferred_lft forever\n"
+	case m.up:
+		return "5: wg0: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 1420 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000\\    link/none\n"
+	default:
+		return "5: wg0: <POINTOPOINT,NOARP> mtu 1420 qdisc noqueue state DOWN mode DEFAULT group default qlen 1000\\    link/none\n"
+	}
+}
+
+// changes are the commands run since the last reset, without the ones that only read wg0.
+func (m *machine) changes() []string {
+	return slices.DeleteFunc(m.commands(), func(command string) bool {
+		return slices.Contains([]string{"ip -o link show dev wg0", "ip -o -4 address show dev wg0", "wg show wg0 peers"}, command)
+	})
 }
 
 func (m *machine) commands() []string {
@@ -251,8 +305,11 @@ func TestSyncAppliesOnlyChanges(t *testing.T) {
 		t.Fatalf("first sync: %v %d", err, len(m.calls))
 	}
 	m.calls = nil
-	if err := manager.Sync(context.Background(), &applied); err != nil || len(m.calls) != 0 {
-		t.Fatalf("an unchanged network was reapplied: %v", m.commands())
+	if err := manager.Sync(context.Background(), &applied); err != nil || len(m.changes()) != 0 {
+		t.Fatalf("a healthy interface was not left alone: %v %v", err, m.changes())
+	}
+	if len(m.calls) == 0 {
+		t.Fatal("the interface was not checked")
 	}
 	a.config.Peers = append(a.config.Peers, &nodepb.WireGuardPeer{PublicKey: peerKey, Endpoint: "203.0.113.11:51820", AllowedIps: []string{"100.96.0.3/32"}})
 	if err := manager.Sync(context.Background(), &applied); err != nil || len(m.calls) == 0 {
@@ -266,6 +323,85 @@ func TestSyncAppliesOnlyChanges(t *testing.T) {
 	a.err = errors.New("unavailable")
 	if err := manager.Sync(context.Background(), &applied); err == nil {
 		t.Fatal("a failed call was not reported")
+	}
+}
+
+// The cluster service keeps sending the same network, so only looking at wg0 itself shows that it is gone or broken.
+func TestSyncRepairsWG0WhenTheNetworkIsUnchanged(t *testing.T) {
+	for name, spoil := range map[string]func(*machine){
+		"missing":        func(m *machine) { m.hasInterface = false },
+		"down":           func(m *machine) { m.up = false },
+		"no address":     func(m *machine) { m.address = "" },
+		"wrong address":  func(m *machine) { m.address = "100.96.0.9/16" },
+		"no peers":       func(m *machine) { m.peers = nil },
+		"different peer": func(m *machine) { m.peers = []string{hubKey} },
+		"one too many":   func(m *machine) { m.peers = append(m.peers, hubKey) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := &machine{hasWG: true, hasIPTables: true}
+			manager := newManager(t, m, &agent{config: config()})
+			var applied string
+			if err := manager.Sync(context.Background(), &applied); err != nil {
+				t.Fatal(err)
+			}
+			spoil(m)
+			m.calls = nil
+			if err := manager.Sync(context.Background(), &applied); err != nil {
+				t.Fatal(err)
+			}
+			if !m.hasInterface || !m.up || m.address != "100.96.0.2/16" || !slices.Equal(m.peers, []string{peerKey}) {
+				t.Fatalf("wg0 was not repaired: exists %v, up %v, address %q, peers %v", m.hasInterface, m.up, m.address, m.peers)
+			}
+			if created := slices.Contains(m.commands(), "ip link add dev wg0 type wireguard"); created != (name == "missing") {
+				t.Fatalf("wg0 created: %v\n%s", created, strings.Join(m.commands(), "\n"))
+			}
+			m.calls = nil
+			if err := manager.Sync(context.Background(), &applied); err != nil || len(m.changes()) != 0 {
+				t.Fatalf("a repaired interface was changed again: %v %v", err, m.changes())
+			}
+		})
+	}
+}
+
+// A network is only confirmed while it is really on wg0: a repair that fails is reported, not confirmed, and retried.
+func TestSyncDoesNotConfirmAFailedRepair(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	m := &machine{hasWG: true, hasIPTables: true}
+	manager := newManager(t, m, &agent{config: config()})
+	manager.Now = func() time.Time { return now }
+	var applied string
+	if err := manager.Sync(context.Background(), &applied); err != nil {
+		t.Fatal(err)
+	}
+	confirmed := now
+	m.hasInterface = false
+	now = now.Add(2 * confirmEvery)
+	manager.Commands = failing{machine: m, command: "ip link add"}
+	if err := manager.Sync(context.Background(), &applied); err == nil {
+		t.Fatal("a failed repair was not reported")
+	}
+	if at, ok := manager.confirmedAt(); !ok || !at.Equal(confirmed) {
+		t.Fatalf("a failed repair moved the confirmation to %v", at)
+	}
+	manager.Commands = m
+	if err := manager.Sync(context.Background(), &applied); err != nil || !m.up {
+		t.Fatalf("the repair was not tried again: %v", err)
+	}
+	if at, _ := manager.confirmedAt(); !at.Equal(now) {
+		t.Fatalf("a finished repair was not confirmed: %v", at)
+	}
+}
+
+func TestLinkUpReadsTheFlagsAndNotTheState(t *testing.T) {
+	for link, want := range map[string]bool{
+		"5: wg0: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 1420 state UNKNOWN": true,
+		"5: wg0: <POINTOPOINT,NOARP> mtu 1420 state DOWN":                false,
+		"5: wg0: <POINTOPOINT,NOARP,LOWER_UP> mtu 1420 state UP":         false,
+		"": false,
+	} {
+		if linkUp(link) != want {
+			t.Errorf("linkUp(%q) = %v", link, !want)
+		}
 	}
 }
 

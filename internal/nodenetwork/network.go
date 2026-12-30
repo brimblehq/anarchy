@@ -119,23 +119,34 @@ func (m Manager) privateKey() (*ecdh.PrivateKey, error) {
 	return private, nil
 }
 
-// Sync fetches the network once and applies it when it changed. When that fails at any step, access hubs and load
-// balancer edges are taken off wg0 once BrimbleMachineGrace has passed since the node last matched the network, so a
-// revocation the node never heard of, or could not apply, still ends.
+// Sync fetches the network once and applies it when it changed or when wg0 no longer matches it. When that fails at any
+// step, access hubs and load balancer edges are taken off wg0 once BrimbleMachineGrace has passed since the node last
+// matched the network, so a revocation the node never heard of, or could not apply, still ends. While the cluster
+// service can't be reached, a lost wg0 is restored from the last known network.
 func (m Manager) Sync(ctx context.Context, applied *string) error {
 	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	config, err := m.Agent.GetNetwork(callCtx, &nodepb.GetNetworkRequest{Capabilities: Capabilities})
 	cancel()
 	if err != nil {
-		return errors.Join(err, m.expireBrimbleMachines(ctx, applied))
+		if expireErr := m.expireBrimbleMachines(ctx, applied); expireErr != nil {
+			return errors.Join(err, expireErr)
+		}
+		return errors.Join(err, m.repairLast(ctx, applied))
 	}
 	fingerprint, err := fingerprintOf(config)
 	if err != nil {
 		return errors.Join(err, m.expireBrimbleMachines(ctx, applied))
 	}
 	if applied != nil && *applied == fingerprint {
-		m.confirm()
-		return nil
+		problem := m.checkInterface(ctx, config)
+		if problem == nil {
+			m.confirm()
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		m.logf("applying the unchanged WireGuard network again: %v", problem)
 	}
 	if err := m.Apply(ctx, config); err != nil {
 		return errors.Join(err, m.expireBrimbleMachines(ctx, applied))
@@ -147,7 +158,8 @@ func (m Manager) Sync(ctx context.Context, applied *string) error {
 	return nil
 }
 
-// Run keeps the interface in step with the cluster until ctx ends: peers come and go as nodes join and leave.
+// Run keeps the interface in step with the cluster until ctx ends: peers come and go as nodes join and leave, and an
+// interface that disappears or loses its settings is put back.
 func (m Manager) Run(ctx context.Context) error {
 	poll := m.Poll
 	if poll <= 0 {

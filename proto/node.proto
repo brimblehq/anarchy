@@ -533,7 +533,10 @@ message Health {
   // The node has peer rules but could not read all their counters, so peer_rule_drops is incomplete or empty. A
   // missing count is not a zero. Legacy agents omit this.
   bool peer_rule_drops_unknown = 11;
-  // 12-19 are free.
+  // The node could not read its WireGuard peers, so wireguard_peers is empty: its private network may be gone. That is
+  // not a node without peers. Legacy agents omit this.
+  bool wireguard_peers_unknown = 12;
+  // 13-19 are free.
   // The running agent's version, sent on every heartbeat so a self-update shows without registering again.
   string agent_version = 20;
   // Maintenance phases this agent can run: os-patch, reboot, upgrade, agent-update. Heracle never assigns a
