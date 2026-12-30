@@ -154,7 +154,10 @@ func (i Installer) ApplyReservations(ctx context.Context, p *nodepb.InstallPlan)
 // too, but a control plane can need longer than one command may run.
 func (i Installer) restartAndWait(ctx context.Context, record installation) error {
 	unit := unitName(record.Role)
-	before := i.invocation(ctx, unit)
+	before, err := i.invocation(ctx, unit)
+	if err != nil {
+		return err
+	}
 	if _, err := i.Commands.Run(ctx, nil, "systemctl", "restart", "--no-block", unit); err != nil {
 		return err
 	}
@@ -164,8 +167,8 @@ func (i Installer) restartAndWait(ctx context.Context, record installation) erro
 	}
 	for {
 		// Until the old process stops, its good health says nothing about the new settings.
-		restarted := before == "" || i.invocation(ctx, unit) != before
-		if restarted && i.healthyAgain(ctx, unit, record) {
+		current, err := i.invocation(ctx, unit)
+		if err == nil && current != "" && current != before && i.healthyAgain(ctx, unit, record) {
 			return nil
 		}
 		select {
@@ -195,11 +198,11 @@ func (i Installer) healthyAgain(ctx context.Context, unit string, record install
 	return false
 }
 
-// invocation is systemd's ID for this start of the unit. It is empty when unknown.
-func (i Installer) invocation(ctx context.Context, unit string) string {
+// invocation is systemd's ID for this start of the unit. It is empty when the unit hasn't started since boot.
+func (i Installer) invocation(ctx context.Context, unit string) (string, error) {
 	out, err := i.Commands.Run(ctx, nil, "systemctl", "show", "--property=InvocationID", "--value", unit)
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("cannot read when %s last started: %w", unit, err)
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(string(out)), nil
 }
