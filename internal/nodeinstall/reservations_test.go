@@ -2,6 +2,7 @@ package nodeinstall
 
 import (
 	"context"
+	"errors"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"os"
 	"strings"
@@ -36,23 +37,69 @@ func TestReservationConfig(t *testing.T) {
 		}
 	}
 }
-func TestReservationRestart(t *testing.T) {
-	i, p, runner, _ := installerFixture(t)
-	ctx := context.Background()
-	if _, err := i.Install(ctx, p); err != nil {
+
+// restartRunner behaves like systemd around a queued restart: the old k3s still answers the first poll, and the new one
+// needs a moment before it is Ready.
+type restartRunner struct {
+	*runnerSimulator
+	unreadable, stuck             bool
+	restarts, polls, healthChecks int
+}
+
+func (r *restartRunner) Run(ctx context.Context, input []byte, name string, args ...string) ([]byte, error) {
+	key := name + " " + strings.Join(args, " ")
+	switch {
+	case strings.Contains(key, "InvocationID"):
+		if r.unreadable {
+			return nil, errors.New("systemd did not answer")
+		}
+		if r.restarts == 0 || r.stuck {
+			return []byte("old\n"), nil
+		}
+		r.polls++
+		if r.polls == 1 {
+			return []byte("old\n"), nil
+		}
+		return []byte("new\n"), nil
+	case key == "systemctl restart --no-block k3s":
+		r.restarts++
+	case strings.HasPrefix(key, "systemctl is-active"):
+		r.healthChecks++
+		r.notReady = r.healthChecks == 1
+	}
+	return r.runnerSimulator.Run(ctx, input, name, args...)
+}
+
+func reservationFixture(t *testing.T) (Installer, *nodepb.InstallPlan, *restartRunner) {
+	t.Helper()
+	i, p, simulator, _ := installerFixture(t)
+	if _, err := i.Install(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
 	p.Phase = PhaseReservations
 	p.ReservedCpuMillis = 300
 	p.ReservedMemoryMib = 1500
-	runner.calls = nil
+	runner := &restartRunner{runnerSimulator: simulator}
+	i.Commands = runner
+	i.Poll = time.Millisecond
+	return i, p, runner
+}
+
+func TestReservationRestart(t *testing.T) {
+	i, p, runner := reservationFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	for range 2 {
 		if err := i.ApplyReservations(ctx, p); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if strings.Join(runner.calls, ",") != "systemctl restart k3s" {
-		t.Fatal(runner.calls)
+	if runner.restarts != 1 {
+		t.Fatalf("the same settings applied twice queued %d restarts", runner.restarts)
+	}
+	// One poll sees the old process, one sees the new process before it is Ready, and one sees it Ready.
+	if runner.polls != 3 || runner.healthChecks != 2 {
+		t.Fatalf("got %d polls and %d health checks: the old process counted, or the new one wasn't waited for", runner.polls, runner.healthChecks)
 	}
 	data, err := os.ReadFile(i.Files.Path(ConfigPath))
 	if err != nil {
@@ -66,6 +113,30 @@ func TestReservationRestart(t *testing.T) {
 	p.ReservedCpuMillis = 200
 	if i.ApplyReservations(ctx, p) == nil {
 		t.Fatal("accepted a decrease")
+	}
+}
+
+func TestReservationsDoNotRestartWithoutARestartID(t *testing.T) {
+	i, p, runner := reservationFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	runner.unreadable = true
+	if err := i.ApplyReservations(ctx, p); err == nil || runner.restarts != 0 {
+		t.Fatalf("restarted %d times without knowing which process ran before: %v", runner.restarts, err)
+	}
+	runner.unreadable = false
+	if err := i.ApplyReservations(ctx, p); err != nil || runner.restarts != 1 {
+		t.Fatalf("the next try must restart k3s, because its new settings are already on disk: %d restarts, %v", runner.restarts, err)
+	}
+}
+
+func TestReservationsFailWhenK3sNeverRestarts(t *testing.T) {
+	i, p, runner := reservationFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	runner.stuck = true
+	if err := i.ApplyReservations(ctx, p); !errors.Is(err, context.DeadlineExceeded) || runner.healthChecks != 0 {
+		t.Fatalf("the old process's health was accepted: %d health checks, %v", runner.healthChecks, err)
 	}
 }
 

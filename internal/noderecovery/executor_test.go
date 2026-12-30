@@ -26,6 +26,15 @@ func (h *fakeHost) step(s string) error {
 	}
 	return nil
 }
+func (h *fakeHost) count(step string) int {
+	n := 0
+	for _, call := range h.calls {
+		if call == step {
+			n++
+		}
+	}
+	return n
+}
 func (h *fakeHost) Prepare(context.Context, *pb.RecoveryTask, *pb.RecoveryInput, string) (Facts, error) {
 	return Facts{}, h.step("prepare")
 }
@@ -156,10 +165,10 @@ func TestDeniedFenceGrantCannotRunReset(t *testing.T) {
 	f.ready(t)
 	f.a.deny = true
 	r := f.e.Execute(context.Background(), f.task(t, "reset"))
-	if r.Status != "uncertain" {
+	if r.Status != "failed" || r.ErrorCode != neverStarted {
 		t.Fatal(r)
 	}
-	if strings.Contains(strings.Join(f.h.calls, ","), "reset") {
+	if f.h.count("reset") != 0 {
 		t.Fatal("reset executed without a grant")
 	}
 }
@@ -179,26 +188,30 @@ func TestInterruptedResetNeverReplaysOrSkipsAhead(t *testing.T) {
 			t.Fatal(r)
 		}
 	}
-	n := 0
-	for _, s := range f.h.calls {
-		if s == "reset" {
-			n++
-		}
-	}
-	if n != 1 {
+	if n := f.h.count("reset"); n != 1 {
 		t.Fatalf("reset called %d times", n)
 	}
 }
-func TestLostGrantResponseDoesNotPermitRetry(t *testing.T) {
+
+// Without a grant the step never ran, so a new grant may run it, but only once.
+func TestFreshGrantRunsARefusedResetExactlyOnce(t *testing.T) {
 	f := setup(t)
 	f.ready(t)
 	f.a.deny = true
 	task := f.task(t, "reset")
 	f.e.Execute(context.Background(), task)
+	if n := f.h.count("reset"); n != 0 {
+		t.Fatalf("reset called %d times without a grant", n)
+	}
 	f.a.deny = false
-	r := f.e.Execute(context.Background(), task)
-	if r.Status != "uncertain" || f.a.calls != 4 {
-		t.Fatal(r, f.a.calls)
+	for range 2 {
+		if r := f.e.Execute(context.Background(), task); r.Status != "succeeded" {
+			t.Fatal(r)
+		}
+	}
+	// prepare, hold, preserve, the refused reset and the granted one. The repeat only reports the saved result.
+	if n := f.h.count("reset"); n != 1 || f.a.calls != 5 {
+		t.Fatalf("reset called %d times after %d grants", n, f.a.calls)
 	}
 }
 func TestSuccessfulTaskIsIdempotent(t *testing.T) {
