@@ -88,7 +88,7 @@ func (t Taker) Run(ctx context.Context) error {
 	}
 	for {
 		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
-		task, err := t.Agent.GetSnapshotTask(callCtx, &nodepb.GetSnapshotTaskRequest{})
+		task, err := t.Agent.GetSnapshotTask(callCtx, &nodepb.GetSnapshotTaskRequest{PublicUploadSupported: true})
 		cancel()
 		if err == nil && task.GetSnapshotId() != "" {
 			t.report(ctx, t.Take(ctx, task))
@@ -124,7 +124,7 @@ func (t Taker) take(ctx context.Context, task *nodepb.SnapshotTask, result *node
 		return errors.New("invalid age recipient")
 	}
 	target, err := url.Parse(task.GetUploadUrl())
-	if err != nil || target.Scheme != "https" || target.Host == "" {
+	if err != nil || target.Scheme != "https" || target.Host == "" || target.User != nil {
 		return errors.New("the upload URL must be https")
 	}
 	if task.GetMaxBytes() <= 0 {
@@ -155,7 +155,7 @@ func (t Taker) take(ctx context.Context, task *nodepb.SnapshotTask, result *node
 		return err
 	}
 	defer func() { _ = os.Remove(encrypted) }()
-	if err := t.upload(ctx, task.GetUploadUrl(), encrypted, size); err != nil {
+	if err := t.upload(ctx, task.GetUploadUrl(), encrypted, size, task.GetPlatformStorage()); err != nil {
 		return err
 	}
 	result.SizeBytes, result.Sha256, result.K3SVersion, result.TokenFingerprint = size, digest, version, fingerprint
@@ -242,7 +242,7 @@ func (t Taker) encrypt(snapshot string, recipient age.Recipient, maxBytes int64)
 	return output.Name(), counter.written, hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-func (t Taker) upload(ctx context.Context, target, file string, size int64) error {
+func (t Taker) upload(ctx context.Context, target, file string, size int64, platform bool) error {
 	body, err := os.Open(file)
 	if err != nil {
 		return fmt.Errorf("open encrypted file: %w", err)
@@ -257,7 +257,9 @@ func (t Taker) upload(ctx context.Context, target, file string, size int64) erro
 	request.ContentLength = size
 	request.Header.Set("Content-Type", "application/octet-stream")
 	client := t.HTTP
-	if client == nil {
+	if !platform {
+		client = publicUploadClient
+	} else if client == nil {
 		client = http.DefaultClient
 	}
 	response, err := client.Do(request)

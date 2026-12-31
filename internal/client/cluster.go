@@ -25,6 +25,34 @@ type APISession struct {
 	ExpiresAt time.Time       `json:"expiresAt"`
 }
 
+// ClusterBackupSettings says where a cluster's backups go and whether they work.
+type ClusterBackupSettings struct {
+	Schedule               *string           `json:"schedule"`
+	Timezone               string            `json:"timezone"`
+	NextRunAt              *string           `json:"next_run_at"`
+	DefaultIntervalSeconds *int64            `json:"default_interval_seconds"`
+	RetentionDays          *int              `json:"retention_days"`
+	EffectiveRetentionDays *int              `json:"effective_retention_days"`
+	MaxRetentionDays       int               `json:"max_retention_days"`
+	RetentionCustomizable  bool              `json:"retention_customizable"`
+	CustomDestination      bool              `json:"custom_destination_enabled"`
+	Destination            BackupDestination `json:"destination"`
+	Availability           *string           `json:"availability"`
+	AvailabilityCheckedAt  *string           `json:"availability_checked_at"`
+	LastAvailableAt        *string           `json:"last_available_at"`
+	LastBackupAt           *string           `json:"last_backup_at"`
+	LastFailedAt           *string           `json:"last_failed_at"`
+	BackupProblem          *string           `json:"backup_problem"`
+}
+
+type UpdateClusterBackupSettingsRequest struct {
+	Schedule json.RawMessage `json:"schedule,omitempty"`
+	Timezone string          `json:"timezone,omitempty"`
+	// RetentionDays is a number, or null for the default; empty leaves it unchanged.
+	RetentionDays json.RawMessage    `json:"retention_days,omitempty"`
+	Destination   *BackupDestination `json:"destination,omitempty"`
+}
+
 type KubeconfigRequest struct {
 	RequestID string `json:"requestId"`
 	State     string `json:"state"`
@@ -96,6 +124,18 @@ func (c *Core) OpenAPISession(ctx context.Context, clusterID, publicKey, teamID 
 func (c *Core) ClusterChanges(ctx context.Context, clusterID, teamID string) ([]ClusterChange, error) {
 	var data []ClusterChange
 	_, err := c.http.DoJSON(ctx, Request{Method: http.MethodGet, Path: clusterPath(clusterID, "/changes"), TeamID: teamID}, &data)
+	return data, err
+}
+
+func (c *Core) ClusterBackupSettings(ctx context.Context, clusterID, teamID string) (ClusterBackupSettings, error) {
+	var data ClusterBackupSettings
+	_, err := c.http.DoJSON(ctx, Request{Method: http.MethodGet, Path: clusterPath(clusterID, "/backup-settings"), TeamID: teamID}, &data)
+	return data, err
+}
+
+func (c *Core) UpdateClusterBackupSettings(ctx context.Context, clusterID string, req UpdateClusterBackupSettingsRequest, teamID string) (ClusterBackupSettings, error) {
+	var data ClusterBackupSettings
+	_, err := c.http.DoJSON(ctx, Request{Method: http.MethodPatch, Path: clusterPath(clusterID, "/backup-settings"), Body: req, TeamID: teamID}, &data)
 	return data, err
 }
 

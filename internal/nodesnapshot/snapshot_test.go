@@ -99,7 +99,7 @@ func newSetup(t *testing.T) setup {
 		TokenPath:   filepath.Join(root, "token"),
 		WorkDir:     filepath.Join(root, "work"),
 	}
-	task := &nodepb.SnapshotTask{
+	task := &nodepb.SnapshotTask{PlatformStorage: true,
 		SnapshotId: "snap-1",
 		UploadUrl:  store.server.URL + "/cluster-a/snap-1.age?X-Amz-Signature=secret-signature",
 		Recipient:  identity.Recipient().String(),
@@ -238,5 +238,27 @@ func TestRunTakesOfferedTaskAndReportsIt(t *testing.T) {
 	defer agent.mu.Unlock()
 	if len(agent.reports) != 1 || agent.reports[0].GetSnapshotId() != "snap-1" || agent.reports[0].GetStatus() != "succeeded" {
 		t.Fatalf("reports = %v", agent.reports)
+	}
+}
+
+func TestCustomerUploadPolicy(t *testing.T) {
+	for _, address := range []string{"127.0.0.1:443", "10.0.0.2:443", "169.254.169.254:443", "[::1]:443", "[::ffff:192.168.1.1]:443", "[fc00::1]:443", "100.64.0.1:443"} {
+		if refuseNonPublic("tcp", address, nil) == nil {
+			t.Fatalf("allowed %s", address)
+		}
+	}
+	if err := refuseNonPublic("tcp", "1.1.1.1:443", nil); err != nil {
+		t.Fatal(err)
+	}
+	if publicUploadClient.Transport.(*http.Transport).Proxy != nil || publicUploadClient.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
+		t.Fatal("proxy or redirects enabled")
+	}
+	file := filepath.Join(t.TempDir(), "snapshot")
+	if err := os.WriteFile(file, []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := (Taker{}).upload(context.Background(), "https://127.0.0.1:443/key?signature=private-value", file, 4, false)
+	if !errors.Is(err, errNonPublicAddress) || strings.Contains(err.Error(), "private-value") {
+		t.Fatalf("unexpected failure: %v", err)
 	}
 }
