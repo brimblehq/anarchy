@@ -33,9 +33,12 @@ type ClusterBackupSettings struct {
 	RetentionCustomizable  bool              `json:"retention_customizable"`
 	CustomDestination      bool              `json:"custom_destination_enabled"`
 	Destination            BackupDestination `json:"destination"`
-	LastBackupAt           string            `json:"last_backup_at"`
-	LastFailedAt           string            `json:"last_failed_at"`
-	BackupProblem          string            `json:"backup_problem"`
+	Availability           *string           `json:"availability"`
+	AvailabilityCheckedAt  *string           `json:"availability_checked_at"`
+	LastAvailableAt        *string           `json:"last_available_at"`
+	LastBackupAt           *string           `json:"last_backup_at"`
+	LastFailedAt           *string           `json:"last_failed_at"`
+	BackupProblem          *string           `json:"backup_problem"`
 }
 
 type UpdateClusterBackupSettingsRequest struct {

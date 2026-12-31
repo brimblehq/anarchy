@@ -96,6 +96,9 @@ terminal. To replace the access keys, run the command again with the new ones.`,
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeClusterArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("region") && flags.endpoint == "" {
+				return errors.New("--region requires --endpoint")
+			}
 			request, err := flags.request(cmd.Flags().Changed("retention-days"))
 			if err != nil {
 				return err
@@ -127,6 +130,9 @@ terminal. To replace the access keys, run the command again with the new ones.`,
 				return printResult(settings)
 			}
 			ui.Success("New backups go to %s", describeDestination(settings.Destination.Type, settings.Destination))
+			if request.RetentionDays != nil {
+				printKV("Kept for", backupRetention(settings.EffectiveRetentionDays))
+			}
 			return nil
 		},
 	}
@@ -184,24 +190,38 @@ func (f clusterBackupFlags) addSecretKey(destination *client.BackupDestination) 
 	return nil
 }
 
+func backupRetention(days *int) string {
+	if days == nil {
+		return "as long as your bucket keeps them"
+	}
+	return fmt.Sprintf("%d days", *days)
+}
+
 func printClusterBackups(settings client.ClusterBackupSettings) {
 	ui.Title("Cluster backups")
 	printKV("Stored in", describeDestination(settings.Destination.Type, settings.Destination))
-	if settings.EffectiveRetentionDays != nil {
-		printKV("Kept for", fmt.Sprintf("%d days", *settings.EffectiveRetentionDays))
-	} else {
-		printKV("Kept for", "as long as your bucket keeps them")
-	}
-	if settings.LastBackupAt != "" {
-		printKV("Last backup", formatAgo(settings.LastBackupAt))
+	printKV("Kept for", backupRetention(settings.EffectiveRetentionDays))
+	if settings.LastBackupAt != nil {
+		printKV("Last backup", formatAgo(*settings.LastBackupAt))
 	} else {
 		printKV("Last backup", ui.Yellow("none yet"))
 	}
-	if settings.LastFailedAt != "" {
-		printKV("Last failure", ui.Red(formatAgo(settings.LastFailedAt)))
+	if settings.Availability != nil {
+		printKV("Latest object", *settings.Availability)
+		if settings.AvailabilityCheckedAt != nil {
+			printKV("Checked", formatAgo(*settings.AvailabilityCheckedAt))
+		}
+		if settings.LastAvailableAt != nil {
+			printKV("Last available", formatAgo(*settings.LastAvailableAt))
+		} else {
+			printKV("Last available", "none confirmed among recent backups")
+		}
 	}
-	if settings.BackupProblem != "" {
-		printKV("Problem", settings.BackupProblem)
+	if settings.LastFailedAt != nil {
+		printKV("Last failure", ui.Red(formatAgo(*settings.LastFailedAt)))
+	}
+	if settings.BackupProblem != nil {
+		printKV("Problem", *settings.BackupProblem)
 	}
 	fmt.Println()
 }

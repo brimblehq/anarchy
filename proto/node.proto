@@ -263,7 +263,9 @@ message WireGuardPeer {
   repeated string allowed_ips = 3;
 }
 
-message GetSnapshotTaskRequest {}
+message GetSnapshotTaskRequest {
+  bool public_upload_supported = 1; // Enforces the public-only transport for customer buckets.
+}
 
 // SnapshotTask: take an etcd snapshot, encrypt it with age to recipient, and PUT it to upload_url.
 message SnapshotTask {
@@ -275,6 +277,8 @@ message SnapshotTask {
   string recipient = 3;
   // Refuse to upload more than this many bytes of ciphertext.
   int64 max_bytes = 4;
+  // Only trusted platform destinations may use the platform network. Missing means public only.
+  bool platform_storage = 5;
 }
 
 message ReportSnapshotRequest {
