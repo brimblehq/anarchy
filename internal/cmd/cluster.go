@@ -25,7 +25,7 @@ func newClusterCmd() *cobra.Command {
 		Aliases: []string{"clusters", "k8s"},
 		Short:   "Reach your Kubernetes clusters and follow their changes",
 		Long: `Reach your Brimble Kubernetes clusters from this machine, and see how your
-changes to them are doing.
+changes to them and their backups are doing.
 
 Name the cluster you want, or leave it out to pick one from a list.
 
@@ -33,7 +33,7 @@ A cluster in private mode has no public Kubernetes API: kubectl reaches it only
 through "brimble cluster proxy", which opens a short-lived, encrypted tunnel to
 Brimble's access hubs with your Brimble login or API key.`,
 	}
-	cmd.AddCommand(newClusterListCmd(), newClusterProxyCmd(), newClusterKubectlCmd(), newClusterKubeconfigCmd(), newClusterChangesCmd())
+	cmd.AddCommand(newClusterListCmd(), newClusterProxyCmd(), newClusterKubectlCmd(), newClusterKubeconfigCmd(), newClusterChangesCmd(), newClusterBackupsCmd())
 	return cmd
 }
 
