@@ -171,7 +171,6 @@ func TestInvalidOptionsDoNotProbeAndBYOWarns(t *testing.T) {
 	}
 }
 
-// syncingProbe reports the clock as not synchronised for the first few checks, like a machine seconds after boot.
 type syncingProbe struct {
 	*probeSimulator
 	notYet int
