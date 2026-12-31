@@ -262,10 +262,8 @@ func drainPoolNode(ctx context.Context, k Kubectl, node poolNode, byo bool) erro
 	return nil
 }
 
-// releaseLostNode frees the pods and volumes of a dead worker. Its pods are already down, so a disruption budget or a
-// pod without a controller doesn't hold it back. A persistent volume that lives on the machine does: deleting the
-// machine would destroy it, and that is a person's decision: abandonLocalData says the owner of a BYO machine made it.
-// The caller then waits until every volume is detached.
+// Disruption budgets cannot protect pods on a dead worker. Local data still needs explicit consent before
+// removal.
 func releaseLostNode(ctx context.Context, k Kubectl, node poolNode, byo, abandonLocalData bool) error {
 	if node.ready() {
 		return fmt.Errorf("worker is Ready in Kubernetes, so it is not dead")

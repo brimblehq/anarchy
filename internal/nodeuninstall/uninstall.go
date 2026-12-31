@@ -17,7 +17,6 @@ import (
 	"github.com/brimblehq/anarchy/internal/nodenetwork"
 )
 
-// Runner runs a command on the machine; Files reads and removes paths. Both are faked in tests.
 type Runner interface {
 	Run(ctx context.Context, input []byte, name string, args ...string) ([]byte, error)
 }
@@ -75,7 +74,6 @@ const (
 	cliPath      = "/usr/local/bin/brimble"
 )
 
-// mountRoots are where Kubernetes mounts pod volumes and container filesystems.
 var mountRoots = []string{"/run/k3s", "/var/lib/kubelet", "/var/lib/rancher/k3s", "/var/run/cilium"}
 
 // netnsMounts starts the name of every pod network namespace.
@@ -88,9 +86,8 @@ var starters = []string{"brimble-node", "k3s", "k3s-agent"}
 // 90 seconds to stop.
 const stopChecks = 100
 
-// Uninstall first makes sure that Kubernetes has ended and that nothing is mounted under the files it deletes: a volume
-// that is still mounted would lose the files inside it. Otherwise it stops there. After that it does every step even
-// when one fails, then reports all failures together.
+// Uninstall must stop if Kubernetes is running or a volume is still mounted. Removing the mount path would
+// delete customer data.
 func (r Remover) Uninstall(ctx context.Context) error {
 	var failures []error
 	step := func(err error) {
@@ -237,7 +234,7 @@ func (r Remover) processesEnded(ctx context.Context, containers []process) error
 	return nil
 }
 
-// isKubernetes matches k3s's server or agent and its containerd, but not a k3s command such as kubectl.
+// Exclude short-lived commands such as kubectl.
 func isKubernetes(command string) bool {
 	args := append(strings.Fields(command), "", "")
 	switch path.Base(args[0]) {
@@ -255,7 +252,6 @@ func isShim(command string) bool {
 	return strings.Contains(command, "/var/lib/rancher/k3s/data/") && strings.Contains(command, "containerd-shim")
 }
 
-// list puts each entry on its own line and shortens a long list.
 func list(entries []string) string {
 	const most = 20
 	if more := len(entries) - most; more > 0 {
@@ -325,7 +321,6 @@ func (r Remover) processes(ctx context.Context) ([]process, error) {
 	return all, nil
 }
 
-// containerProcesses lists each of k3s's container shims and everything under it.
 func (r Remover) containerProcesses(ctx context.Context) ([]process, error) {
 	all, err := r.processes(ctx)
 	if err != nil {
@@ -351,9 +346,7 @@ func (r Remover) containerProcesses(ctx context.Context) ([]process, error) {
 	return found, nil
 }
 
-// unmount lazily unmounts every Kubernetes mount, deepest first, so a busy mount can't block the file removal. Then it
-// looks again and fails when anything is still mounted under a path that is deleted, because deleting would reach into
-// that volume. A lazily unmounted volume may still be in use, but its folder is a local one from then on.
+// Recheck mounts after lazy unmount. Deleting a path still backed by a volume would erase its contents.
 func (r Remover) unmount(ctx context.Context) error {
 	mounted, err := r.mountPoints()
 	if err != nil {
@@ -442,7 +435,6 @@ func (r Remover) resolve(items []string) ([]string, error) {
 	return resolved, nil
 }
 
-// within reports whether target is one of the folders or inside one.
 func within(target string, folders []string) bool {
 	return slices.ContainsFunc(folders, func(folder string) bool {
 		return target == folder || strings.HasPrefix(target, folder+"/")
@@ -453,7 +445,6 @@ func within(target string, folders []string) bool {
 // lxcbr0, and it isn't ours.
 var ciliumPodInterface = regexp.MustCompile(`^lxc(_health|[0-9a-f]+)$`)
 
-// removeInterfaces deletes the network interfaces Cilium and WireGuard created.
 func (r Remover) removeInterfaces(ctx context.Context) error {
 	out, err := r.Commands.Run(ctx, nil, "ip", "-o", "link", "show")
 	if err != nil {

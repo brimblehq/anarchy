@@ -75,8 +75,7 @@ type Options struct {
 	// WireGuardPublicKey and WireGuardEndpoint join the cluster's WireGuard network (bring-your-own machines).
 	WireGuardPublicKey string
 	WireGuardEndpoint  string
-	// ClockWait is how long the clock check waits for NTP to sync; it returns as soon as it does.
-	ClockWait time.Duration
+	ClockWait          time.Duration
 }
 
 // Probe intentionally has no mutation methods. Check-only and failed preflight never install or repair anything.

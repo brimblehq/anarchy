@@ -46,7 +46,6 @@ type Installer struct {
 	GateServing func(ctx context.Context, certificate []byte) error
 }
 
-// PeerReporter is the WireGuard network (nodenetwork.Manager implements it).
 type PeerReporter interface {
 	PeerStatus(ctx context.Context) ([]*nodepb.WireGuardPeerStatus, error)
 	PeerRuleDrops(ctx context.Context) ([]*nodepb.PeerRuleDrops, error)

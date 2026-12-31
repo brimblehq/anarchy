@@ -43,7 +43,6 @@ func clusterSessions(clusterID string) clusterproxy.Sessions {
 	}
 }
 
-// listenProxy binds the local proxy port, explaining the usual reason it is taken.
 func listenProxy(port int) (net.Listener, error) {
 	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {

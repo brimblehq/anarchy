@@ -112,7 +112,6 @@ func TestServerRemovedFromALivingClusterStopsKubernetes(t *testing.T) {
 	}
 }
 
-// stopRunner is a server with one running container, on which the commands in fail don't work.
 type stopRunner struct {
 	fail  map[string]bool
 	calls []string

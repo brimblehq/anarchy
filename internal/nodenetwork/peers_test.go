@@ -104,12 +104,10 @@ func TestFirewallJumpIsAddedOnce(t *testing.T) {
 	}
 }
 
-// reporting answers `wg show wg0 <field>` with canned output.
 type reporting struct {
 	outputs map[string]string
 	// pings maps a pinged address to the ping program's result (nil = a reply came back).
-	pings map[string]error
-	// failing names `wg show` fields that fail.
+	pings   map[string]error
 	failing map[string]bool
 	mu      sync.Mutex
 	asked   []string
@@ -129,7 +127,6 @@ func (r *reporting) Run(_ context.Context, _ []byte, name string, args ...string
 	return []byte(r.outputs[last]), nil
 }
 
-// exitError is what a program that ended with code gives. The test binary itself is that program.
 func exitError(t *testing.T, code int) error {
 	t.Helper()
 	command := exec.Command(os.Args[0], "-test.run=^TestExitHelper$")

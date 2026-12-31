@@ -213,7 +213,6 @@ const skipAPIAddress = "!(request.resource.group in ['', 'discovery.k8s.io'] && 
 // AddressMessage tells a customer which condition their webhook or policy needs.
 const AddressMessage = "Admission webhooks and policies can't see services, endpoints or endpointslices in the default namespace. Add this matchConditions expression: " + skipAPIAddress
 
-// reachesAddresses tests that some rule covers services, endpoints or endpointslices.
 func reachesAddresses(rules string) string {
 	return "(has(" + rules + ") && " + rules + ".exists(r, " +
 		"(!has(r.apiGroups) || r.apiGroups.exists(g, g in ['*', '', 'discovery.k8s.io'])) && " +

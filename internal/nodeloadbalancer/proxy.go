@@ -71,7 +71,6 @@ type Proxy struct {
 	Fetch func(ctx context.Context, artifact *nodepb.Artifact, dest string, limit int64) error
 	// Wanted says whether an edge may reach this node.
 	Wanted func() (bool, error)
-	// Routes is the connection to the cluster service that Envoy's route stream is passed to.
 	Routes *grpc.ClientConn
 	Arch   string
 	Now    func() time.Time
@@ -226,7 +225,6 @@ func (p *Proxy) renew(ctx context.Context) error {
 	return nil
 }
 
-// nodeIdentity reads the cluster and machine Heracle issued the certificate to.
 func nodeIdentity(leaf *x509.Certificate) (clusterID, machineID string, err error) {
 	if len(leaf.URIs) == 1 && leaf.URIs[0].Scheme == "spiffe" && leaf.URIs[0].Host == "load-balancer.brimble" {
 		parts := strings.Split(leaf.URIs[0].Path, "/")

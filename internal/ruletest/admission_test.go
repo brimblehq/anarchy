@@ -138,7 +138,6 @@ func (r request) matches(t *testing.T, p policy) (map[string]any, bool) {
 	return input, true
 }
 
-// add applies one JSON Patch "add".
 func add(t *testing.T, target any, path []string, value any) any {
 	t.Helper()
 	if len(path) == 0 {

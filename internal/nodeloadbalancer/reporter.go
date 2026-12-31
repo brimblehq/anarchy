@@ -157,7 +157,6 @@ type serviceList struct {
 	former []service
 }
 
-// listLoadBalancers reads one consistent list of the cluster's Services.
 func listLoadBalancers(ctx context.Context, kubectl serviceReader) (serviceList, error) {
 	var list serviceList
 	params := url.Values{"limit": {"250"}}

@@ -58,7 +58,6 @@ func (n *node) ran(command string) int {
 	return count
 }
 
-// authority signs like the cluster service, for one node identity.
 type authority struct {
 	t        *testing.T
 	identity string

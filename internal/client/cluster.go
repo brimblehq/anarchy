@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// APISessionHub is one access hub a session may connect to.
 type APISessionHub struct {
 	Endpoint  string `json:"endpoint"`
 	PublicKey string `json:"publicKey"`
@@ -26,13 +25,11 @@ type APISession struct {
 	ExpiresAt time.Time       `json:"expiresAt"`
 }
 
-// KubeconfigRequest is a pending member kubeconfig.
 type KubeconfigRequest struct {
 	RequestID string `json:"requestId"`
 	State     string `json:"state"`
 }
 
-// ClusterChange is one change to a cluster and how it is doing: pending, done, failed or replaced.
 type ClusterChange struct {
 	ID         string     `json:"id"`
 	Kind       string     `json:"kind"`
@@ -45,7 +42,6 @@ type ClusterChange struct {
 	FinishedAt *time.Time `json:"finishedAt"`
 }
 
-// Cluster is one Kubernetes cluster in a workspace.
 type Cluster struct {
 	ID                string `json:"id"`
 	Name              string `json:"name"`
@@ -103,7 +99,6 @@ func (c *Core) ClusterChanges(ctx context.Context, clusterID, teamID string) ([]
 	return data, err
 }
 
-// RequestKubeconfig starts a member kubeconfig request.
 func (c *Core) RequestKubeconfig(ctx context.Context, clusterID, idempotencyKey, teamID string) (KubeconfigRequest, error) {
 	var data KubeconfigRequest
 	_, err := c.http.DoJSON(

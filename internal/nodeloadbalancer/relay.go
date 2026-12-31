@@ -14,7 +14,6 @@ import (
 
 const routesMethod = "/envoy.service.discovery.v3.AggregatedDiscoveryService/StreamAggregatedResources"
 
-// message is one gRPC message passed on as it is.
 type message struct{ data []byte }
 
 // rawCodec moves messages without decoding them, so the agent doesn't need Envoy's protocol definitions.

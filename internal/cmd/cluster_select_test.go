@@ -29,7 +29,6 @@ func serveClusters(t *testing.T) *int {
 		if r.URL.Path != "/v1/clusters" {
 			t.Errorf("unexpected request %s", r.URL.Path)
 		}
-		// Two pages, to prove that every cluster is read.
 		items := fmt.Sprintf(`{"id":%q,"name":"shop","status":"ready"},{"id":%q,"name":"twin","status":"ready"}`, shopID, firstID)
 		if r.URL.Query().Get("page") == "2" {
 			items = fmt.Sprintf(`{"id":%q,"name":"twin","status":"failed"},{"id":%q,"name":"gone","status":"deleted"}`, secondID, goneID)

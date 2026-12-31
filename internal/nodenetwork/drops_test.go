@@ -41,7 +41,6 @@ COMMIT
 	}
 }
 
-// withPeerRules saves an applied network whose peer rules come from these sources.
 func withPeerRules(t *testing.T, sources ...string) Manager {
 	t.Helper()
 	config := config()

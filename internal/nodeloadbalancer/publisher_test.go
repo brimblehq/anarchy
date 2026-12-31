@@ -27,7 +27,6 @@ func (a addressList) GetLoadBalancerAddresses(
 	return a.list, a.err
 }
 
-// cluster answers one service list and records every patch.
 type cluster struct {
 	list    string
 	patches []string
@@ -98,9 +97,6 @@ func TestPublishRefusesBadAddresses(t *testing.T) {
 	}
 }
 
-// Services whose reservation is gone, as the cluster service lists them. "kept" still has its address; "gone" and
-// "also-gone" lost theirs; "hostname" and "two-ips" show something Brimble never writes; "classed" belongs to another
-// load balancer; "pending" shows nothing.
 const withdrawn = `{"metadata":{"resourceVersion":"9"},"items":[
 	{"metadata":{"namespace":"web","name":"kept","uid":"k"},"spec":{"type":"LoadBalancer"},
 	 "status":{"loadBalancer":{"ingress":[{"ip":"8.8.4.4"}]}}},

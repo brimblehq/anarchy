@@ -89,7 +89,7 @@ func routine(e event) bool {
 	return e.Object.Subresource == "status"
 }
 
-// opensSession reports a shell, attach or port-forward. kubectl opens these with POST or GET depending on its version.
+// kubectl can use either POST or GET to open a session.
 func opensSession(e event) bool {
 	if e.Object.Resource != "pods" || e.Object.APIGroup != "" {
 		return false

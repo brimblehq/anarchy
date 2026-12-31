@@ -42,7 +42,6 @@ func (m Manager) confirmedAt() (time.Time, bool) {
 	return at, err == nil
 }
 
-// confirm records that the applied network matches the cluster service's answer now.
 func (m Manager) confirm() {
 	now := m.now()
 	if at, ok := m.confirmedAt(); ok && !at.After(now) && now.Sub(at) < confirmEvery {

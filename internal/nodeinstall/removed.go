@@ -14,8 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// RemovedPath marks a bring-your-own server that left its cluster but still holds the old cluster's files. The install
-// script refuses to run while it exists, and only `brimble node uninstall` removes it, with the rest of /etc/brimble.
+// RemovedPath blocks reinstallation until brimble node uninstall clears the old cluster files.
 const RemovedPath = "/etc/brimble/removed"
 
 // detachedStatus is the first line of the marker while the cluster service may still be waiting for the detach result.
@@ -32,7 +31,6 @@ const (
 // stoppedStatus is the first line of the marker on a server whose cluster goes on without it.
 const stoppedStatus = "Status: removed, Kubernetes stopped\n"
 
-// RemovedMessage tells the owner of a removed bring-your-own server what to do next.
 const RemovedMessage = "this server was removed from its Brimble cluster (see " + RemovedPath + "). To use it again, run " +
 	"`sudo brimble node uninstall --yes`, which erases the old cluster's data on this server, including local volumes, " +
 	"and then run the install command again"
@@ -123,9 +121,8 @@ func MustStayStopped(files Files) bool {
 	return err == nil && strings.HasPrefix(string(data), stoppedStatus)
 }
 
-// StopKubernetes ends k3s and its containers on a removed server: its apps may run elsewhere by now, and two copies must
-// not serve or write at once. It deletes no data and is safe to repeat. A k3s that Brimble didn't install is left alone.
-// It tries every step and returns all failures together.
+// StopKubernetes stops only Brimble-managed workloads. A replacement may already be serving traffic. Retrying
+// leaves local data intact.
 func StopKubernetes(ctx context.Context, files Files, commands CommandRunner) error {
 	// The removal is final, also when the agent is being stopped.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
@@ -153,9 +150,7 @@ func StopKubernetes(ctx context.Context, files Files, commands CommandRunner) er
 	return errors.Join(failures...)
 }
 
-// StopIfRevoked marks a bring-your-own server whose credential was revoked and explains it. stop runs after the marker is
-// written when the server was removed from a cluster that goes on, so a crash in between is finished at the next start.
-// If stop fails, the agent exits with a status that systemd restarts. Other errors pass unchanged.
+// Write the marker before stopping so a restart can finish the job. A failed stop must let systemd retry.
 func StopIfRevoked(files Files, err error, stop func() error, logf func(string, ...any)) error {
 	if !CredentialRevoked(err) {
 		return err

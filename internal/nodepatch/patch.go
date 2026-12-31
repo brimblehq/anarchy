@@ -40,7 +40,6 @@ var (
 	lockMessages    = []string{"Could not get lock", "Unable to acquire the dpkg frontend lock", "Unable to lock directory", "is another process using it"}
 )
 
-// Record is what the node keeps about its last successful patch.
 type Record struct {
 	PatchID        string    `json:"patchId"`
 	UbuntuSnapshot string    `json:"ubuntuSnapshot"`

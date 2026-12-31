@@ -186,7 +186,6 @@ func TestPinnedCollectorChartValidation(t *testing.T) {
 			}
 			text = strings.Join(lines, "\n")
 			text = strings.ReplaceAll(text, queueRoot, filepath.ToSlash(filepath.Join(root, "storage")))
-			// Supply the Kubernetes-mounted files/env for validation on a developer machine.
 			server := httptest.NewTLSServer(http.NotFoundHandler())
 			defer server.Close()
 			caPath, tokenPath := filepath.Join(root, "ca.pem"), filepath.Join(root, "token")

@@ -38,10 +38,8 @@ const (
 	dialTimeout = 10 * time.Second
 )
 
-// Sessions opens a session for a freshly made public key (client.Core.OpenAPISession bound to a cluster).
 type Sessions func(ctx context.Context, publicKey string) (client.APISession, error)
 
-// Proxy serves one cluster's API on a local port.
 type Proxy struct {
 	Open Sessions
 	Logf func(format string, args ...any)
@@ -101,7 +99,6 @@ func (p *Proxy) Serve(ctx context.Context, listener net.Listener) error {
 	}
 }
 
-// connect makes a new key, opens a session for it and brings up a tunnel.
 func (p *Proxy) connect(ctx context.Context) (*tunnel, error) {
 	private, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
@@ -228,7 +225,6 @@ func (t *tunnel) probe(ctx context.Context) error {
 	}
 }
 
-// handshakeDone reads the device status: the single peer has completed a handshake.
 func handshakeDone(status string) bool {
 	for _, line := range strings.Split(status, "\n") {
 		if value, ok := strings.CutPrefix(line, "last_handshake_time_sec="); ok {
@@ -238,9 +234,8 @@ func handshakeDone(status string) bool {
 	return false
 }
 
-// renew opens the next session shortly before the current one expires. New connections use it; connections on the old
-// one end when it expires. When a hub stops answering, it moves the same session to another hub: opening a new one each
-// time would use up the member's session limit during an outage.
+// Reuse the session on hub failover to avoid exhausting the member’s limit. Existing connections end when
+// their original session expires.
 func (p *Proxy) renew(ctx context.Context) {
 	for {
 		p.mu.Lock()

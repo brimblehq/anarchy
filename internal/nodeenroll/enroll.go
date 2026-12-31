@@ -108,7 +108,6 @@ func ReplaceToken(path, token string) error {
 	return writeToken(path, token, func(temp string) error { return os.Rename(temp, path) })
 }
 
-// rolePath is where the role given at enrollment is kept: next to the machine token.
 func rolePath(tokenPath string) string { return tokenPath + ".role" }
 
 // SaveRole keeps the role the cluster service gave this machine, so a later run without --role still knows it.

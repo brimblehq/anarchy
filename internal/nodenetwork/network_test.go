@@ -23,7 +23,6 @@ type call struct {
 
 func (c call) String() string { return strings.TrimSpace(c.name + " " + strings.Join(c.args, " ")) }
 
-// machine fakes the commands a real host would run. The has fields describe its starting state.
 type machine struct {
 	calls        []call
 	hasInterface bool
@@ -31,14 +30,12 @@ type machine struct {
 	hasIPTables  bool
 	hasApt       bool
 	// jumps are the INPUT rules already in place, by iptables binary and rule.
-	jumps map[string]bool
-	// What wg0 holds now, as the commands left it.
+	jumps   map[string]bool
 	up      bool
 	address string
 	peers   []string
 }
 
-// failing makes one command fail, as on a machine whose kernel can't create wg0.
 type failing struct {
 	*machine
 	command string
@@ -115,7 +112,6 @@ func (m *machine) Run(_ context.Context, input []byte, name string, args ...stri
 	return nil, nil
 }
 
-// show prints wg0 the way iproute2 and wg do.
 func (m *machine) show(name string, args []string) string {
 	switch {
 	case name == "wg":
