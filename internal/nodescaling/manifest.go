@@ -196,6 +196,8 @@ func deployment(name string, replicas int, spec map[string]any, annotations map[
 	)
 }
 
+// autoscalerResources keeps the autoscaler from cordoning nodes: when a removal fails, it only uncordons a node that still has its taint,
+// and the agent may have cleared it.
 func autoscalerResources(image, checksum string) []map[string]any {
 	readOnly := []string{"get", "list", "watch"}
 	rules := []any{
@@ -275,6 +277,7 @@ func autoscalerResources(image, checksum string) []map[string]any {
 		"--max-node-provision-time=15m",
 		"--max-failing-time=8760h",
 		"--node-deletion-batcher-interval=10s",
+		"--cordon-node-before-terminating=false",
 		"--skip-nodes-with-system-pods=false",
 		"--expander=least-waste",
 		"--balance-similar-node-groups",

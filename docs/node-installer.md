@@ -148,7 +148,7 @@ If the cluster is still running, remove the machine from the cluster first. Othe
 
 Removing a bring-your-own server from its cluster never wipes it. Its old token no longer works, so the agent leaves a note in `/etc/brimble/removed` (0600, plain text, no token):
 
-- `Status: detached`: written after the agent stopped k3s for a worker detach. The agent still runs, and may start again: Heracle repeats the detach until it receives the result.
+- `Status: detached`: written after the agent stopped k3s for a worker detach, or found that it was never installed. The agent still runs, and may start again: Heracle repeats the detach until it receives the result.
 - `Status: removed, Kubernetes stopped`: written when Heracle says that this server was removed from its cluster. The agent then stops and disables k3s and ends its containers, because the cluster goes on and may run the same apps elsewhere. It deletes no data. If a step fails or is interrupted, the agent keeps the note and exits with status 69, so systemd starts it again. Every start tries the stop again before anything else and never joins or enrolls. Only when the stop worked does it exit with status 78.
 - `Status: removed`: written when Heracle says only that the credential was revoked, which is also what a deleted cluster looks like. Kubernetes is left as it is.
 

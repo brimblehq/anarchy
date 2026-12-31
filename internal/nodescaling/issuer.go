@@ -21,10 +21,12 @@ import (
 // Issuer keeps the key in memory and in the existing Kubernetes Secret only.
 // Heracle authenticates this agent and chooses the cluster and client identity.
 type Issuer struct {
-	Agent   nodepb.NodeAgentClient
-	mu      sync.Mutex
-	cached  *Config
-	renewAt time.Time
+	Agent            nodepb.NodeAgentClient
+	mu               sync.Mutex
+	cached           *Config
+	renewAt          time.Time
+	protectedRemoval string
+	protectedNodes   []string
 }
 
 func (i *Issuer) config(ctx context.Context, id string) (*Config, error) {
@@ -107,7 +109,7 @@ func (i *Issuer) Run(ctx context.Context, k Kubernetes, logf func(string, ...any
 		err := i.reconcile(attempt, k)
 		cancel()
 		if err != nil && status.Code(err) != codes.PermissionDenied && status.Code(err) != codes.Unimplemented && ctx.Err() == nil {
-			logf("autoscaler credential check failed, retrying")
+			logf("autoscaler reconciliation failed, retrying")
 		}
 		select {
 		case <-ctx.Done():
@@ -120,19 +122,42 @@ func (i *Issuer) Run(ctx context.Context, k Kubernetes, logf func(string, ...any
 // Reconcile the authoritative policy after each completed cluster operation.
 // A transient read error leaves the installed controller alone.
 func (i *Issuer) reconcile(ctx context.Context, k Kubernetes) error {
-	plan, err := i.Agent.GetAutoscalerPlan(ctx, &nodepb.AutoscalerPlanRequest{})
+	request := &nodepb.AutoscalerPlanRequest{ProtectedRemovalRequestId: i.protectedRemoval, ProtectedNodes: i.protectedNodes}
+	plan, err := i.Agent.GetAutoscalerPlan(ctx, request)
 	if err != nil {
 		return err
 	}
 	if plan.GetClusterId() == "" || plan.GetPhase() != "components" {
 		return fmt.Errorf("invalid autoscaler plan")
 	}
+	i.protectedRemoval, i.protectedNodes = "", nil
+	protection := plan.GetScaleDownProtection()
 	if len(plan.GetComponents()) == 0 {
-		return removeController(ctx, k, plan.GetClusterId())
+		if err := removeController(ctx, k, plan.GetClusterId()); err != nil {
+			return err
+		}
+		return protectWorkers(ctx, k, plan.GetClusterId(), protection)
 	}
 	manager := Manager{Issuer: i, Kubectl: k}
-	_, err = manager.Apply(ctx, plan)
-	return err
+	desired, err := manager.render(ctx, plan)
+	if err != nil {
+		return err
+	}
+	if err := protectWorkers(ctx, k, plan.GetClusterId(), protection); err != nil {
+		return err
+	}
+	if _, err := manager.apply(ctx, plan, desired); err != nil {
+		return err
+	}
+	if protection.GetRemovalRequestId() == "" {
+		return nil
+	}
+	protected, err := protectedNodes(ctx, k)
+	if err != nil {
+		return err
+	}
+	i.protectedRemoval, i.protectedNodes = protection.GetRemovalRequestId(), protected
+	return nil
 }
 
 func removeController(ctx context.Context, k Kubernetes, clusterID string) error {

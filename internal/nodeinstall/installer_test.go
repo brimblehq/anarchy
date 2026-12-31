@@ -433,6 +433,35 @@ func TestChartRejectsWrongVersion(t *testing.T) {
 	}
 }
 
+// Heracle also detaches a worker whose install failed before it wrote the k3s service.
+func TestDetachWorkerThatWasNeverInstalled(t *testing.T) {
+	const show = "systemctl show k3s-agent.service --property=LoadState --property=ActiveState"
+	const absent = "LoadState=not-found\nActiveState=inactive\n"
+	for _, tc := range []struct {
+		name   string
+		change func(*probeSimulator)
+		want   bool
+	}{
+		{"nothing installed", func(*probeSimulator) {}, true},
+		{"wrong hostname", func(p *probeSimulator) { p.commands["hostname"] = "renamed" }, true},
+		{"service from another directory", func(p *probeSimulator) { p.commands[show] = "LoadState=loaded\nActiveState=inactive\n" }, false},
+		{"still running without its file", func(p *probeSimulator) { p.commands[show] = "LoadState=not-found\nActiveState=active\n" }, false},
+		{"systemd does not answer", func(p *probeSimulator) { delete(p.commands, show) }, false},
+		{"service without an install record", func(p *probeSimulator) { p.files[unitPath(Worker)] = string(Unit(Worker)) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, probe := &runnerSimulator{}, healthyProbe()
+			probe.commands[show] = absent
+			tc.change(probe)
+			i := Installer{Options: Options{Role: Worker}, Probe: probe, Commands: r}
+			plan := &nodepb.InstallPlan{ClusterId: "c", NodeName: "node-1", Phase: PhaseDetachWorker, Role: "agent", BringYourOwn: true}
+			if err := i.DetachWorker(context.Background(), plan); (err == nil) != tc.want || len(r.calls) != 0 {
+				t.Fatal(err, r.calls)
+			}
+		})
+	}
+}
+
 func TestDetachWorkerOnlyDisablesK3sAgent(t *testing.T) {
 	r := &runnerSimulator{}
 	probe := healthyProbe()
