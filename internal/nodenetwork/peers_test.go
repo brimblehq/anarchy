@@ -106,8 +106,7 @@ func TestFirewallJumpIsAddedOnce(t *testing.T) {
 type reporting struct {
 	outputs map[string]string
 	// pings maps a pinged address to the ping program's result (nil = a reply came back).
-	pings map[string]error
-	// failing names `wg show` fields that fail.
+	pings   map[string]error
 	failing map[string]bool
 	mu      sync.Mutex
 	asked   []string
