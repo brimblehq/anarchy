@@ -196,6 +196,11 @@ func newNodeInstallCmd() *cobra.Command {
 			if role == "server" {
 				capabilities = append(capabilities, nodeinstall.PhaseCiliumUpgrade)
 			}
+			var issuer *nodescaling.Issuer
+			if role == "server" && !byo && scaling == nil {
+				issuer = &nodescaling.Issuer{Agent: client}
+				capabilities = append(capabilities, "worker-removal")
+			}
 			installer := nodeinstall.Installer{
 				Probe:        nodeinstall.LocalProbe{},
 				Commands:     nodeinstall.LocalRunner{},
@@ -220,10 +225,6 @@ func newNodeInstallCmd() *cobra.Command {
 			}
 			if role == "server" {
 				jobs[nodeinstall.PhaseCiliumUpgrade] = installer.UpgradeCilium
-			}
-			var issuer *nodescaling.Issuer
-			if role == "server" && !byo && scaling == nil {
-				issuer = &nodescaling.Issuer{Agent: client}
 			}
 			manager := nodecomponents.RuntimeComponents{
 				DNS:       nodecomponents.Manager{Kubectl: kubectl},

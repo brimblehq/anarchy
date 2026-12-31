@@ -263,6 +263,7 @@ func autoscalerResources(image, checksum string) []map[string]any {
 	// Discovery is closed during upgrades and while scaling is switched off. That must not make the controller unready,
 	// because component steps wait for it. A controller that hangs is still caught by the default --max-inactivity.
 	// Only one pool change can run at a time, so nodes that empty together must arrive in one delete request.
+	// When a removal fails, the autoscaler only uncordons a node that still has its taint, and the agent may have cleared it.
 	args := []string{
 		"--cloud-provider=externalgrpc",
 		"--cloud-config=/config/cloud-config",
@@ -275,6 +276,7 @@ func autoscalerResources(image, checksum string) []map[string]any {
 		"--max-node-provision-time=15m",
 		"--max-failing-time=8760h",
 		"--node-deletion-batcher-interval=10s",
+		"--cordon-node-before-terminating=false",
 		"--skip-nodes-with-system-pods=false",
 		"--expander=least-waste",
 		"--balance-similar-node-groups",

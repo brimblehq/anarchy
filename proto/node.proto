@@ -98,7 +98,28 @@ message ClusterAccessReport {
 }
 message ClusterAccessReceipt { bool accepted = 1; }
 
-message AutoscalerPlanRequest {}
+message AutoscalerPlanRequest {
+  // The removal_request_id of the last ScaleDownProtection this agent applied to every worker. Send it on every request:
+  // a confirmation that isn't repeated expires.
+  string protected_removal_request_id = 1;
+  // Every Kubernetes Node that this agent then saw annotated as not removable. Without all workers outside
+  // removable_nodes, the confirmation doesn't count and no worker is removed.
+  repeated string protected_nodes = 2;
+}
+// Keeps the cluster autoscaler away from workers it may not remove. Only agents with the "worker-removal" capability
+// apply it. A cluster with deferred scale-down always gets one. When the plan has none, the agent takes its own
+// scale-down-disabled annotations off again.
+message ScaleDownProtection {
+  // Identifies this protection; empty when no pre-renewal removal is in progress. It is different in every plan. Send
+  // the last one back exactly as it is, once it is applied.
+  string removal_request_id = 1;
+  // Kubernetes Nodes the autoscaler may remove. Every other worker gets
+  // cluster-autoscaler.kubernetes.io/scale-down-disabled=true.
+  // A removable node that holds a claimed volume on its own disk gets it too.
+  repeated string removable_nodes = 2;
+  // Also take the autoscaler's deletion taints off the annotated workers. False while an operation may be draining one.
+  bool clear_deletion_taints = 3;
+}
 message AutoscalerCSR { bytes csr_der = 1; }
 message AutoscalerCertificate {
   string cluster_id = 1;
@@ -472,6 +493,8 @@ message InstallPlan {
   OSPatch os_patch = 40;
   // agent-update phase only.
   AgentUpdate agent_update = 41;
+  // GetAutoscalerPlan only.
+  ScaleDownProtection scale_down_protection = 37;
 }
 
 // A pinned OS patch: every node installs from the same Ubuntu archive snapshot, so a patch tested on one cluster
