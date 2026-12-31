@@ -253,25 +253,9 @@ func (a *appRuntime) ensureCilium(ctx context.Context, snapshot ciliumegress.Sna
 			return err
 		}
 	}
-	{
-		configuration, _ := json.Marshal(map[string]any{"devices": snapshot.NodeDevices, "values": values, "configRevision": configRevision})
-		annotation := fingerprint(configuration)
-		patch, _ := json.Marshal(
-			map[string]any{
-				"spec": map[string]any{
-					"template": map[string]any{"metadata": map[string]any{"annotations": map[string]string{"egress.brimble.io/configuration": annotation}}},
-				},
-			},
-		)
-		// Identical annotations are idempotent across CP replicas/restarts.
-		for _, resource := range []string{"daemonset/cilium", "deployment/cilium-operator"} {
-			if _, err = a.admin.Run(ctx, nil, "-n", "kube-system", "patch", resource, "--type=merge", "-p", string(patch)); err != nil {
-				return err
-			}
-			if _, err = a.admin.Run(ctx, nil, "-n", "kube-system", "rollout", "status", resource, "--timeout=20s"); err != nil {
-				return err
-			}
-		}
+	configuration, _ := json.Marshal(map[string]any{"devices": snapshot.NodeDevices, "values": values, "configRevision": configRevision})
+	if err = rollOutCilium(ctx, a.admin, fingerprint(configuration), ciliumRolloutWait); err != nil {
+		return err
 	}
 	if !apps {
 		return nil
