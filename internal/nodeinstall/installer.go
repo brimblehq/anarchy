@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -434,10 +435,15 @@ func ChartMetadata(data []byte, name, version string) (map[string]string, error)
 
 const PhaseDetachWorker = "detach-byo-worker"
 
-// DetachWorker runs only after a successful drain. Keep the server, binaries and data intact.
+// DetachWorker runs after a successful drain, or on a worker that never joined. Its install may have failed before there
+// was a k3s to stop, which counts as stopped. Keep the server, binaries and data intact.
 func (i Installer) DetachWorker(ctx context.Context, plan *nodepb.InstallPlan) error {
 	if i.Options.Role != Worker || i.Options.RequireInstanceData || !plan.GetBringYourOwn() || plan.GetRole() != "agent" || plan.GetPhase() != PhaseDetachWorker || plan.GetNodeName() == "" || plan.GetClusterId() == "" {
 		return fmt.Errorf("expected a bring-your-own worker detach assignment")
+	}
+	unit, unitErr := i.Probe.ReadFile(unitPath(Worker))
+	if errors.Is(unitErr, os.ErrNotExist) {
+		return i.confirmNoWorker(ctx)
 	}
 	hostname, err := i.Probe.Run(ctx, "hostname")
 	if err != nil || !strings.EqualFold(strings.TrimSpace(hostname), plan.GetNodeName()) {
@@ -448,8 +454,7 @@ func (i Installer) DetachWorker(ctx context.Context, plan *nodepb.InstallPlan) e
 	if err != nil || json.Unmarshal(data, &record) != nil || record.Owner != "brimble-node-installer-v1" || record.Role != Worker || record.ClusterID != plan.GetClusterId() || record.NodeName != plan.GetNodeName() {
 		return fmt.Errorf("worker install record does not match this cluster and node")
 	}
-	unit, err := i.Probe.ReadFile(unitPath(Worker))
-	if err != nil || !strings.Contains(string(unit), "installed by Brimble") || !strings.Contains(string(unit), "ExecStart=/usr/local/bin/k3s agent") {
+	if unitErr != nil || !strings.Contains(string(unit), "installed by Brimble") || !strings.Contains(string(unit), "ExecStart=/usr/local/bin/k3s agent") {
 		return fmt.Errorf("refusing to stop an unrecognized worker service")
 	}
 	if _, err = i.Commands.Run(ctx, nil, "systemctl", "disable", "--now", unitName(Worker)); err != nil {
@@ -457,5 +462,19 @@ func (i Installer) DetachWorker(ctx context.Context, plan *nodepb.InstallPlan) e
 	}
 	// Only DaemonSet pods are left after the drain. Failing here would hold the removal for them, so it is best effort.
 	_ = nodeuninstall.KillContainers(ctx, i.Commands)
+	return nil
+}
+
+// confirmNoWorker asks systemd too: a service can come from another directory, or run on after its file was deleted.
+func (i Installer) confirmNoWorker(ctx context.Context) error {
+	service := unitName(Worker) + ".service"
+	state, err := i.Probe.Run(ctx, "systemctl", "show", service, "--property=LoadState", "--property=ActiveState")
+	if err != nil {
+		return fmt.Errorf("check for %s: %w", service, err)
+	}
+	properties := strings.Fields(state)
+	if !slices.Contains(properties, "LoadState=not-found") || !slices.Contains(properties, "ActiveState=inactive") {
+		return fmt.Errorf("%s has no service file but still exists: %s", service, strings.Join(properties, " "))
+	}
 	return nil
 }

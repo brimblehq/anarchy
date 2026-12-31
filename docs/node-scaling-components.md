@@ -2,7 +2,7 @@
 
 The existing `node install` component batch now dispatches `cluster-autoscaler` and `headroom-pause` to `internal/nodescaling`, alongside DNS and telemetry. It preserves the assignment ID, desired release pins and one observed result per component. The standalone DNS command keeps its original scope.
 
-This installs and observes the controller and spare-capacity workloads. It does not implement BRI-789's central externalgrpc provider, machine acquisition, safe drain/removal or billing admission. There is no production externalgrpc server in the inspected Heracle checkout. Do not label real autoscaling complete or point this at the unauthenticated lab server.
+The node agent installs and observes the controller and spare-capacity workloads. Heracle supplies the scaling policy. Billing and node removal decisions stay outside the agent.
 
 ## Autoscaler configuration
 
@@ -24,7 +24,13 @@ The installer creates a Secret in `brimble-system` using base64 `data`, with the
 
 The credential issuer and externalgrpc server must bind the client identity to exactly the owning cluster and enforce its permitted pools/bounds. Checking a configuration's cluster ID and parsing its certificate do not prove server-side isolation. Certificate issuance, server authorization and real transport/provider validation remain prerequisites; no provider-account credentials are copied into the cluster by this installer.
 
-The controller runs on control planes with a dedicated non-system PriorityClass and narrowly enumerated RBAC. The image must include the assigned version and SHA-256 digest, and the autoscaler minor must match Kubernetes. Production timing uses ten-minute scale-down windows rather than the lab's two-minute values. The local-storage safety default is retained. The existing DNS disruption/removal gate still needs to be enforced in the BRI-789 backend.
+The controller runs on control planes with a dedicated non-system PriorityClass and narrowly enumerated RBAC. The image must include the assigned version and SHA-256 digest, and the autoscaler minor must match Kubernetes. The local-storage safety default is retained. Nodes are tainted but not cordoned before a removal (`--cordon-node-before-terminating=false`), so a worker that stays can't be left cordoned by the autoscaler.
+
+Managed control planes fetch `GetAutoscalerPlan` at startup and every minute. Agents using `--autoscaler-config` skip this loop and do not advertise the `worker-removal` capability.
+
+For prepaid clusters, Heracle sends `scale_down_protection`. The agent marks workers with `cluster-autoscaler.kubernetes.io/scale-down-disabled=true` so idle capacity stays available for the next spike. Scale-up stays enabled. Before renewal, Heracle can name specific workers for the autoscaler to evaluate. Workers with bound local or hostPath volumes stay protected even if no pods are using them. If a bound local volume has no identifiable node, the agent keeps all workers protected for that check. The agent protects the other workers first and then reads the nodes again. Its next poll sends the removal request ID with the names of all nodes that have the annotation, whatever their labels. Heracle allows no removal while a worker is missing from that list, for example one whose labels are wrong. Heracle must enforce the removal window and eligible workers independently, including during startup and failed refreshes.
+
+When the window closes, Heracle sends protection with no exceptions. It can request cleanup of autoscaler deletion taints once draining is safe to rule out. An absent protection policy restores hourly scale-down with the existing ten-minute windows. The agent removes only its own protection and preserves customer exclusions. Controller-only refreshes leave existing headroom workloads alone.
 
 Reference: [upstream externalgrpc configuration for cluster-autoscaler 1.36.2](https://github.com/kubernetes/autoscaler/blob/cluster-autoscaler-1.36.2/cluster-autoscaler/cloudprovider/externalgrpc/README.md).
 
@@ -45,7 +51,3 @@ Before reporting component readiness, the manager reads back the assigned namesp
 The reported version/image come from the observed managed policy after verifying its resources, rather than treating a successful apply command as readiness. Controller readiness is not proof that the externalgrpc backend can add/remove real machines or enforce limits. BRI-789's pending-pod scale-up, idle-node scale-down, PDB/DNS gates, payment refusal and outage drills remain required.
 
 The executor can apply a newly assigned pin or a rollback pin and observe its rollout. Choosing a fleet subset, issuing upgrade/rollback operations and recording their durable progress in Heracle remain unfinished BRI-767 work. The new pool fields require coordinated pinned CLI/Heracle deployment. No automatic component selection by provider is added here.
-
-## Validation status
-
-Regression source covers rendering/observation, assignment preservation, image drift, stale generations, deleted RBAC, NotReady hosts, explicit headroom removal, credential rotation, missing mTLS and secret-error redaction. Tests/builds/lint have not run under the user's existing pause. Only cached protobuf generation, gofmt and source/diff checks are used in this turn; no servers, containers, downloads or real scale operations are started.

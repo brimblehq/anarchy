@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/brimblehq/anarchy/internal/nodeetcd"
 	"github.com/brimblehq/anarchy/internal/nodepb"
+	"github.com/brimblehq/anarchy/internal/nodevolume"
 )
 
 type poolNode struct {
@@ -108,8 +108,12 @@ func MaintainWorkers(ctx context.Context, k Kubectl, etcd nodeetcd.Commands, pla
 			return err
 		}
 		if len(strings.TrimSpace(string(data))) == 0 {
-			// A removed worker without a Kubernetes Node has nothing to drain, undo or delete. A dead one may still
-			// hold volumes, which must be detached before its machine is deleted.
+			// A bound volume can still name a worker whose Kubernetes Node is gone.
+			if plan.GetPhase() == "pool-drain" && action.GetRemove() && !action.GetAbandonLocalData() {
+				if err := boundLocalVolumeGate(ctx, k, action.GetNodeName(), nil); err != nil {
+					return err
+				}
+			}
 			if action.GetLost() {
 				if err := poolVolumeGate(ctx, k, action.GetNodeName()); err != nil {
 					return err
@@ -172,10 +176,10 @@ func MaintainWorkers(ctx context.Context, k Kubectl, etcd nodeetcd.Commands, pla
 				return err
 			}
 			if action.GetLost() {
-				if err := releaseLostNode(ctx, k, node, plan.GetBringYourOwn(), action.GetAbandonLocalData()); err != nil {
+				if err := releaseLostNode(ctx, k, node, action.GetAbandonLocalData()); err != nil {
 					return err
 				}
-			} else if err := drainPoolNode(ctx, k, node, plan.GetBringYourOwn()); err != nil {
+			} else if err := drainPoolNode(ctx, k, node); err != nil {
 				return err
 			}
 		}
@@ -235,17 +239,15 @@ func poolVolumeGate(ctx context.Context, k Kubectl, nodeName string) error {
 	return nil
 }
 
-func drainPoolNode(ctx context.Context, k Kubectl, node poolNode, byo bool) error {
+func drainPoolNode(ctx context.Context, k Kubectl, node poolNode) error {
 	if err := cordonPoolNode(ctx, k, node); err != nil {
 		return err
 	}
 	if err := poolLocalDataGate(ctx, k, node.Metadata.Name, false, false); err != nil {
 		return err
 	}
-	if byo {
-		if err := boundLocalVolumeGate(ctx, k, node); err != nil {
-			return err
-		}
+	if err := boundLocalVolumeGate(ctx, k, node.Metadata.Name, node.Metadata.Labels); err != nil {
+		return err
 	}
 	// emptyDir is scratch space that Kubernetes deletes whenever a pod moves, so it is
 	// not customer data. Pods without a controller still block: deleting them is permanent.
@@ -264,15 +266,15 @@ func drainPoolNode(ctx context.Context, k Kubectl, node poolNode, byo bool) erro
 
 // Disruption budgets cannot protect pods on a dead worker. Local data still needs explicit consent before
 // removal.
-func releaseLostNode(ctx context.Context, k Kubectl, node poolNode, byo, abandonLocalData bool) error {
+func releaseLostNode(ctx context.Context, k Kubectl, node poolNode, abandonLocalData bool) error {
 	if node.ready() {
 		return fmt.Errorf("worker is Ready in Kubernetes, so it is not dead")
 	}
 	if err := poolLocalDataGate(ctx, k, node.Metadata.Name, true, abandonLocalData); err != nil {
 		return err
 	}
-	if byo && !abandonLocalData {
-		if err := boundLocalVolumeGate(ctx, k, node); err != nil {
+	if !abandonLocalData {
+		if err := boundLocalVolumeGate(ctx, k, node.Metadata.Name, node.Metadata.Labels); err != nil {
 			return err
 		}
 	}
@@ -442,58 +444,14 @@ func poolLocalDataGate(ctx context.Context, k Kubectl, nodeName string, lost, ab
 	return nil
 }
 
-// boundLocalVolumeGate finds claimed volumes on the machine's own disk that no pod uses right now, for example of an
-// app scaled to zero. A hostPath volume without a node affinity doesn't say which machine holds its data, so only a pod
-// that uses it can block, in poolLocalDataGate.
-func boundLocalVolumeGate(ctx context.Context, k Kubectl, node poolNode) error {
-	data, err := k.Run(ctx, nil, "get", "pv", "-o", "json")
+// An unpinned hostPath volume can only be tied to this worker by a pod in poolLocalDataGate.
+func boundLocalVolumeGate(ctx context.Context, k Kubectl, name string, labels map[string]string) error {
+	volumes, err := nodevolume.BoundLocal(ctx, k)
 	if err != nil {
 		return err
 	}
-	type match struct {
-		Key, Operator string
-		Values        []string
-	}
-	var volumes struct {
-		Items []struct {
-			Spec struct {
-				Local        json.RawMessage `json:"local"`
-				HostPath     json.RawMessage `json:"hostPath"`
-				NodeAffinity struct {
-					Required struct {
-						NodeSelectorTerms []struct {
-							MatchExpressions []match `json:"matchExpressions"`
-							MatchFields      []match `json:"matchFields"`
-						} `json:"nodeSelectorTerms"`
-					} `json:"required"`
-				} `json:"nodeAffinity"`
-			} `json:"spec"`
-			Status struct {
-				Phase string `json:"phase"`
-			} `json:"status"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(data, &volumes); err != nil {
-		return fmt.Errorf("decode volumes: %w", err)
-	}
-	hostname := node.Metadata.Labels["kubernetes.io/hostname"]
-	if hostname == "" {
-		hostname = node.Metadata.Name
-	}
-	names := func(matches []match, key, value string) bool {
-		return slices.ContainsFunc(matches, func(m match) bool {
-			return m.Key == key && m.Operator == "In" && slices.Contains(m.Values, value)
-		})
-	}
-	for _, volume := range volumes.Items {
-		if volume.Status.Phase != "Bound" || !isSet(volume.Spec.Local) && !isSet(volume.Spec.HostPath) {
-			continue
-		}
-		for _, term := range volume.Spec.NodeAffinity.Required.NodeSelectorTerms {
-			if names(term.MatchExpressions, "kubernetes.io/hostname", hostname) || names(term.MatchFields, "metadata.name", node.Metadata.Name) {
-				return errLocalVolume
-			}
-		}
+	if volumes.OnNode(name, labels) {
+		return errLocalVolume
 	}
 	return nil
 }
