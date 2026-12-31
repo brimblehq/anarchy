@@ -191,7 +191,6 @@ func TestClockJumpBackCountsAsExpired(t *testing.T) {
 	}
 }
 
-// syncconfInput is the configuration given to the last `wg syncconf`.
 func syncconfInput(m *machine) string {
 	var conf string
 	for _, c := range m.calls {

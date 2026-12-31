@@ -94,9 +94,6 @@ func TestPublishRefusesBadAddresses(t *testing.T) {
 	}
 }
 
-// Services whose reservation is gone, as the cluster service lists them. "kept" still has its address; "gone" and
-// "also-gone" lost theirs; "hostname" and "two-ips" show something Brimble never writes; "classed" belongs to another
-// load balancer; "pending" shows nothing.
 const withdrawn = `{"metadata":{"resourceVersion":"9"},"items":[
 	{"metadata":{"namespace":"web","name":"kept","uid":"k"},"spec":{"type":"LoadBalancer"},
 	 "status":{"loadBalancer":{"ingress":[{"ip":"8.8.4.4"}]}}},
