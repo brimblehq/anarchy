@@ -94,7 +94,7 @@ func (r *runnerSimulator) Run(_ context.Context, _ []byte, name string, args ...
 		return []byte(
 			`{"items":[{"metadata":{"generation":1,"labels":{"helm.sh/chart":"cilium-1.20.5"}},"status":{"observedGeneration":1,"availableReplicas":1}}]}`,
 		), nil
-	case strings.HasPrefix(key, "systemctl "):
+	case strings.HasPrefix(key, "systemctl "), strings.HasPrefix(key, "ps "):
 		return nil, nil
 	}
 	return nil, fmt.Errorf("unexpected command %s", key)
