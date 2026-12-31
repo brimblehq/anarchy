@@ -98,7 +98,6 @@ func TestFirewallJumpIsAddedOnce(t *testing.T) {
 	}
 }
 
-// reporting answers `wg show wg0 <field>` with canned output.
 type reporting struct {
 	outputs map[string]string
 	asked   []string

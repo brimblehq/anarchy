@@ -35,7 +35,6 @@ type Installer struct {
 	Peers PeerReporter
 }
 
-// PeerReporter is the WireGuard network (nodenetwork.Manager implements it).
 type PeerReporter interface {
 	PeerStatus(ctx context.Context) ([]*nodepb.WireGuardPeerStatus, error)
 }
