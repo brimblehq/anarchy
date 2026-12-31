@@ -13,6 +13,9 @@ type machine struct {
 	removed  []string
 	restored map[string]string
 	failRm   string
+	// failKill makes kill fail; survivors is what ps shows after it.
+	failKill  bool
+	survivors string
 }
 
 const processes = `    1     0 /sbin/init
@@ -50,7 +53,14 @@ func (m *machine) Run(_ context.Context, input []byte, name string, args ...stri
 	m.commands = append(m.commands, strings.TrimSpace(name+" "+strings.Join(args, " ")))
 	switch name {
 	case "ps":
+		if m.failKill && len(m.commands) > 1 {
+			return []byte(m.survivors), nil
+		}
 		return []byte(processes), nil
+	case "kill":
+		if m.failKill {
+			return nil, errors.New("kill failed: exit status 1")
+		}
 	case "ip":
 		if len(args) > 0 && args[0] == "-o" {
 			return []byte(links), nil
@@ -152,6 +162,16 @@ func TestKillContainersLeavesOtherContainersAlone(t *testing.T) {
 	}
 	if last := m.commands[len(m.commands)-1]; last != "kill -9 100 101 102 103" || len(m.removed) != 0 {
 		t.Fatalf("ran %v, removed %v", m.commands, m.removed)
+	}
+}
+
+func TestKillContainersReportsOnlyWhatStillRuns(t *testing.T) {
+	if err := KillContainers(context.Background(), &machine{failKill: true, survivors: processes}); err == nil || !strings.Contains(err.Error(), "still running") {
+		t.Fatalf("running containers were not reported: %v", err)
+	}
+	// A process that ended by itself makes kill fail too.
+	if err := KillContainers(context.Background(), &machine{failKill: true, survivors: "    1     0 /sbin/init\n"}); err != nil {
+		t.Fatalf("nothing was left, but got %v", err)
 	}
 }
 

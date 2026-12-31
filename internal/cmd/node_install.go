@@ -51,12 +51,9 @@ func newNodeInstallCmd() *cobra.Command {
 			}
 			files := nodeinstall.Files{}
 			logf := func(format string, args ...any) { fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...) }
-			stopKubernetes := func() { nodeinstall.StopKubernetes(cmd.Context(), files, nodeinstall.LocalRunner{}, logf) }
+			stopKubernetes := func() error { return nodeinstall.StopKubernetes(cmd.Context(), files, nodeinstall.LocalRunner{}) }
 			if byo {
-				if err := nodeinstall.CheckRemoved(files); err != nil {
-					if nodeinstall.MustStayStopped(files) {
-						stopKubernetes()
-					}
+				if err := nodeinstall.RefuseRemoved(files, stopKubernetes, logf); err != nil {
 					return err
 				}
 			}
@@ -304,6 +301,8 @@ func newNodeInstallCmd() *cobra.Command {
 					}
 				},
 			}
+			// Run returns nil after a release, which would hide a stop that failed, so its result is kept here.
+			var released error
 			if byo {
 				worker.OnReleased = func() {
 					// The release came in the middle of a call. Any next call says whether the cluster goes on without it.
@@ -311,7 +310,7 @@ func newNodeInstallCmd() *cobra.Command {
 					defer cancel()
 					_, err := client.GetAssignment(ctx, &nodepb.GetAssignmentRequest{})
 					if nodeinstall.CredentialRevoked(err) {
-						logf("%v", stopped(err))
+						released = stopped(err)
 						return
 					}
 					if err := files.MarkRemoved(); err != nil {
@@ -320,7 +319,11 @@ func newNodeInstallCmd() *cobra.Command {
 					logf("%s", nodeinstall.RemovedMessage)
 				}
 			}
-			return stopped(worker.Run(cmd.Context()))
+			err = worker.Run(cmd.Context())
+			if released != nil {
+				return released
+			}
+			return stopped(err)
 		},
 	}
 	cmd.Flags().StringVar(&role, "role", "", "Machine role label: server or worker (bring-your-own: optional, the join token decides)")

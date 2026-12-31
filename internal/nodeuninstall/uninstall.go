@@ -130,16 +130,42 @@ func (r Remover) remove(path string) error {
 }
 
 // KillContainers ends every container of k3s on this machine. Stopping the k3s service alone leaves them running. Stop it
-// first, or it starts them again. No file is deleted.
+// first, or it starts them again. No file is deleted. An error means that some may still run.
 func KillContainers(ctx context.Context, commands Runner) error {
 	return Remover{Commands: commands, Logf: func(string, ...any) {}}.killContainers(ctx)
 }
 
-// killContainers stops every process started by k3s's containerd: each container shim and everything under it.
+// killContainers stops every process started by k3s's containerd.
 func (r Remover) killContainers(ctx context.Context) error {
+	victims, err := r.containerProcesses(ctx)
+	if err != nil || len(victims) == 0 {
+		return err
+	}
+	args := append([]string{"-9"}, victims...)
+	r.Logf("kill %s", strings.Join(args, " "))
+	if r.DryRun {
+		return nil
+	}
+	_, killErr := r.Commands.Run(ctx, nil, "kill", args...)
+	if killErr == nil {
+		return nil
+	}
+	// kill also fails when a process ended by itself in the meantime, so only what is left counts.
+	left, err := r.containerProcesses(ctx)
+	if err != nil {
+		return errors.Join(killErr, err)
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("%d container processes are still running: %w", len(left), killErr)
+	}
+	return nil
+}
+
+// containerProcesses lists the process IDs of each of k3s's container shims and everything under it.
+func (r Remover) containerProcesses(ctx context.Context) ([]string, error) {
 	out, err := r.Commands.Run(ctx, nil, "ps", "-e", "-o", "pid=,ppid=,args=")
 	if err != nil {
-		return fmt.Errorf("list processes: %w", err)
+		return nil, fmt.Errorf("list processes: %w", err)
 	}
 	children := map[int][]int{}
 	var roots []int
@@ -159,10 +185,10 @@ func (r Remover) killContainers(ctx context.Context) error {
 			roots = append(roots, pid)
 		}
 	}
-	var victims []int
+	var found []string
 	var walk func(int)
 	walk = func(pid int) {
-		victims = append(victims, pid)
+		found = append(found, strconv.Itoa(pid))
 		for _, child := range children[pid] {
 			walk(child)
 		}
@@ -170,15 +196,7 @@ func (r Remover) killContainers(ctx context.Context) error {
 	for _, root := range roots {
 		walk(root)
 	}
-	if len(victims) == 0 {
-		return nil
-	}
-	args := []string{"-9"}
-	for _, pid := range victims {
-		args = append(args, strconv.Itoa(pid))
-	}
-	r.run(ctx, "kill", args...)
-	return nil
+	return found, nil
 }
 
 // unmount lazily unmounts every Kubernetes mount, deepest first, so a busy mount can't block the file removal.

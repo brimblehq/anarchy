@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,7 +42,10 @@ func TestRemovedServerRefusesToStartButADetachedOneCanStillReport(t *testing.T) 
 
 func TestOnlyAnExplicitRevocationMarksTheServer(t *testing.T) {
 	logf := func(string, ...any) {}
-	stop := func() { t.Fatal("stopped Kubernetes although the cluster doesn't go on without this server") }
+	stop := func() error {
+		t.Fatal("stopped Kubernetes although the cluster doesn't go on without this server")
+		return nil
+	}
 	revoked := status.Error(codes.PermissionDenied, "node credential revoked or machine released")
 	for name, err := range map[string]error{
 		"registration": &nodeagent.ExitError{Code: 78, Message: "revoked", Err: revoked},
@@ -83,25 +87,99 @@ func TestServerRemovedFromALivingClusterStopsKubernetes(t *testing.T) {
 	}
 	stops := 0
 	var exit *nodeagent.ExitError
-	err := StopIfRevoked(files, fmt.Errorf("enrollment was refused: %w", removed), func() {
+	err := StopIfRevoked(files, fmt.Errorf("enrollment was refused: %w", removed), func() error {
 		if !MustStayStopped(files) {
 			t.Fatal("stopped before the marker was written: a crash would leave Kubernetes running")
 		}
 		stops++
+		return nil
 	}, logf)
 	if !errors.As(err, &exit) || exit.Code != 78 || stops != 1 || CheckRemoved(files) == nil {
 		t.Fatalf("got %v after %d stops", err, stops)
 	}
 	r := &runnerSimulator{}
-	StopKubernetes(context.Background(), files, r, logf)
-	if len(r.calls) != 0 {
-		t.Fatalf("touched a k3s that Brimble didn't install: %v", r.calls)
+	if _, err := files.Write(unitPath(Server), []byte("[Unit]\nDescription=Lightweight Kubernetes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := StopKubernetes(context.Background(), files, r); err != nil || len(r.calls) != 0 {
+		t.Fatalf("touched a k3s that Brimble didn't install: %v %v", r.calls, err)
 	}
 	if _, err := files.Write(unitPath(Server), Unit(Server), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	StopKubernetes(context.Background(), files, r, logf)
-	if len(r.calls) != 2 || r.calls[0] != "systemctl disable --now k3s" {
-		t.Fatalf("ran %v", r.calls)
+	if err := StopKubernetes(context.Background(), files, r); err != nil || len(r.calls) != 2 || r.calls[0] != "systemctl disable --now k3s" {
+		t.Fatalf("ran %v: %v", r.calls, err)
+	}
+}
+
+// stopRunner is a server with one running container, on which the commands in fail don't work.
+type stopRunner struct {
+	fail  map[string]bool
+	calls []string
+}
+
+func (r *stopRunner) Run(_ context.Context, _ []byte, name string, _ ...string) ([]byte, error) {
+	r.calls = append(r.calls, name)
+	if r.fail[name] {
+		return nil, fmt.Errorf("%s failed", name)
+	}
+	if name == "ps" {
+		return []byte("100 1 /var/lib/rancher/k3s/data/abc/bin/containerd-shim-runc-v2 -id x\n"), nil
+	}
+	return nil, nil
+}
+
+func TestAFailedStopIsTriedAgainAtTheNextStart(t *testing.T) {
+	logf := func(string, ...any) {}
+	removed := status.Error(codes.PermissionDenied, "node credential revoked: this server was removed from its cluster")
+	for name, c := range map[string]struct {
+		fail  string
+		calls []string
+	}{
+		"service":         {"systemctl", []string{"systemctl", "ps", "kill"}},
+		"container list":  {"ps", []string{"systemctl", "ps"}},
+		"container clean": {"kill", []string{"systemctl", "ps", "kill", "ps"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := Files{Root: t.TempDir()}
+			if _, err := files.Write(unitPath(Worker), Unit(Worker), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			r := &stopRunner{fail: map[string]bool{c.fail: true}}
+			stop := func() error { return StopKubernetes(context.Background(), files, r) }
+			expect := func(when string, err error, code int, message string) {
+				t.Helper()
+				var exit *nodeagent.ExitError
+				if !errors.As(err, &exit) || exit.Code != code || err.Error() != message {
+					t.Fatalf("%s: got %v, want exit status %d", when, err, code)
+				}
+				if !MustStayStopped(files) {
+					t.Fatalf("%s: the marker is gone", when)
+				}
+			}
+			// The same order as node install: a refusal ends the start before anything can join.
+			joins := 0
+			start := func() error {
+				if err := RefuseRemoved(files, stop, logf); err != nil {
+					return err
+				}
+				joins++
+				return StopIfRevoked(files, removed, stop, logf)
+			}
+			expect("removal", start(), exitStopFailed, StopFailedMessage)
+			if !slices.Equal(r.calls, c.calls) {
+				t.Fatalf("one failure must not skip the other steps: ran %v, want %v", r.calls, c.calls)
+			}
+			expect("start with the same problem", start(), exitStopFailed, StopFailedMessage)
+			r.fail = nil
+			expect("start after the problem is gone", start(), exitRemoved, RemovedMessage)
+			if joins != 1 {
+				t.Fatalf("a removed server tried to join again: %d attempts", joins)
+			}
+		})
+	}
+	// The units don't restart after 78, and the supervisor takes 75 for an update.
+	if exitStopFailed == 0 || exitStopFailed == 75 || exitStopFailed == exitRemoved {
+		t.Fatalf("exit status %d would not start the agent again", exitStopFailed)
 	}
 }

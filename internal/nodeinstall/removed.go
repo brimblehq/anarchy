@@ -3,6 +3,7 @@ package nodeinstall
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -36,6 +37,18 @@ const RemovedMessage = "this server was removed from its Brimble cluster (see " 
 	"`sudo brimble node uninstall --yes`, which erases the old cluster's data on this server, including local volumes, " +
 	"and then run the install command again"
 
+// StopFailedMessage tells the owner of a removed server that Kubernetes may still run on it.
+const StopFailedMessage = "this server was removed from its Brimble cluster (see " + RemovedPath + "), but Kubernetes could not be " +
+	"fully stopped on it. The agent tries again when it restarts. If this keeps happening, run " +
+	"`sudo brimble node uninstall --yes`, which erases the old cluster's data on this server, including local volumes"
+
+const (
+	// exitRemoved ends the agent for good: its systemd unit doesn't restart it after this status.
+	exitRemoved = 78
+	// exitStopFailed is a status the unit does restart after. It can't be 75, which asks the supervisor for an update.
+	exitStopFailed = 69
+)
+
 // MarkDetached records a finished detach. The agent keeps running and may start again after it: the cluster service
 // repeats the detach until it receives the result, which would never come from an agent that refuses to start.
 func (f Files) MarkDetached() error {
@@ -60,7 +73,26 @@ func CheckRemoved(files Files) error {
 	if errors.Is(err, os.ErrNotExist) || err == nil && strings.HasPrefix(string(data), detachedStatus) {
 		return nil
 	}
-	return &nodeagent.ExitError{Code: 78, Message: RemovedMessage}
+	return &nodeagent.ExitError{Code: exitRemoved, Message: RemovedMessage}
+}
+
+// RefuseRemoved is CheckRemoved for the start of the agent. It first finishes the stop on a server that must stay
+// stopped, so a stop that failed or was interrupted is tried again at every start. An error means: don't go on.
+func RefuseRemoved(files Files, stop func() error, logf func(string, ...any)) error {
+	err := CheckRemoved(files)
+	if err == nil || !MustStayStopped(files) {
+		return err
+	}
+	return stoppedExit(nil, stop(), logf)
+}
+
+// stoppedExit ends the agent for good only once Kubernetes is really stopped.
+func stoppedExit(cause, stopErr error, logf func(string, ...any)) error {
+	if stopErr != nil {
+		logf("could not stop Kubernetes: %v", stopErr)
+		return &nodeagent.ExitError{Code: exitStopFailed, Message: StopFailedMessage, Err: errors.Join(cause, stopErr)}
+	}
+	return &nodeagent.ExitError{Code: exitRemoved, Message: RemovedMessage, Err: cause}
 }
 
 // CredentialRevoked reports whether the cluster service said this machine's credential was revoked. The code alone is
@@ -93,33 +125,38 @@ func MustStayStopped(files Files) bool {
 
 // StopKubernetes ends k3s and its containers on a removed server: its apps may run elsewhere by now, and two copies must
 // not serve or write at once. It deletes no data and is safe to repeat. A k3s that Brimble didn't install is left alone.
-func StopKubernetes(ctx context.Context, files Files, commands CommandRunner, logf func(string, ...any)) {
+// It tries every step and returns all failures together.
+func StopKubernetes(ctx context.Context, files Files, commands CommandRunner) error {
 	// The removal is final, also when the agent is being stopped.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
 	defer cancel()
 	ours := false
+	var failures []error
 	for _, role := range []Role{Server, Worker} {
 		unit, err := os.ReadFile(files.Path(unitPath(role)))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			failures = append(failures, fmt.Errorf("read the %s service: %w", unitName(role), err))
+		}
 		if err != nil || !strings.Contains(string(unit), "installed by Brimble") {
 			continue
 		}
 		ours = true
 		if _, err := commands.Run(ctx, nil, "systemctl", "disable", "--now", unitName(role)); err != nil {
-			logf("could not stop %s: %v", unitName(role), err)
+			failures = append(failures, fmt.Errorf("stop %s: %w", unitName(role), err))
 		}
 	}
-	if !ours {
-		return
+	if ours {
+		if err := nodeuninstall.KillContainers(ctx, commands); err != nil {
+			failures = append(failures, fmt.Errorf("end the remaining containers: %w", err))
+		}
 	}
-	if err := nodeuninstall.KillContainers(ctx, commands); err != nil {
-		logf("could not end the remaining containers: %v", err)
-	}
+	return errors.Join(failures...)
 }
 
 // StopIfRevoked marks a bring-your-own server whose credential was revoked and explains it. stop runs after the marker is
 // written when the server was removed from a cluster that goes on, so a crash in between is finished at the next start.
-// Other errors pass unchanged.
-func StopIfRevoked(files Files, err error, stop func(), logf func(string, ...any)) error {
+// If stop fails, the agent exits with a status that systemd restarts. Other errors pass unchanged.
+func StopIfRevoked(files Files, err error, stop func() error, logf func(string, ...any)) error {
 	if !CredentialRevoked(err) {
 		return err
 	}
@@ -131,8 +168,9 @@ func StopIfRevoked(files Files, err error, stop func(), logf func(string, ...any
 	if markErr := mark(); markErr != nil {
 		logf("could not write %s: %v", RemovedPath, markErr)
 	}
+	var stopErr error
 	if removed {
-		stop()
+		stopErr = stop()
 	}
-	return &nodeagent.ExitError{Code: 78, Message: RemovedMessage, Err: err}
+	return stoppedExit(err, stopErr, logf)
 }
