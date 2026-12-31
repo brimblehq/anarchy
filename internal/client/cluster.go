@@ -7,7 +7,6 @@ import (
 	"time"
 )
 
-// APISessionHub is one access hub a session may connect to.
 type APISessionHub struct {
 	Endpoint  string `json:"endpoint"`
 	PublicKey string `json:"publicKey"`
@@ -24,7 +23,6 @@ type APISession struct {
 	ExpiresAt time.Time       `json:"expiresAt"`
 }
 
-// KubeconfigRequest is a pending member kubeconfig.
 type KubeconfigRequest struct {
 	RequestID string `json:"requestId"`
 	State     string `json:"state"`
@@ -41,7 +39,6 @@ func (c *Core) OpenAPISession(ctx context.Context, clusterID, publicKey, teamID 
 	return data, err
 }
 
-// RequestKubeconfig starts a member kubeconfig request.
 func (c *Core) RequestKubeconfig(ctx context.Context, clusterID, idempotencyKey, teamID string) (KubeconfigRequest, error) {
 	var data KubeconfigRequest
 	_, err := c.http.DoJSON(ctx, Request{Method: http.MethodPost, Path: clusterPath(clusterID, "/kubeconfig"), Headers: map[string]string{"Idempotency-Key": idempotencyKey}, TeamID: teamID}, &data)

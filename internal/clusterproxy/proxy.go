@@ -38,10 +38,8 @@ const (
 	dialTimeout = 10 * time.Second
 )
 
-// Sessions opens a session for a freshly made public key (client.Core.OpenAPISession bound to a cluster).
 type Sessions func(ctx context.Context, publicKey string) (client.APISession, error)
 
-// Proxy serves one cluster's API on a local port.
 type Proxy struct {
 	Open Sessions
 	Logf func(format string, args ...any)
@@ -182,7 +180,6 @@ func (t *tunnel) probe(ctx context.Context) error {
 	}
 }
 
-// handshakeDone reads the device status: the single peer has completed a handshake.
 func handshakeDone(status string) bool {
 	for _, line := range strings.Split(status, "\n") {
 		if value, ok := strings.CutPrefix(line, "last_handshake_time_sec="); ok {
