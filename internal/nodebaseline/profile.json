@@ -1,0 +1,57 @@
+{
+  "version": "1",
+  "imageStrategy": "stock-image-plus-first-boot",
+  "managedOS": {
+    "id": "ubuntu",
+    "version": "24.04",
+    "architectures": [
+      "amd64",
+      "arm64"
+    ],
+    "kernelPolicy": "Ubuntu vendor-supported 6.x, minimum 6.8; each actual image/kernel requires qualification"
+  },
+  "packages": [
+    "cloud-init (image prerequisite)",
+    "ca-certificates",
+    "curl",
+    "tar",
+    "iptables",
+    "wireguard-tools",
+    "chrony",
+    "kmod",
+    "e2fsprogs",
+    "xfsprogs",
+    "util-linux",
+    "openssh-server",
+    "sudo"
+  ],
+  "administration": {
+    "user": "brimble-admin",
+    "authentication": "Brimble key only",
+    "managementCIDRs": "required restricted sources",
+    "preserveBYOAdministration": true
+  },
+  "maintenance": {
+    "automaticUpgrades": false,
+    "automaticReboot": false,
+    "metadataRefresh": "separate",
+    "owner": "Brimble",
+    "scheduler": "Phase 3, not implemented here"
+  },
+  "byoPreflight": {
+    "ubuntu": [
+      "22.04",
+      "24.04"
+    ],
+    "architectures": [
+      "amd64",
+      "arm64"
+    ],
+    "kernelMinimum": "5.10",
+    "qualification": "compatibility checks only; real matrix pending"
+  },
+  "providerQualification": {
+    "status": "pending",
+    "verifiedImages": []
+  }
+}

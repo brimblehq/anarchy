@@ -1,0 +1,66 @@
+syntax = "proto3";
+package recoveryagent;
+option go_package = "heracle/internal/grpc/recoveryagentpb;recoveryagentpb";
+import "proto/node.proto";
+
+// Machine-token authenticated, outbound-only recovery channel. It is distinct
+// from the operator API and never accepts operator assertions from a node.
+service RecoveryAgent {
+  rpc Poll (RecoveryPoll) returns (RecoveryTask) {}
+  rpc Claim (RecoveryClaim) returns (RecoveryGrant) {}
+  rpc Report (RecoveryReport) returns (RecoveryReceipt) {}
+  rpc FetchSnapshot (RecoveryClaim) returns (stream RecoveryChunk) {}
+}
+message RecoveryPoll { string boot_id = 1; string recipient = 2; uint32 protocol = 3; }
+message RecoveryTask {
+  string task_id = 1;
+  string operation_id = 2;
+  string cluster_id = 3;
+  int64 generation = 4;
+  string machine_id = 5;
+  uint64 sequence = 6;
+  string action = 7;
+  string input_sha256 = 8;
+  bytes encrypted_input = 9;
+  int64 deadline_unix = 10;
+  string boot_id = 11;
+}
+message RecoveryClaim {
+  string task_id = 1;
+  string operation_id = 2;
+  int64 generation = 3;
+  string input_sha256 = 4;
+  string boot_id = 5;
+}
+message RecoveryGrant { bool granted = 1; int64 expires_at_unix = 2; }
+message RecoveryReport {
+  RecoveryClaim claim = 1;
+  string status = 2; // succeeded, failed, uncertain
+  string error_code = 3;
+  bytes facts_json = 4; // bounded, non-secret evidence; no arbitrary command output
+}
+message RecoveryReceipt { bool accepted = 1; }
+message RecoveryChunk { bytes data = 1; }
+
+// Encrypted to the calling machine's registered age recipient. Never log it.
+message RecoveryInput {
+  clusternode.InstallPlan install = 1;
+  string plan_hash = 2;
+  string server_token = 3;
+  string token_fingerprint = 4;
+  string ca_sha256 = 5;
+  string snapshot_id = 6;
+  int64 max_snapshot_bytes = 7;
+  string mode = 8;
+  string member_id = 9;
+  repeated string expected_member_ids = 10;
+  string founder_url = 11;
+  int64 expected_revision = 12;
+  map<string,string> expected_nodes = 13;
+  map<string,string> retired_nodes = 14;
+  map<string,string> retired_node_uids = 15;
+  clusternode.InstallPlan storage_plan = 16;
+  int64 recovery_started_unix = 17;
+  map<string,bool> restarted_nodes = 18;
+  map<string,string> absent_nodes = 19; // dead workers that are left out
+}

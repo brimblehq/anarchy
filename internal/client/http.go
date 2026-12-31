@@ -227,13 +227,18 @@ func parseAPIError(status int, body []byte) error {
 	apiErr := &APIError{Status: status, Body: string(body)}
 	var payload struct {
 		Message string `json:"message"`
-		Errors  []struct {
+		// Error is the text itself in some answers and only true in others.
+		Error  json.RawMessage `json:"error"`
+		Errors []struct {
 			Msg  string `json:"msg"`
 			Path string `json:"path"`
 		} `json:"errors"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return apiErr
+	}
+	if payload.Message == "" {
+		_ = json.Unmarshal(payload.Error, &payload.Message) // stays empty when it isn't text
 	}
 	if payload.Message != "" {
 		apiErr.Message = payload.Message

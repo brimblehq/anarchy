@@ -1,0 +1,94 @@
+syntax = "proto3";
+package clusteregress;
+option go_package = "heracle/internal/grpc/egresspb;egresspb";
+
+// Internal Core-to-Heracle API, protected by the existing service-key interceptor.
+// Infrastructure receipts and gateway/worker acknowledgements are deliberately
+// absent from this customer-facing contract.
+service EgressControl {
+  rpc ListAssignments (ClusterEgressRequest) returns (EgressAssignments) {}
+  rpc AllocateAssignment (AllocateEgressRequest) returns (EgressAssignment) {}
+  rpc ReleaseAssignment (ReleaseEgressRequest) returns (EgressAssignment) {}
+}
+
+// Node listener only. Identity and cluster are resolved from the existing
+// machine credential; workers cannot name a pool, gateway, or another node.
+service EgressNode {
+  rpc ReconcileWorker (EgressWorkerInventory) returns (EgressRuntimeSnapshot) {}
+  rpc ReportWorkerApplied (EgressWorkerApplied) returns (EgressAppliedResponse) {}
+}
+message EgressWorkerApplied { string receipt = 1; }
+// Uses distinct per-gateway credentials, never a Core service or node token.
+service EgressGateway {
+  rpc GetConfiguration (EgressGatewayRequest) returns (EgressRuntimeSnapshot) {}
+  rpc ReportApplied (EgressGatewayApplied) returns (EgressAppliedResponse) {}
+}
+message EgressPodIdentity {
+  string uid = 1;
+  string namespace = 2;
+  string name = 3;
+  string node = 4;
+  string container_id = 5;
+  string ip = 6;
+  map<string, string> labels = 7;
+}
+message EgressWorkerInventory {
+  string public_key = 1;
+  uint64 sequence = 2;
+  repeated EgressPodIdentity pods = 3;
+  string external_device = 4;
+}
+message EgressGatewayRequest { string gateway_id = 1; }
+message EgressRuntimeSnapshot {
+  bytes profile_json = 1;
+  string digest = 2;
+  bool pending = 3;
+  uint32 retry_after_seconds = 4;
+  bool disabled = 5;
+}
+message EgressGatewayApplied {
+  string gateway_id = 1;
+  string digest = 2;
+  int64 lease_until_unix = 3;
+}
+message EgressAppliedResponse {}
+
+// Internal infrastructure worker only, never registered on the node listener.
+service EgressInfrastructure {
+  rpc GetOwnershipPlan (EgressPoolRequest) returns (EgressOwnershipPlan) {}
+  rpc ReportOwnership (EgressOwnershipReport) returns (EgressAppliedResponse) {}
+  rpc RetireAssignment (EgressRetirement) returns (EgressAppliedResponse) {}
+}
+message EgressPoolRequest { string pool_id = 1; }
+message EgressOwnershipPlan { string pool_id = 1; uint64 epoch = 2; string operation_id = 3; string target_gateway = 4; string previous_gateway = 5; string phase = 6; repeated string gateway_ids = 7; repeated EgressOwnedAddress addresses = 8; }
+message EgressOwnedAddress { string resource_ref = 1; string public_ip = 2; map<string,string> guests = 3; }
+message EgressOwnershipReport { string pool_id = 1; uint64 epoch = 2; string operation_id = 3; string phase = 4; string evidence = 5; }
+message EgressRetirement { string pool_id = 1; string cluster_id = 2; string assignment_id = 3; string approval_reference = 4; }
+message ClusterEgressRequest { string cluster_id = 1; }
+message AllocateEgressRequest {
+  string cluster_id = 1;
+  string application_id = 2;
+  string request_id = 3;
+  string namespace = 4;
+  map<string, string> match_labels = 5;
+  string mode = 6;
+}
+message ReleaseEgressRequest { string cluster_id = 1; string assignment_id = 2; }
+message EgressAssignment {
+  string id = 1;
+  string cluster_id = 2;
+  string application_id = 3;
+  string public_ip = 4;
+  string state = 5;
+  bool ready = 6;
+  string namespace = 7;
+  map<string, string> match_labels = 8;
+  string created_at = 9;
+  string updated_at = 10;
+  string mode = 11;
+  uint32 first_port = 12;
+  uint32 last_port = 13;
+  string health = 14;
+  string health_detail = 15;
+}
+message EgressAssignments { repeated EgressAssignment assignments = 1; }

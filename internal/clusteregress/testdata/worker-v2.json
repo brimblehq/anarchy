@@ -1,0 +1,79 @@
+{
+  "monitorAssignments": [
+    {
+      "id": "payments",
+      "namespace": "apps",
+      "publicIp": "203.0.113.30"
+    }
+  ],
+  "version": 2,
+  "clusterId": "alice",
+  "nodeId": "worker-1",
+  "node": "worker-one",
+  "epoch": 2,
+  "revision": 7,
+  "sequence": 0,
+  "gatewayKey": "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
+  "gatewayEndpoint": "203.0.113.2:51821",
+  "mtu": 1380,
+  "nodeAlias": "10.250.0.1",
+  "default": {
+    "assignmentId": "shared",
+    "publicIp": "203.0.113.20"
+  },
+  "aliases": [
+    {
+      "assignmentId": "payments",
+      "ip": "10.250.0.2"
+    }
+  ],
+  "podCidr": "10.42.0.0/16",
+  "internalCidrs": [
+    "10.42.0.0/16",
+    "10.43.0.0/16"
+  ],
+  "exemptions": [
+    {
+      "cidr": "198.51.100.4/32",
+      "hostOnly": true
+    }
+  ],
+  "blockDefault": false,
+  "apps": {
+    "nodeDevices": {
+      "worker-one": "eth0"
+    },
+    "clusterId": "alice",
+    "revision": 7,
+    "guardImage": "registry.example/guard@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "observerUrl": "https://observer.example/egress/source",
+    "assignments": [
+      {
+        "gatewayEgressIPs": {
+          "worker-one": "10.250.0.2"
+        },
+        "id": "payments",
+        "namespace": "apps",
+        "matchLabels": {
+          "app": "payments"
+        },
+        "publicIp": "203.0.113.30",
+        "egressIp": "10.250.0.2",
+        "gatewayLabels": {
+          "kubernetes.io/hostname": "worker-one"
+        },
+        "excludedCidrs": [
+          "10.42.0.0/16",
+          "10.43.0.0/16"
+        ],
+        "state": "active"
+      }
+    ]
+  },
+  "webhookCert": "contract-cert",
+  "webhookKey": "contract-key",
+  "webhookCa": "contract-ca",
+  "publishAdmission": false,
+  "observerUrl": "https://observer.example/egress/source",
+  "hostRouting": true
+}

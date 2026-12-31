@@ -1,0 +1,214 @@
+[
+  {
+    "apiVersion": "v1",
+    "kind": "ServiceAccount",
+    "metadata": {
+      "name": "brimble-local-path-provisioner-service-account",
+      "namespace": "kube-system"
+    }
+  },
+  {
+    "apiVersion": "rbac.authorization.k8s.io/v1",
+    "kind": "ClusterRole",
+    "metadata": {
+      "name": "brimble-local-path-provisioner-role"
+    },
+    "rules": [
+      {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "nodes",
+          "persistentvolumeclaims",
+          "configmaps",
+          "pods/log"
+        ],
+        "verbs": [
+          "get",
+          "list",
+          "watch"
+        ]
+      },
+      {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "endpoints",
+          "persistentvolumes",
+          "pods"
+        ],
+        "verbs": [
+          "get",
+          "list",
+          "watch",
+          "create",
+          "update",
+          "patch",
+          "delete"
+        ]
+      },
+      {
+        "apiGroups": [
+          ""
+        ],
+        "resources": [
+          "events"
+        ],
+        "verbs": [
+          "create",
+          "patch"
+        ]
+      },
+      {
+        "apiGroups": [
+          "storage.k8s.io"
+        ],
+        "resources": [
+          "storageclasses"
+        ],
+        "verbs": [
+          "get",
+          "list",
+          "watch"
+        ]
+      }
+    ]
+  },
+  {
+    "apiVersion": "rbac.authorization.k8s.io/v1",
+    "kind": "ClusterRoleBinding",
+    "metadata": {
+      "name": "brimble-local-path-provisioner-bind"
+    },
+    "roleRef": {
+      "apiGroup": "rbac.authorization.k8s.io",
+      "kind": "ClusterRole",
+      "name": "brimble-local-path-provisioner-role"
+    },
+    "subjects": [
+      {
+        "kind": "ServiceAccount",
+        "name": "brimble-local-path-provisioner-service-account",
+        "namespace": "kube-system"
+      }
+    ]
+  },
+  {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "metadata": {
+      "name": "brimble-local-path-provisioner",
+      "namespace": "kube-system"
+    },
+    "spec": {
+      "revisionHistoryLimit": 0,
+      "strategy": {
+        "type": "RollingUpdate",
+        "rollingUpdate": {
+          "maxUnavailable": 1
+        }
+      },
+      "selector": {
+        "matchLabels": {
+          "app": "brimble-local-path-provisioner"
+        }
+      },
+      "template": {
+        "metadata": {
+          "labels": {
+            "app": "brimble-local-path-provisioner"
+          }
+        },
+        "spec": {
+          "priorityClassName": "system-node-critical",
+          "serviceAccountName": "brimble-local-path-provisioner-service-account",
+          "tolerations": [
+            {
+              "key": "CriticalAddonsOnly",
+              "operator": "Exists"
+            },
+            {
+              "key": "node-role.kubernetes.io/control-plane",
+              "operator": "Exists",
+              "effect": "NoSchedule"
+            }
+          ],
+          "nodeSelector": {
+            "kubernetes.io/os": "linux"
+          },
+          "containers": [
+            {
+              "name": "local-path-provisioner",
+              "image": "IMAGE",
+              "imagePullPolicy": "IfNotPresent",
+              "command": [
+                "local-path-provisioner",
+                "start",
+                "--config",
+                "/etc/config/config.json"
+              ],
+              "volumeMounts": [
+                {
+                  "name": "config-volume",
+                  "mountPath": "/etc/config/"
+                }
+              ],
+              "env": [
+                {
+                  "name": "POD_NAMESPACE",
+                  "valueFrom": {
+                    "fieldRef": {
+                      "fieldPath": "metadata.namespace"
+                    }
+                  }
+                },
+                {
+                  "name": "CONFIG_MOUNT_PATH",
+                  "value": "/etc/config/"
+                }
+              ]
+            }
+          ],
+          "volumes": [
+            {
+              "name": "config-volume",
+              "configMap": {
+                "name": "brimble-local-path-config"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "apiVersion": "storage.k8s.io/v1",
+    "kind": "StorageClass",
+    "metadata": {
+      "name": "local-path",
+      "annotations": {
+        "defaultVolumeType": "local",
+        "storageclass.kubernetes.io/is-default-class": "true"
+      }
+    },
+    "provisioner": "rancher.io/local-path",
+    "volumeBindingMode": "WaitForFirstConsumer",
+    "reclaimPolicy": "Delete"
+  },
+  {
+    "kind": "ConfigMap",
+    "apiVersion": "v1",
+    "metadata": {
+      "name": "brimble-local-path-config",
+      "namespace": "kube-system"
+    },
+    "data": {
+      "config.json": "{\n  \"nodePathMap\":[\n  {\n    \"node\":\"DEFAULT_PATH_FOR_NON_LISTED_NODES\",\n    \"paths\":[\"/var/lib/rancher/k3s/storage\"]\n  }\n  ]\n}",
+      "setup": "#!/bin/sh\nset -eu\nmkdir -m 0777 -p \"${VOL_DIR}\"\nchmod 700 \"${VOL_DIR}/..\"",
+      "teardown": "#!/bin/sh\nset -eu\nrm -rf \"${VOL_DIR}\"",
+      "helperPod.yaml": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: helper-pod\nspec:\n  containers:\n  - name: helper-pod\n    image: \"HELPER_IMAGE\"\n    imagePullPolicy: IfNotPresent\n    securityContext:\n      seLinuxOptions:\n        level: s0-s0:c0.c1023"
+    }
+  }
+]

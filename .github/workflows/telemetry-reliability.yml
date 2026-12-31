@@ -1,0 +1,33 @@
+name: Telemetry persistence acceptance
+on:
+  pull_request:
+    paths: ['internal/nodetelemetry/**', 'internal/nodecomponents/**', '.github/workflows/telemetry-reliability.yml']
+  workflow_dispatch:
+jobs:
+  collector:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@v4
+        with: {version: 'v3.17.0'}
+      - name: Fetch the pinned collector and chart on the CI runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cluster-telemetry"
+          cd "$RUNNER_TEMP/cluster-telemetry"
+          base=https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.165.0
+          curl --fail --location "$base/otelcol-contrib_0.165.0_linux_amd64.tar.gz" -o otelcol-contrib_0.165.0_linux_amd64.tar.gz
+          curl --fail --location "$base/otelcol-contrib_0.165.0_linux_amd64.tar.gz.sha256" -o collector.sha256
+          echo "$(cut -c1-64 collector.sha256)  otelcol-contrib_0.165.0_linux_amd64.tar.gz" | sha256sum --check
+          tar -xzf otelcol-contrib_0.165.0_linux_amd64.tar.gz otelcol-contrib
+          helm pull opentelemetry-collector --repo https://open-telemetry.github.io/opentelemetry-helm-charts --version 0.183.2 --destination .
+      - name: Validate real chart configuration and crash replay
+        env:
+          BRIMBLE_TELEMETRY_COLLECTOR: ${{ runner.temp }}/cluster-telemetry/otelcol-contrib
+          BRIMBLE_TELEMETRY_CHART: ${{ runner.temp }}/cluster-telemetry/opentelemetry-collector-0.183.2.tgz
+        run: BRIMBLE_TELEMETRY_HELM="$(command -v helm)" go test -p 2 -count=1 -timeout=5m ./internal/nodetelemetry ./internal/nodecomponents
