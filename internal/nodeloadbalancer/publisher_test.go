@@ -23,7 +23,6 @@ func (a addressList) GetLoadBalancerAddresses(context.Context, *nodepb.LoadBalan
 	return a.list, a.err
 }
 
-// cluster answers one service list and records every patch.
 type cluster struct {
 	list    string
 	patches []string
