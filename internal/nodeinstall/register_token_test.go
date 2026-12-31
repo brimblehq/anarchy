@@ -12,7 +12,6 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// swapRegistrar answers each Register call in turn.
 type swapRegistrar struct {
 	replies  []*nodepb.RegisterResponse
 	errs     []error
