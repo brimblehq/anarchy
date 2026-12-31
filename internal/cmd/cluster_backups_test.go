@@ -1,6 +1,9 @@
 package cmd
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestBackupRegionRequiresEndpointBeforeClusterSelection(t *testing.T) {
 	cmd := newClusterBackupsSetCmd()
@@ -18,5 +21,25 @@ func TestBackupRetentionUsesEffectiveDays(t *testing.T) {
 	days := 7
 	if backupRetention(&days) != "7 days" || backupRetention(nil) != "as long as your bucket keeps them" {
 		t.Fatal("incorrect retention display")
+	}
+}
+
+func TestBackupSchedulePatch(t *testing.T) {
+	for _, test := range []struct {
+		flags clusterBackupFlags
+		want  string
+	}{
+		{clusterBackupFlags{schedule: "0 2 * * *", timezone: "Africa/Lagos"}, `{"schedule":"0 2 * * *","timezone":"Africa/Lagos"}`},
+		{clusterBackupFlags{timezone: "UTC"}, `{"timezone":"UTC"}`},
+		{clusterBackupFlags{schedule: "default"}, `{"schedule":null}`},
+	} {
+		req, err := test.flags.request(false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(req)
+		if err != nil || string(body) != test.want {
+			t.Fatalf("got %s, %v", body, err)
+		}
 	}
 }

@@ -27,6 +27,10 @@ type APISession struct {
 
 // ClusterBackupSettings says where a cluster's backups go and whether they work.
 type ClusterBackupSettings struct {
+	Schedule               *string           `json:"schedule"`
+	Timezone               string            `json:"timezone"`
+	NextRunAt              *string           `json:"next_run_at"`
+	DefaultIntervalSeconds *int64            `json:"default_interval_seconds"`
 	RetentionDays          *int              `json:"retention_days"`
 	EffectiveRetentionDays *int              `json:"effective_retention_days"`
 	MaxRetentionDays       int               `json:"max_retention_days"`
@@ -42,6 +46,8 @@ type ClusterBackupSettings struct {
 }
 
 type UpdateClusterBackupSettingsRequest struct {
+	Schedule json.RawMessage `json:"schedule,omitempty"`
+	Timezone string          `json:"timezone,omitempty"`
 	// RetentionDays is a number, or null for the default; empty leaves it unchanged.
 	RetentionDays json.RawMessage    `json:"retention_days,omitempty"`
 	Destination   *BackupDestination `json:"destination,omitempty"`
