@@ -2,6 +2,7 @@ package nodeaccess
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/brimblehq/anarchy/internal/nodegate"
@@ -29,6 +30,18 @@ func owned(object string) string {
 		from("meta.helm.sh/release-namespace"),
 		from("objectset.rio.cattle.io/owner-namespace"),
 	}, " || ") + ")"
+}
+
+// ownSubject is a CEL test for a binding subject that is the customer's own. Two system names are allowed: the group of
+// one customer namespace, and Kubernetes' autoscaler, which the charts of KEDA and similar tools let read their metrics.
+func ownSubject(subject string) string {
+	const group = "system:serviceaccounts:"
+	name, namespace := subject+".name", subject+".namespace"
+	return "(" + subject + ".kind == 'ServiceAccount' ? has(" + namespace + ") && (!" + nodegate.ProtectedNamespace(namespace) +
+		" || (" + namespace + " == 'kube-system' && " + name + " == 'horizontal-pod-autoscaler')) : " +
+		subject + ".kind == 'Group' ? !" + name + ".startsWith('system:') || (" + name + ".startsWith('" + group + "') && !" +
+		nodegate.ProtectedNamespace(name+".substring("+strconv.Itoa(len(group))+")") + ") : " +
+		"!" + name + ".startsWith('system:') && " + nodegate.Customer(name) + ")"
 }
 
 type admissionRule struct {
@@ -129,6 +142,24 @@ func operatorPolicies() []manifest {
 			variables:  []manifest{target},
 			expression: "request.namespace == 'kube-system' && variables.target.roleRef.kind == 'Role' && variables.target.roleRef.name == 'extension-apiserver-authentication-reader'",
 			message:    "RoleBindings can't be changed in Brimble's namespaces. The only one allowed is in kube-system, for the Role extension-apiserver-authentication-reader",
+		},
+		{
+			name:       "brimble-binding-subjects",
+			groups:     []string{"rbac.authorization.k8s.io"},
+			resources:  []string{"rolebindings", "clusterrolebindings"},
+			operations: []string{"CREATE", "UPDATE"},
+			expression: "!has(object.subjects) || object.subjects.all(s, " + ownSubject("s") + ")",
+			message: "Bindings can't name Brimble's or Kubernetes' own accounts, users or groups (system:*, or service accounts in brimble-* and kube-* namespaces). " +
+				"Name your own, or the group system:serviceaccounts:<your namespace>",
+		},
+		{
+			// Every login method is checked, so one that a later cert-manager adds is covered too.
+			name:       "brimble-cluster-issuers",
+			groups:     []string{"cert-manager.io"},
+			resources:  []string{"clusterissuers"},
+			operations: []string{"CREATE", "UPDATE"},
+			expression: "!has(object.spec.vault) || !has(object.spec.vault.auth) || !object.spec.vault.auth.exists(m, has(object.spec.vault.auth[m].serviceAccountRef))",
+			message:    "ClusterIssuers can't use serviceAccountRef under spec.vault.auth. Use an Issuer in your own namespace with appRole, tokenSecretRef or a secretRef",
 		},
 		{
 			// Whoever controls these addresses receives every component's login token. Controllers are judged too: a

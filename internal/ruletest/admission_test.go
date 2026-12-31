@@ -281,6 +281,132 @@ func TestAdmissionRules(t *testing.T) {
 	}
 }
 
+func subject(kind, namespace, name string) object {
+	result := object{"kind": kind, "name": name}
+	if namespace != "" {
+		result["namespace"] = namespace
+	}
+	return result
+}
+
+func TestBindingsNameOnlyTheCustomersOwnSubjects(t *testing.T) {
+	const own = "system:serviceaccounts:"
+	member := subject("ServiceAccount", "shop", "web")
+	for name, c := range map[string]struct {
+		subjects []any
+		refused  bool
+	}{
+		"no subjects":                  {nil, false},
+		"their account":                {[]any{member}, false},
+		"a namespace that looks alike": {[]any{subject("ServiceAccount", "brimbleshop", "web")}, false},
+		"a plain user and group":       {[]any{subject("User", "", "alice"), subject("Group", "", "developers")}, false},
+		"their namespace's accounts":   {[]any{subject("Group", "", own+"shop")}, false},
+		"KEDA's metrics reader":        {[]any{subject("ServiceAccount", "kube-system", "horizontal-pod-autoscaler")}, false},
+
+		"cert-manager":                {[]any{subject("ServiceAccount", "brimble-cert-manager", "cert-manager")}, true},
+		"second subject":              {[]any{member, subject("ServiceAccount", "brimble-cert-manager", "cert-manager")}, true},
+		"an account in brimble":       {[]any{subject("ServiceAccount", "brimble", "x")}, true},
+		"a member account":            {[]any{subject("ServiceAccount", "brimble-access", "member-0123")}, true},
+		"a kube-system account":       {[]any{subject("ServiceAccount", "kube-system", "x")}, true},
+		"autoscaler name elsewhere":   {[]any{subject("ServiceAccount", "brimble-system", "horizontal-pod-autoscaler")}, true},
+		"no namespace":                {[]any{subject("ServiceAccount", "", "cert-manager")}, true},
+		"cert-manager as a user":      {[]any{subject("User", "", "system:serviceaccount:brimble-cert-manager:cert-manager")}, true},
+		"a system user":               {[]any{subject("User", "", "system:kube-controller-manager")}, true},
+		"anonymous":                   {[]any{subject("User", "", "system:anonymous")}, true},
+		"the cloud controller":        {[]any{subject("User", "", "k3s-cloud-controller-manager")}, true},
+		"every account":               {[]any{subject("Group", "", "system:serviceaccounts")}, true},
+		"everyone logged in":          {[]any{subject("Group", "", "system:authenticated")}, true},
+		"everyone else":               {[]any{subject("Group", "", "system:unauthenticated")}, true},
+		"administrators":              {[]any{subject("Group", "", "system:masters")}, true},
+		"nodes":                       {[]any{subject("Group", "", "system:nodes")}, true},
+		"cert-manager's namespace":    {[]any{subject("Group", "", own+"brimble-cert-manager")}, true},
+		"the brimble namespace":       {[]any{subject("Group", "", own+"brimble")}, true},
+		"kube-system's accounts":      {[]any{subject("Group", "", own+"kube-system")}, true},
+		"group after a customer user": {[]any{subject("User", "", "alice"), subject("Group", "", "system:authenticated")}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			binding := func(subjects []any) object {
+				result := named("x", object{"roleRef": object{"kind": "ClusterRole", "name": "cluster-admin"}})
+				if subjects != nil {
+					result["subjects"] = subjects
+				}
+				return result
+			}
+			for resource, namespace := range map[string]string{"rolebindings": "shop", "clusterrolebindings": ""} {
+				r := request{group: "rbac.authorization.k8s.io", resource: resource, namespace: namespace}
+				for _, user := range []string{operator, "alice", "system:serviceaccount:brimble-access:member-0123"} {
+					r.user = user
+					r.operation, r.old, r.object = "CREATE", nil, binding(c.subjects)
+					if _, refusal := admit(t, r); strings.Contains(refusal, "binding-subjects") != c.refused || !c.refused && refusal != "" {
+						t.Errorf("%s creates %s: got %q", user, resource, refusal)
+					}
+					r.operation, r.old = "UPDATE", binding([]any{member})
+					if _, refusal := admit(t, r); strings.Contains(refusal, "binding-subjects") != c.refused || !c.refused && refusal != "" {
+						t.Errorf("%s updates %s: got %q", user, resource, refusal)
+					}
+					r.operation, r.old, r.object = "UPDATE", binding(c.subjects), binding([]any{member})
+					if _, refusal := admit(t, r); refusal != "" {
+						t.Errorf("%s can't correct an old %s: %s", user, resource, refusal)
+					}
+					r.operation, r.object = "DELETE", nil
+					if _, refusal := admit(t, r); refusal != "" {
+						t.Errorf("%s can't delete an old %s: %s", user, resource, refusal)
+					}
+				}
+				for _, user := range []string{"system:admin", "system:serviceaccount:kube-system:helm-brimble-cert-manager"} {
+					r.user, r.operation, r.old, r.object = user, "CREATE", nil, binding(c.subjects)
+					if _, refusal := admit(t, r); refusal != "" {
+						t.Errorf("platform user %s is refused: %s", user, refusal)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestClusterIssuersUseNoPlatformAccount(t *testing.T) {
+	account := object{"role": "x", "serviceAccountRef": object{"name": "cert-manager"}}
+	vault := func(auth object) object {
+		return object{"vault": object{"server": "https://vault.example.com", "auth": auth}}
+	}
+	for name, c := range map[string]struct {
+		spec    object
+		refused bool
+	}{
+		"ACME":                     {object{"acme": object{"server": "https://acme.example.com"}}, false},
+		"self-signed":              {object{"selfSigned": object{}}, false},
+		"Vault with a role":        {vault(object{"appRole": object{"path": "approle", "roleId": "x", "secretRef": object{"name": "x"}}}), false},
+		"Vault with a token":       {vault(object{"tokenSecretRef": object{"name": "x", "key": "token"}}), false},
+		"Vault with a Secret":      {vault(object{"kubernetes": object{"role": "x", "secretRef": object{"name": "x"}}}), false},
+		"Vault without a login":    {object{"vault": object{"server": "https://vault.example.com"}}, false},
+		"Vault with an account":    {vault(object{"kubernetes": account}), true},
+		"another login method":     {vault(object{"aws": account}), true},
+		"next to an allowed login": {vault(object{"tokenSecretRef": object{"name": "x"}, "kubernetes": account}), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			issuer := named("x", object{"spec": c.spec})
+			r := request{group: "cert-manager.io", resource: "clusterissuers"}
+			for _, user := range []string{operator, "alice", "system:serviceaccount:brimble-access:member-0123"} {
+				r.user = user
+				for operation, old := range map[string]object{"CREATE": nil, "UPDATE": named("x", object{"spec": object{"selfSigned": object{}}})} {
+					r.operation, r.object, r.old = operation, issuer, old
+					if _, refusal := admit(t, r); strings.Contains(refusal, "cluster-issuers") != c.refused || !c.refused && refusal != "" {
+						t.Errorf("%s %s: got %q", user, operation, refusal)
+					}
+				}
+				r.operation, r.object, r.old = "DELETE", nil, issuer
+				if _, refusal := admit(t, r); refusal != "" {
+					t.Errorf("%s can't delete an old issuer: %s", user, refusal)
+				}
+			}
+			r.user, r.operation, r.object, r.old = "system:admin", "CREATE", issuer, nil
+			if _, refusal := admit(t, r); refusal != "" {
+				t.Errorf("Brimble's own issuer is refused: %s", refusal)
+			}
+		})
+	}
+}
+
 // Whoever writes these addresses receives every component's login token, so even Brimble's own Helm account is refused.
 func TestOnlyTheAPIServerAndBrimbleChangeTheAPIAddress(t *testing.T) {
 	for name, r := range map[string]request{

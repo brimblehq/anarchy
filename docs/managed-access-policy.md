@@ -95,7 +95,9 @@ A customer is anyone who is not a Kubernetes or Brimble component, including use
 
 The gate refuses customers: changes, exec, logs, tokens and Secret reads in protected namespaces; changes to nodes; approving or signing certificates for `kubernetes.io/*` signers; impersonating platform identities; changes to k3s, Helm controller, flow control and Cilium objects (except `CiliumNetworkPolicy`); volume attachments; Service status; Pod bindings; and the API server's debug and log paths.
 
-The added admission rules refuse: changing or deleting cluster objects that Brimble, k3s or Helm installed from a protected namespace; PersistentVolumes that are not CSI or NFS; `local-path` StorageClasses with parameters; APIServices for Kubernetes or Brimble groups; RoleBindings in `kube-system` other than to `extension-apiserver-authentication-reader`; and any change to the `kubernetes` Service, Endpoints or EndpointSlices in `default`.
+The added admission rules refuse: changing or deleting cluster objects that Brimble, k3s or Helm installed from a protected namespace; PersistentVolumes that are not CSI or NFS; `local-path` StorageClasses with parameters; APIServices for Kubernetes or Brimble groups; RoleBindings in `kube-system` other than to `extension-apiserver-authentication-reader`; bindings anywhere that name platform subjects; ClusterIssuers with `serviceAccountRef` under `spec.vault.auth`; and any change to the `kubernetes` Service, Endpoints or EndpointSlices in `default`.
+
+Platform subjects (`brimble-binding-subjects`) are service accounts in `brimble`, `brimble-*` and `kube-*` namespaces, `system:*` users and groups, and k3s's cloud controller. Two are allowed: the group `system:serviceaccounts:<namespace>` of a customer namespace, and the account `kube-system/horizontal-pod-autoscaler`, which KEDA's chart binds to its metrics role.
 
 ### When the wide role is given
 
@@ -108,6 +110,8 @@ Heracle's `CLUSTER_CUSTOMER_OPERATORS_ENABLED` is on by default. While it is on,
 ### What still does not work
 
 - Charts that use `kube-system`, such as cert-manager's leader election and kube-prometheus-stack's control-plane Services, need those values changed.
+- cert-manager Issuers that log in to Vault with `serviceAccountRef` don't work. Use a Secret instead.
+- Charts that bind roles to `system:authenticated` or `system:unauthenticated` need those bindings turned off.
 - Tools that label or taint nodes, need the host (privileged, `hostPath`, host network), or read system pod logs are refused.
 
 ### What it does not protect
