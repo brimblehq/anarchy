@@ -11,7 +11,6 @@ import (
 	"strings"
 )
 
-// Runner runs a command on the machine; Files reads and removes paths. Both are faked in tests.
 type Runner interface {
 	Run(ctx context.Context, input []byte, name string, args ...string) ([]byte, error)
 }
@@ -55,7 +54,6 @@ var paths = []string{
 
 const cliPath = "/usr/local/bin/brimble"
 
-// mountRoots are where Kubernetes mounts pod volumes and container filesystems.
 var mountRoots = []string{"/run/k3s", "/var/lib/kubelet", "/var/lib/rancher/k3s", "/run/netns/cni-"}
 
 // Uninstall does every step even when one fails, then reports all failures together.
@@ -180,7 +178,6 @@ func (r Remover) unmount(ctx context.Context) error {
 	return nil
 }
 
-// removeInterfaces deletes the network interfaces Cilium and WireGuard created.
 func (r Remover) removeInterfaces(ctx context.Context) error {
 	out, err := r.Commands.Run(ctx, nil, "ip", "-o", "link", "show")
 	if err != nil {

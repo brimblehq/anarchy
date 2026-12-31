@@ -21,7 +21,6 @@ type call struct {
 
 func (c call) String() string { return strings.TrimSpace(c.name + " " + strings.Join(c.args, " ")) }
 
-// machine fakes the commands a real host would run. hasInterface, hasWG and hasApt describe its starting state.
 type machine struct {
 	calls        []call
 	hasInterface bool
