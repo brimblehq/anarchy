@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 
 	"github.com/brimblehq/anarchy/internal/nodeinstall"
@@ -12,8 +13,9 @@ import (
 
 type localFiles struct{}
 
-func (localFiles) ReadFile(path string) ([]byte, error) { return os.ReadFile(path) }
-func (localFiles) RemoveAll(path string) error          { return os.RemoveAll(path) }
+func (localFiles) ReadFile(path string) ([]byte, error)     { return os.ReadFile(path) }
+func (localFiles) RemoveAll(path string) error              { return os.RemoveAll(path) }
+func (localFiles) EvalSymlinks(path string) (string, error) { return filepath.EvalSymlinks(path) }
 
 func newNodeUninstallCmd() *cobra.Command {
 	var yes, dryRun, keepCLI bool
@@ -41,7 +43,7 @@ func newNodeUninstallCmd() *cobra.Command {
 				Logf:     func(format string, args ...any) { fmt.Fprintf(cmd.OutOrStdout(), format+"\n", args...) },
 			}
 			if err := remover.Uninstall(cmd.Context()); err != nil {
-				return fmt.Errorf("uninstall finished with problems:\n%w", err)
+				return fmt.Errorf("uninstall did not finish cleanly:\n%w", err)
 			}
 			if !dryRun {
 				fmt.Fprintln(cmd.OutOrStdout(), "Brimble and Kubernetes were removed from this machine.")

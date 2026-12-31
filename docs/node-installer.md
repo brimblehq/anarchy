@@ -132,13 +132,15 @@ A disabled plan explicitly removes the four telemetry components. Removal delete
 `sudo brimble node uninstall --yes` removes everything `node install` added:
 
 1. It stops and disables `brimble-node`, `k3s` or `k3s-agent`, and `brimble-wireguard`.
-2. It ends the cluster's containers: every process under k3s's containerd shims. Other containers on the machine (Docker, Podman) are left alone.
-3. It unmounts Kubernetes' mounts (deepest first) and deletes `wg0` and Cilium's interfaces.
+2. It ends the cluster's containers: every process under k3s's containerd shims. Other containers on the machine (Docker, Podman) are left alone. It stops here if k3s, the agent or one of these processes still runs after waiting.
+3. It unmounts Kubernetes' mounts (deepest first) and reads the list of mounts again. It stops here if anything is still mounted under a path that it deletes, or if it can't read the list: deleting would reach into that disk or network share. Then it deletes `wg0` and Cilium's interfaces.
 4. It removes Kubernetes, Cilium and `BRIMBLE-WG0` firewall rules and keeps every other rule.
 5. It deletes a fixed list of paths: k3s, `brimble-etcdctl`, `/etc/rancher/k3s`, `/etc/rancher/node`, `/var/lib/rancher` (cluster data, etcd, local volumes, backups, telemetry buffers), `/var/lib/kubelet`, `/run/k3s`, Cilium's state and CNI config, `/etc/brimble-telemetry` and the unit files.
 6. Last, it deletes `/etc/brimble` (tokens, WireGuard keys, the note below) and the CLI itself, unless you pass `--keep-cli`. If `/var/lib/rancher` could not be deleted, it keeps both, so you can run the uninstall again and the server never looks new while old cluster data is left.
 
-It deletes all cluster data on the machine, including local volumes, so it refuses to run without `--yes`. `--dry-run` prints every step without changing anything. A failed step doesn't stop the others; all failures are reported at the end.
+It deletes all cluster data on the machine, including local volumes, so it refuses to run without `--yes`. `--dry-run` prints every step without changing anything. When it stops at step 2 or 3, no file was deleted: do what the message says, or restart the server, and run the same command again. After that, a failed step doesn't stop the others, and all failures are reported at the end.
+
+If you mounted your own disk at or under `/var/lib/rancher`, unmount it first. Its files are kept, so erase the old cluster's data on it yourself before you use it for a new cluster.
 
 If the cluster is still running, remove the machine from the cluster first. Otherwise it stays in the cluster as a node that's never ready.
 
