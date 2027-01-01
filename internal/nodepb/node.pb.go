@@ -2165,9 +2165,10 @@ func (x *WireGuardPeer) GetAllowedIps() []string {
 }
 
 type GetSnapshotTaskRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	PublicUploadSupported bool                   `protobuf:"varint,1,opt,name=public_upload_supported,json=publicUploadSupported,proto3" json:"public_upload_supported,omitempty"` // Enforces the public-only transport for customer buckets.
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *GetSnapshotTaskRequest) Reset() {
@@ -2200,6 +2201,13 @@ func (*GetSnapshotTaskRequest) Descriptor() ([]byte, []int) {
 	return file_node_proto_rawDescGZIP(), []int{33}
 }
 
+func (x *GetSnapshotTaskRequest) GetPublicUploadSupported() bool {
+	if x != nil {
+		return x.PublicUploadSupported
+	}
+	return false
+}
+
 // SnapshotTask: take an etcd snapshot, encrypt it with age to recipient, and PUT it to upload_url.
 type SnapshotTask struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2210,9 +2218,11 @@ type SnapshotTask struct {
 	// age X25519 recipient ("age1..."). Nodes can encrypt but never decrypt.
 	Recipient string `protobuf:"bytes,3,opt,name=recipient,proto3" json:"recipient,omitempty"`
 	// Refuse to upload more than this many bytes of ciphertext.
-	MaxBytes      int64 `protobuf:"varint,4,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	MaxBytes int64 `protobuf:"varint,4,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	// Only trusted platform destinations may use the platform network. Missing means public only.
+	PlatformStorage bool `protobuf:"varint,5,opt,name=platform_storage,json=platformStorage,proto3" json:"platform_storage,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SnapshotTask) Reset() {
@@ -2271,6 +2281,13 @@ func (x *SnapshotTask) GetMaxBytes() int64 {
 		return x.MaxBytes
 	}
 	return 0
+}
+
+func (x *SnapshotTask) GetPlatformStorage() bool {
+	if x != nil {
+		return x.PlatformStorage
+	}
+	return false
 }
 
 type ReportSnapshotRequest struct {
@@ -5421,15 +5438,17 @@ const file_node_proto_rawDesc = "" +
 	"public_key\x18\x01 \x01(\tR\tpublicKey\x12\x1a\n" +
 	"\bendpoint\x18\x02 \x01(\tR\bendpoint\x12\x1f\n" +
 	"\vallowed_ips\x18\x03 \x03(\tR\n" +
-	"allowedIps\"\x18\n" +
-	"\x16GetSnapshotTaskRequest\"\x89\x01\n" +
+	"allowedIps\"P\n" +
+	"\x16GetSnapshotTaskRequest\x126\n" +
+	"\x17public_upload_supported\x18\x01 \x01(\bR\x15publicUploadSupported\"\xb4\x01\n" +
 	"\fSnapshotTask\x12\x1f\n" +
 	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
 	"snapshotId\x12\x1d\n" +
 	"\n" +
 	"upload_url\x18\x02 \x01(\tR\tuploadUrl\x12\x1c\n" +
 	"\trecipient\x18\x03 \x01(\tR\trecipient\x12\x1b\n" +
-	"\tmax_bytes\x18\x04 \x01(\x03R\bmaxBytes\"\xed\x01\n" +
+	"\tmax_bytes\x18\x04 \x01(\x03R\bmaxBytes\x12)\n" +
+	"\x10platform_storage\x18\x05 \x01(\bR\x0fplatformStorage\"\xed\x01\n" +
 	"\x15ReportSnapshotRequest\x12\x1f\n" +
 	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
 	"snapshotId\x12\x16\n" +
