@@ -165,8 +165,9 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 			limit int64
 		}{plan.GetCiliumChart(), 64 << 20})
 	}
+	fetcher := i.Fetcher.WithMirror(plan.GetDownloadMirror())
 	for _, artifact := range artifacts {
-		if err := i.Fetcher.Fetch(ctx, artifact.a, cache(artifact.a), artifact.limit); err != nil {
+		if err := fetcher.Fetch(ctx, artifact.a, cache(artifact.a), artifact.limit); err != nil {
 			return nil, err
 		}
 	}
@@ -219,6 +220,11 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		return nil, err
 	}
 	changed = changed || configChanged
+	registriesChanged, err := i.writeRegistries(plan)
+	if err != nil {
+		return nil, err
+	}
+	changed = changed || registriesChanged
 	unit := unitName(i.Options.Role)
 	unitChanged, err := i.Files.Write(unitPath(i.Options.Role), Unit(i.Options.Role), 0o644)
 	if err != nil {
@@ -306,10 +312,15 @@ const auditPolicyPath = "/var/lib/rancher/k3s/server/audit-policy.yaml"
 
 // startupFiles are the files k3s reads only when it starts. The binary and images have their own hashes.
 func (i Installer) startupFiles() []string {
+	files := []string{ConfigPath, unitPath(Server), AdmissionConfigPath, auditPolicyPath}
 	if i.Options.Role == Worker {
-		return []string{ConfigPath, unitPath(Worker)}
+		files = []string{ConfigPath, unitPath(Worker)}
 	}
-	return []string{ConfigPath, unitPath(Server), AdmissionConfigPath, auditPolicyPath}
+	// Listed only where it exists, so nodes without a mirror keep the hash they already saved and aren't restarted.
+	if _, err := os.Stat(i.Files.Path(RegistriesPath)); err == nil {
+		files = append(files, RegistriesPath)
+	}
+	return files
 }
 
 func (i Installer) startupFilesHash() (string, error) {

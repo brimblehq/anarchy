@@ -37,8 +37,9 @@ func (i Installer) CacheRecovery(ctx context.Context, p *nodepb.InstallPlan) err
 			limit int64
 		}{p.GetEtcdArchive(), 256 << 20})
 	}
+	fetcher := i.Fetcher.WithMirror(p.GetDownloadMirror())
 	for _, artifact := range artifacts {
-		if err := i.Fetcher.Fetch(ctx, artifact.a, i.Files.Path("/var/lib/rancher/brimble/cache/"+artifact.a.GetSha256()), artifact.limit); err != nil {
+		if err := fetcher.Fetch(ctx, artifact.a, i.Files.Path("/var/lib/rancher/brimble/cache/"+artifact.a.GetSha256()), artifact.limit); err != nil {
 			return err
 		}
 	}
@@ -110,6 +111,9 @@ func (i Installer) StageRecovery(ctx context.Context, p *nodepb.InstallPlan) err
 		}
 	}
 	if _, err = i.Files.Write(ConfigPath, config, 0600); err != nil {
+		return err
+	}
+	if _, err = i.writeRegistries(p); err != nil {
 		return err
 	}
 	unit := "k3s"

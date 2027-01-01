@@ -47,11 +47,12 @@ func newNodeRecoveryCmd() *cobra.Command {
 			defer conn.Close()
 			agent := pb.NewRecoveryAgentClient(conn)
 			commands := noderecovery.LocalCommands{}
+			logf := func(format string, args ...any) { fmt.Fprintf(cmd.ErrOrStderr(), format+"\n", args...) }
 			installer := nodeinstall.Installer{
 				Probe:    nodeinstall.LocalProbe{},
 				Files:    nodeinstall.Files{},
 				Commands: commands,
-				Fetcher:  nodeinstall.Fetcher{},
+				Fetcher:  nodeinstall.Fetcher{Logf: logf},
 				Options:  nodeinstall.Options{Role: nodeinstall.Role(role), ServiceAddress: address, RequireInstanceData: !byo},
 			}
 			host := noderecovery.LocalHost{
