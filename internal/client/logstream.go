@@ -103,7 +103,9 @@ func StreamLogs(ctx context.Context, opts StreamLogsOpts) error {
 			params["query"] = opts.Query
 		}
 		debug("connected; emitting tail %v", params)
-		s.Emit("tail", params)
+		if err := s.Emit("tail", params); err != nil {
+			fail(fmt.Errorf("start log stream: %w", err))
+		}
 	}
 	// Core emits "connected" once its upstream Loki tail is open; the tail
 	// request itself goes out on the socket "connect" event.
@@ -164,12 +166,11 @@ func StreamLogs(ctx context.Context, opts StreamLogsOpts) error {
 		fail(fmt.Errorf("log stream disconnected: %s", msg))
 	})
 
+	defer s.Close()
 	select {
 	case <-ctx.Done():
-		s.Close()
 		return nil
 	case <-done:
-		s.Close()
 		return fatalErr
 	}
 }
@@ -242,17 +243,11 @@ func parseLokiPayload(payload any) []LogLine {
 }
 
 func nsToEpochMs(raw string) int64 {
-	if raw == "" {
+	ns, err := strconv.ParseUint(raw, 10, 63)
+	if err != nil {
 		return 0
 	}
-	var ns int64
-	for _, c := range raw {
-		if c < '0' || c > '9' {
-			return 0
-		}
-		ns = ns*10 + int64(c-'0')
-	}
-	return ns / 1_000_000
+	return int64(ns) / int64(time.Millisecond)
 }
 
 func extractSocketMessage(args []any) string {

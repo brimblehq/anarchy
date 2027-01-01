@@ -51,6 +51,7 @@ func Load(over Overrides) (Config, error) {
 		return Config{}, err
 	}
 
+	// Flags and environment variables can supply the entire configuration.
 	file, _ := readFile(path)
 
 	cfg := Config{
@@ -70,7 +71,7 @@ func Load(over Overrides) (Config, error) {
 	case strings.TrimSpace(over.LinkTeamID) != "":
 		cfg.TeamID, cfg.TeamSource = over.LinkTeamID, "link"
 	case file.TeamID != "":
-		cfg.TeamID, cfg.TeamSource, cfg.TeamName = file.TeamID, "config", file.TeamName
+		cfg.TeamID, cfg.TeamSource = file.TeamID, "config"
 	}
 	if cfg.TeamID == file.TeamID {
 		cfg.TeamName = file.TeamName
@@ -90,16 +91,26 @@ func Load(over Overrides) (Config, error) {
 	return cfg, nil
 }
 
-func SaveCredentials(path, apiKey, teamID string) error {
+func configForUpdate(path string) (string, FileConfig, error) {
 	if path == "" {
 		var err error
 		path, err = defaultConfigPath()
 		if err != nil {
-			return err
+			return "", FileConfig{}, err
 		}
 	}
+	file, err := readFile(path)
+	if os.IsNotExist(err) {
+		return path, FileConfig{}, nil
+	}
+	return path, file, err
+}
 
-	existing, _ := readFile(path)
+func SaveCredentials(path, apiKey, teamID string) error {
+	path, existing, err := configForUpdate(path)
+	if err != nil {
+		return err
+	}
 	if apiKey != "" {
 		existing.APIKey = strings.TrimSpace(apiKey)
 	}
@@ -112,16 +123,8 @@ func SaveCredentials(path, apiKey, teamID string) error {
 }
 
 func ClearCredentials(path string) error {
-	if path == "" {
-		var err error
-		path, err = defaultConfigPath()
-		if err != nil {
-			return err
-		}
-	}
-
-	existing, err := readFile(path)
-	if err != nil && !os.IsNotExist(err) {
+	path, existing, err := configForUpdate(path)
+	if err != nil {
 		return err
 	}
 
@@ -135,15 +138,8 @@ func ClearCredentials(path string) error {
 // SaveTeam sets the default team. An empty teamID switches back to the
 // personal workspace.
 func SaveTeam(path, teamID, teamName string) error {
-	if path == "" {
-		var err error
-		path, err = defaultConfigPath()
-		if err != nil {
-			return err
-		}
-	}
-	existing, err := readFile(path)
-	if err != nil && !os.IsNotExist(err) {
+	path, existing, err := configForUpdate(path)
+	if err != nil {
 		return err
 	}
 	existing.TeamID = strings.TrimSpace(teamID)
