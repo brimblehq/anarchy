@@ -103,7 +103,7 @@ func (m Manager) probePeers(ctx context.Context, peers []*nodepb.WireGuardPeerSt
 func parseAllowedHosts(output []byte) (map[string]string, error) {
 	hosts := map[string]string{}
 	err := eachPeerLine(output, func(key, value string) error {
-		for _, field := range strings.Fields(value) {
+		for field := range strings.FieldsSeq(value) {
 			prefix, err := netip.ParsePrefix(field)
 			if err == nil && prefix.IsSingleIP() {
 				hosts[key] = prefix.Addr().String()

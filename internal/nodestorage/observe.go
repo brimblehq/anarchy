@@ -3,6 +3,7 @@ package nodestorage
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
@@ -85,9 +86,7 @@ func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*node
 	}
 	controllerReady, nodeReady := false, false
 	expectedController := map[string]string{}
-	for name, component := range controllerContainers {
-		expectedController[name] = component
-	}
+	maps.Copy(expectedController, controllerContainers)
 	if plan.GetStorage().GetSnapshotsEnabled() {
 		expectedController["snapshotter"] = "storage-snapshotter"
 	}

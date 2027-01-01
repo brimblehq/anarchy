@@ -88,7 +88,7 @@ func parseDeprecatedAPIs(data []byte) []*nodepb.DeprecatedAPIUse {
 // parseLabels reads name="value" pairs; values from the API server hold no quotes or commas.
 func parseLabels(text string) map[string]string {
 	labels := map[string]string{}
-	for _, pair := range strings.Split(text, ",") {
+	for pair := range strings.SplitSeq(text, ",") {
 		name, value, ok := strings.Cut(pair, "=")
 		if !ok {
 			continue

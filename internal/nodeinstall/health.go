@@ -111,7 +111,7 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	if err != nil {
 		return health, nil
 	}
-	for _, field := range strings.Fields(string(version)) {
+	for field := range strings.FieldsSeq(string(version)) {
 		if releaseVersion.MatchString(field) {
 			health.K3SVersion = field
 			break

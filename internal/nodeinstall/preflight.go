@@ -196,7 +196,7 @@ func Preflight(ctx context.Context, host Probe, options Options) (Result, error)
 	add("cpu", cpus >= minimumCPU, fmt.Sprintf("role %s requires at least %d CPUs", options.Role, minimumCPU))
 	data, err = host.ReadFile("/proc/meminfo")
 	memory := uint64(0)
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && fields[0] == "MemTotal:" {
 			value, parseErr := strconv.ParseUint(fields[1], 10, 64)
@@ -242,7 +242,7 @@ func Preflight(ctx context.Context, host Probe, options Options) (Result, error)
 	if !ours {
 		listening, err := host.Run(ctx, "ss", "-Hltn")
 		var busy []string
-		for _, line := range strings.Split(listening, "\n") {
+		for line := range strings.SplitSeq(listening, "\n") {
 			f := strings.Fields(line)
 			if len(f) < 4 {
 				continue
@@ -299,7 +299,7 @@ func Preflight(ctx context.Context, host Probe, options Options) (Result, error)
 
 func parseProperties(text string) map[string]string {
 	values := map[string]string{}
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if ok {
 			values[key] = strings.Trim(value, "\"'")

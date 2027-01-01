@@ -304,7 +304,7 @@ func (r Remover) processes(ctx context.Context) ([]process, error) {
 		return nil, fmt.Errorf("list processes: %w", err)
 	}
 	var all []process
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 3 {
 			continue
@@ -395,7 +395,7 @@ func (r Remover) mountPoints() ([]string, error) {
 		return nil, fmt.Errorf("could not check what is mounted: %w", err)
 	}
 	var targets []string
-	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSuffix(string(data), "\n"), "\n") {
 		// Exactly one space is between two fields; the first one can be empty and a name can hold other blanks.
 		fields := strings.Split(line, " ")
 		if len(fields) < 2 {
@@ -448,7 +448,7 @@ func (r Remover) removeInterfaces(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list network interfaces: %w", err)
 	}
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
@@ -474,7 +474,7 @@ func (r Remover) removeFirewallRules(ctx context.Context, tool string) error {
 		return nil // the tool isn't installed, so there are no rules to remove
 	}
 	var kept []string
-	for _, line := range strings.Split(string(rules), "\n") {
+	for line := range strings.SplitSeq(string(rules), "\n") {
 		lower := strings.ToLower(line)
 		if strings.Contains(line, "KUBE-") || strings.Contains(line, "CNI-") || strings.Contains(lower, "cilium") || strings.Contains(line, nodenetwork.Chain) {
 			continue

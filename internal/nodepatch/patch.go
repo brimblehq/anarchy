@@ -262,7 +262,7 @@ func (p Patcher) runtimeRestartRequired(ctx context.Context) *bool {
 		return nil
 	}
 	required := false
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if service, ok := strings.CutPrefix(strings.TrimSpace(line), "NEEDRESTART-SVC:"); ok && runtimeServices[strings.TrimSpace(service)] {
 			required = true
 		}

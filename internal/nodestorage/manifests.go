@@ -80,9 +80,7 @@ func Resources(plan *nodepb.InstallPlan) (object, error) {
 	}
 	clusterID, config := plan.GetClusterId(), plan.GetStorage()
 	parameters := map[string]string{}
-	for key, value := range config.GetParameters() {
-		parameters[key] = value
-	}
+	maps.Copy(parameters, config.GetParameters())
 
 	items := []object{
 		{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": metadata(Release+"-controller", clusterID, true)},

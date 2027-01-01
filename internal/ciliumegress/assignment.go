@@ -63,7 +63,7 @@ func validLabels(labels map[string]string) bool {
 			if len(parts[0]) > 253 {
 				return false
 			}
-			for _, p := range strings.Split(parts[0], ".") {
+			for p := range strings.SplitSeq(parts[0], ".") {
 				if !name.MatchString(p) {
 					return false
 				}

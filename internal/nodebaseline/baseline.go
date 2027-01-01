@@ -487,7 +487,7 @@ func (e Engine) Apply(ctx context.Context, c Config) error {
 	}
 	expectedKey := strings.Fields(c.AdminPublicKey)
 	found := false
-	for _, line := range strings.Split(string(keyData), "\n") {
+	for line := range strings.SplitSeq(string(keyData), "\n") {
 		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
 		}

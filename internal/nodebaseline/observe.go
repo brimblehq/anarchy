@@ -99,7 +99,7 @@ func (e Engine) Diagnose(ctx context.Context, byo bool) map[string]any {
 	defer cancel()
 	ssh := map[string]string{}
 	if text, err := e.run(ctx, "/usr/sbin/sshd", "-T"); err == nil {
-		for _, line := range strings.Split(text, "\n") {
+		for line := range strings.SplitSeq(text, "\n") {
 			f := strings.Fields(line)
 			if len(f) == 2 {
 				switch f[0] {
@@ -111,7 +111,7 @@ func (e Engine) Diagnose(ctx context.Context, byo bool) map[string]any {
 	}
 	policy := "unknown"
 	if text, err := e.run(ctx, "apt-config", "dump"); err == nil {
-		for _, line := range strings.Split(text, "\n") {
+		for line := range strings.SplitSeq(text, "\n") {
 			if strings.HasPrefix(line, "APT::Periodic::Unattended-Upgrade ") {
 				if strings.Contains(line, "\"0\"") {
 					policy = "disabled"

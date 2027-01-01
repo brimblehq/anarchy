@@ -34,7 +34,7 @@ func (i Installer) HostHealth(ctx context.Context) *nodepb.HostHealth {
 	}
 	health.NodeOs.AppliedPatchId, health.NodeOs.RuntimeRestartRequired = (nodepatch.Patcher{Root: i.Files.Root}).Observe()
 	if data, err := host.ReadFile(i.Files.Path("/proc/meminfo")); err == nil {
-		for _, line := range strings.Split(string(data), "\n") {
+		for line := range strings.SplitSeq(string(data), "\n") {
 			fields := strings.Fields(line)
 			if len(fields) != 3 || fields[2] != "kB" {
 				continue

@@ -31,7 +31,7 @@ func (c *Cache) Update(data []byte) error {
 	if err := decoder.Decode(&s); err != nil {
 		return err
 	}
-	if decoder.Decode(new(any)) != io.EOF {
+	if decoder.Decode(new(json.RawMessage)) != io.EOF {
 		return errors.New("assignment snapshot has trailing JSON")
 	}
 	if err := s.Validate(); err != nil {

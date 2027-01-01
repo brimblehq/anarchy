@@ -5,10 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/brimblehq/anarchy/internal/nodepb"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/brimblehq/anarchy/internal/nodepb"
 )
 
 const PhaseReservations = "reservations"
@@ -26,7 +27,7 @@ func reservations(probe Probe, p *nodepb.InstallPlan) (*nodepb.NodeResources, er
 	_, _, _, cores := probe.Platform()
 	data, err := probe.ReadFile("/proc/meminfo")
 	var kb int64
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		if strings.HasPrefix(line, "MemTotal:") {
 			fmt.Sscanf(line, "MemTotal: %d kB", &kb)
 			break

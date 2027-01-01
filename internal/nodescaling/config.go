@@ -43,7 +43,7 @@ func ReadConfig(path string) (*Config, error) {
 	if err := decoder.Decode(&config); err != nil {
 		return nil, fmt.Errorf("invalid autoscaler configuration")
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
 		return nil, fmt.Errorf("autoscaler configuration must be one JSON object")
 	}
 	if _, err := config.snapshot(config.ClusterID); err != nil {

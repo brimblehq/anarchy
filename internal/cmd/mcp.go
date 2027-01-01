@@ -135,7 +135,7 @@ func runMCPConnect(ctx context.Context, args []string, f mcpFlags) error {
 			o.Status, o.Message = "manual", t.Instructions(opts.URL)
 			if !jsonOutput() {
 				ui.Info("%s — finish in the app:", t.Name)
-				for _, line := range strings.Split(o.Message, "\n") {
+				for line := range strings.SplitSeq(o.Message, "\n") {
 					ui.Hint("%s", line)
 				}
 			}
@@ -172,7 +172,7 @@ func runMCPConnect(ctx context.Context, args []string, f mcpFlags) error {
 					where = "its MCP config"
 				}
 				ui.Hint("Add this to %s yourself:", tildePath(env, where))
-				for _, line := range strings.Split(t.Snippet(agentOpts), "\n") {
+				for line := range strings.SplitSeq(t.Snippet(agentOpts), "\n") {
 					ui.Hint("  %s", line)
 				}
 			}

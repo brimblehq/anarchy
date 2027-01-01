@@ -629,7 +629,7 @@ func (m Manager) HandshakeFresh(ctx context.Context, now time.Time) (bool, error
 	if err != nil {
 		return false, err
 	}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		var key string
 		var seconds int64
 		if _, e := fmt.Sscan(line, &key, &seconds); e == nil && seconds > 0 && seconds <= now.Unix() && now.Unix()-seconds <= 45 {

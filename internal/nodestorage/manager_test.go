@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 
@@ -30,9 +31,7 @@ func storagePlan() *nodepb.InstallPlan {
 	}
 	p.Storage.ResizeEnabled = true
 	p.Storage.NodeSecretData = map[string]string{}
-	for key, value := range p.Storage.SecretData {
-		p.Storage.NodeSecretData[key] = value
-	}
+	maps.Copy(p.Storage.NodeSecretData, p.Storage.SecretData)
 	p.Storage.NodeSecretData["NOBUS_API_KEY"] = "node-broker-token-with-no-cloud-rights"
 	// Synthetic fixture only; the production limit must come from Nobus.
 	p.Storage.NodeSecretData["NOBUS_MAX_VOLUMES_PER_NODE"] = "32"

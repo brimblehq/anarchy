@@ -151,7 +151,7 @@ func decode(data []byte, value any) error {
 	if err := decoder.Decode(value); err != nil {
 		return err
 	}
-	if decoder.Decode(new(any)) != io.EOF {
+	if decoder.Decode(new(json.RawMessage)) != io.EOF {
 		return errors.New("gateway JSON contains trailing data")
 	}
 	return nil

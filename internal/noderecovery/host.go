@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/brimblehq/anarchy/internal/nodeinstall"
-	pb "github.com/brimblehq/anarchy/internal/recoveryagentpb"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/brimblehq/anarchy/internal/nodeinstall"
+	pb "github.com/brimblehq/anarchy/internal/recoveryagentpb"
 )
 
 const dataDir = "/var/lib/rancher/k3s/server/db"
@@ -75,7 +76,7 @@ func (h LocalHost) Prepare(ctx context.Context, t *pb.RecoveryTask, in *pb.Recov
 	cached := h.Disk.Path("/var/lib/rancher/brimble/cache/" + p.GetK3SBinary().GetSha256())
 	version, err := h.run(ctx, cached, "--version")
 	matchedVersion := false
-	for _, field := range strings.Fields(string(version)) {
+	for field := range strings.FieldsSeq(string(version)) {
 		if field == p.GetK3SVersion() {
 			matchedVersion = true
 		}

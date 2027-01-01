@@ -178,7 +178,7 @@ func TestPinnedCollectorChartValidation(t *testing.T) {
 				t.Fatal("collector configuration missing")
 			}
 			var lines []string
-			for _, line := range strings.Split(strings.TrimPrefix(block, "\n"), "\n") {
+			for line := range strings.SplitSeq(strings.TrimPrefix(block, "\n"), "\n") {
 				if line != "" && !strings.HasPrefix(line, "    ") {
 					break
 				}

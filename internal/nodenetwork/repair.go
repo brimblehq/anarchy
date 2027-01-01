@@ -43,7 +43,7 @@ func (m Manager) checkInterface(ctx context.Context, config *nodepb.NetworkConfi
 	for _, peer := range config.GetPeers() {
 		expected[peer.GetPublicKey()] = true
 	}
-	for _, key := range strings.Fields(string(peers)) {
+	for key := range strings.FieldsSeq(string(peers)) {
 		found[key] = true
 	}
 	if !maps.Equal(expected, found) {

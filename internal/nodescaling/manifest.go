@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -88,9 +89,7 @@ func object(kind, api, name string, body map[string]any) map[string]any {
 		metadata["namespace"] = Namespace
 	}
 	result := map[string]any{"apiVersion": api, "kind": kind, "metadata": metadata}
-	for key, value := range body {
-		result[key] = value
-	}
+	maps.Copy(result, body)
 	return result
 }
 
