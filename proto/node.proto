@@ -4,9 +4,6 @@ package clusternode;
 
 option go_package = "heracle/internal/grpc/nodepb;nodepb";
 
-// NodeAgent is called by the Brimble CLI on a cluster machine; the cluster service never connects to machines.
-// Every call carries the machine's bootstrap token as "authorization: Bearer <token>". UNAUTHENTICATED right after
-// boot can mean the cluster service hasn't recorded the machine yet: retry with backoff.
 message CustomerAuditEvent {
   string audit_id = 1;
   int64 occurred_at_unix_nano = 2;
@@ -27,43 +24,25 @@ service NodeAgent {
   rpc ReportCustomerAudit (ReportCustomerAuditRequest) returns (ReportCustomerAuditResponse) {}
   rpc GetClusterAccessTask (GetClusterAccessTaskRequest) returns (ClusterAccessTask) {}
   rpc ReportClusterAccessTask (ClusterAccessReport) returns (ClusterAccessReceipt) {}
-  // Enroll is how a bring-your-own machine joins: authenticate with the cluster's join token instead of a machine
-  // token. It returns the machine's own token for every later call. Safe to repeat with the same WireGuard key: the
-  // same machine gets a fresh token.
+  // Enroll uses a join token. Repeating the same WireGuard key rotates the machine token.
   rpc Enroll (EnrollRequest) returns (EnrollResponse) {}
-  // Register reports what pre-flight found. Safe to repeat.
   rpc Register (RegisterRequest) returns (RegisterResponse) {}
-  // GetAssignment says what to do now: wait, run a plan, or stop because the machine was released.
   rpc GetAssignment (GetAssignmentRequest) returns (Assignment) {}
-  // Report sends progress for the current assignment plus the node's health. Send it as a heartbeat every 15s,
-  // with an empty status, for as long as the machine is in the cluster.
   rpc Report (ReportRequest) returns (ReportResponse) {}
-  // GetSnapshotTask offers a control plane an etcd snapshot to take, or an empty task. Poll it about once a minute,
-  // separately from install assignments.
   rpc GetSnapshotTask (GetSnapshotTaskRequest) returns (SnapshotTask) {}
-  // ReportSnapshot says how a snapshot task ended. Safe to repeat.
   rpc ReportSnapshot (ReportSnapshotRequest) returns (ReportSnapshotResponse) {}
   rpc GetEtcdMaintenanceTask (GetEtcdMaintenanceTaskRequest) returns (EtcdMaintenanceTask) {}
   rpc ReportEtcdMaintenance (ReportEtcdMaintenanceRequest) returns (ReportEtcdMaintenanceResponse) {}
-  // GetNetwork returns this node's WireGuard configuration. Every cluster runs on its own Brimble-managed WireGuard
-  // network. Poll it (every ~15s) and apply changes: peers come and go as nodes join and leave.
   rpc GetNetwork (GetNetworkRequest) returns (NetworkConfig) {}
-  // Control planes report a consistent Kubernetes Service list for this cluster.
   rpc ReportLoadBalancerServices (LoadBalancerServiceSnapshot) returns (LoadBalancerServiceReceipt) {}
-  // Returns the committed autoscaler deployment policy for the designated agent.
   rpc GetAutoscalerPlan (AutoscalerPlanRequest) returns (InstallPlan) {}
   // Only the designated managed control plane may enroll. The key never leaves the cluster.
   rpc IssueAutoscalerCertificate (AutoscalerCSR) returns (AutoscalerCertificate) {}
   rpc IssueNodeLoadBalancerCertificate (NodeLoadBalancerCertificateRequest) returns (LoadBalancerCertificate) {}
   rpc IssueEdgeLoadBalancerCertificate (EdgeLoadBalancerCertificateRequest) returns (LoadBalancerCertificate) {}
-  // A load balancer edge lists the clusters it serves: those with a reservation naming it, as active or standby. Poll
-  // it (every ~15s): clusters come and go as customers create and delete LoadBalancer Services.
   rpc ListEdgeClusters (EdgeClustersRequest) returns (EdgeClusterList) {}
-  // A load balancer edge sends its WireGuard key for one cluster and gets its place on that cluster's network: its
-  // inside address and the cluster's nodes as peers. Peers have no endpoint: nodes connect out to the edge, so
-  // workers need no public IP. Poll it like GetNetwork; sending a new key rotates it and keeps the address.
+  // Rotating the key preserves the address. Nodes initiate the tunnel to the edge.
   rpc GetEdgeNetwork (EdgeNetworkRequest) returns (NetworkConfig) {}
-  // Control planes read the address reserved for each Service and write it to the Service's status.loadBalancer.
   rpc GetLoadBalancerAddresses (LoadBalancerAddressRequest) returns (LoadBalancerAddressList) {}
 }
 
@@ -82,18 +61,16 @@ message ClusterAccessTask {
   int64 expires_at_unix = 6;
   repeated ClusterAccessLease leases = 7;
   string policy_claim = 8;
-  // Give cluster admins the wide role operators need, once every control plane proves it refuses what it must.
   bool customer_operators = 9;
 }
 message ClusterAccessReport {
   string task_id = 1;
   string claim = 2;
-  // Secret; transport requires TLS and persistence must be sealed.
+  // Require TLS and seal the token at rest.
   string token = 3;
   int64 expires_at_unix = 4;
   string policy_claim = 5;
   string error_code = 6;
-  // The wide role is in place.
   bool customer_operators = 7;
 }
 message ClusterAccessReceipt { bool accepted = 1; }
@@ -128,10 +105,8 @@ message EdgeClusterList {
 message EdgeNetworkRequest {
   string cluster_id = 1;
   string machine_id = 2;
-  // The edge's WireGuard public key for this cluster, made on the edge. Use a different key for every cluster.
+  // Use a separate WireGuard key per cluster.
   string wireguard_public_key = 3;
-  // The UDP port this cluster's tunnel listens on at the edge's public IP. One edge serves many clusters, so each
-  // cluster's tunnel has its own port.
   int32 listen_port = 4;
 }
 
@@ -154,13 +129,11 @@ message LoadBalancerService {
   int64 generation = 4;
   string external_traffic_policy = 5;
   repeated LoadBalancerServicePort ports = 6;
-  // The Service's Kubernetes creation time, Unix seconds; 0 when unknown (older agents). When a cluster has more
-  // ports than its load balancer budget, the oldest Services keep their routes, so a new one never takes them away.
+  // Unix seconds. Older services keep their routes when the port budget is exhausted.
   int64 created_unix = 7;
   // The only client addresses the customer lets in (spec.loadBalancerSourceRanges), as CIDRs. Empty lets everyone in.
   repeated string source_ranges = 8;
-  // The agent's own fingerprint of the settings above. It comes back with the Service's state, so the agent never shows
-  // a result that belongs to older settings. Kubernetes gives Services no generation to compare.
+  // Echo this hash to avoid applying a status to newer settings.
   string spec_hash = 9;
 }
 
@@ -178,10 +151,8 @@ message LoadBalancerServiceReceipt {
 message LoadBalancerAddressRequest {
 }
 
-// Only Services holding a reservation are listed; any other Service has no address yet.
 message LoadBalancerAddressList {
   repeated LoadBalancerServiceAddress addresses = 1;
-  // Where each Service's load balancer stands. Empty when the cluster service doesn't work it out.
   repeated LoadBalancerServiceState states = 2;
 }
 
@@ -192,90 +163,72 @@ message LoadBalancerServiceAddress {
 
 message LoadBalancerServiceState {
   string uid = 1;
-  // spec_hash of the settings this state is about.
   string spec_hash = 2;
-  // pending, ready or failed.
   string state = 3;
-  // One CamelCase word for programs, and the same for people, with what to do about it.
   string reason = 4;
   string message = 5;
 }
 
 message EnrollRequest {
-  // The hostname, which becomes the Kubernetes node name.
   string node_name = 1;
-  // Required: every cluster runs on its WireGuard network.
   string wireguard_public_key = 2;
   string wireguard_endpoint = 3;
 }
 
 message EnrollResponse {
-  // Secret: write it to a 0600 file and authenticate every later call with it.
+  // Store the machine token in a 0600 file.
   string machine_token = 1;
   string machine_id = 2;
   string cluster_id = 3;
-  // server or worker, from the join token.
   string role = 4;
   string pool = 5;
 }
 
 message GetNetworkRequest {
-  // What this agent supports, e.g. "peer-rules". Brimble access hubs are only sent to agents that apply peer rules.
   repeated string capabilities = 1;
 }
 
 message NetworkConfig {
   reserved 1;
   reserved "enabled";
-  // This node's private address with the network's prefix length, e.g. "100.96.0.2/16".
   string address = 2;
   int32 listen_port = 3;
   int32 mtu = 4;
   repeated WireGuardPeer peers = 5;
   // The only ports peers may open on this node through the WireGuard interface. Drop everything else arriving on it.
   repeated PortRange allowed_ports = 6;
-  // The public IPs of the Brimble load balancer machines serving this cluster: the only sources that may open the
-  // node's load balancer listener (TCP 10443) on any interface. Empty: nothing may.
+  // Only these sources may reach TCP 10443. An empty list denies all traffic.
   repeated string load_balancer_sources = 7;
-  // Narrower rules for single WireGuard sources, such as Brimble's private API access hubs. Apply them before
-  // allowed_ports: the source may open only these ports, and everything else it sends on wg0 is dropped.
+  // Match peer rules before allowed_ports and drop all other traffic from that source.
   repeated PeerRule peer_rules = 8;
 }
 
 message PeerRule {
-  // A single private address on the WireGuard network.
   string source = 1;
   repeated PortRange ports = 2;
 }
 
 message PortRange {
-  // tcp or udp
   string protocol = 1;
   int32 first = 2;
-  // Equal to first for a single port.
   int32 last = 3;
 }
 
 message WireGuardPeer {
   string public_key = 1;
-  // host:port the peer listens on.
   string endpoint = 2;
   repeated string allowed_ips = 3;
 }
 
 message GetSnapshotTaskRequest {
-  bool public_upload_supported = 1; // Enforces the public-only transport for customer buckets.
+  bool public_upload_supported = 1;
 }
 
-// SnapshotTask: take an etcd snapshot, encrypt it with age to recipient, and PUT it to upload_url.
 message SnapshotTask {
-  // Empty when there is nothing to do.
   string snapshot_id = 1;
-  // Secret: a pre-signed URL for this one object. Never log it.
+  // Never log this pre-signed URL.
   string upload_url = 2;
-  // age X25519 recipient ("age1..."). Nodes can encrypt but never decrypt.
   string recipient = 3;
-  // Refuse to upload more than this many bytes of ciphertext.
   int64 max_bytes = 4;
   // Only trusted platform destinations may use the platform network. Missing means public only.
   bool platform_storage = 5;
@@ -283,14 +236,12 @@ message SnapshotTask {
 
 message ReportSnapshotRequest {
   string snapshot_id = 1;
-  // succeeded or failed.
   string status = 2;
   string detail = 3;
-  // Of the uploaded ciphertext.
   int64 size_bytes = 4;
   string sha256 = 5;
   string k3s_version = 6;
-  // SHA-256 of the cluster's k3s server token, so a restore can refuse another cluster's snapshot.
+  // The server token fingerprint prevents restoring another cluster's snapshot.
   string token_fingerprint = 7;
 }
 
@@ -315,7 +266,7 @@ message ReportEtcdMaintenanceResponse {
 }
 
 message ReportSnapshotResponse {
-  // False when the task is no longer current (expired or reassigned): discard the result.
+  // Discard the result if the task has expired or been reassigned.
   bool accepted = 1;
 }
 
@@ -326,31 +277,22 @@ message Preflight {
 
 message RegisterRequest {
   bool pool_management_supported = 7;
-  // Supports BYO worker shutdown and overlay-bound Kubernetes removal.
   bool byo_detach_supported = 9;
-  // The hostname, which becomes the Kubernetes node name.
   string node_name = 1;
-  // amd64 or arm64
   string arch = 2;
   string cli_version = 3;
   Preflight preflight = 4;
-  // Required: the WireGuard public key (base64) the machine generated; its private key never leaves the machine.
   string wireguard_public_key = 5;
-  // host:port other nodes can reach this machine's WireGuard on (UDP). Bring-your-own machines only: a machine Core
-  // created is reached on the public IP Core recorded.
+  // Only BYO machines supply an endpoint. Core provides the address for managed machines.
   string wireguard_endpoint = 6;
-  // The agent can replace its first-boot token: it saves machine_token from the reply over its token file and uses
-  // only that from then on. Older agents leave it false and keep the first-boot token.
   bool rotate_token = 8;
 }
 
 message RegisterResponse {
   string cluster_id = 1;
   string machine_id = 2;
-  // Problems the machine can still run with, for the installer to show, e.g. a private WireGuard endpoint.
   repeated string warnings = 3;
-  // Set when the first-boot token was replaced: save it, then use it for every call. The first-boot token keeps
-  // working for Register only, until the first call made with this one.
+  // Replace the first-boot token on disk. Its Register access expires on first use of this token.
   string machine_token = 4;
 }
 
@@ -358,7 +300,6 @@ message GetAssignmentRequest {}
 
 message Artifact {
   string url = 1;
-  // Refuse the download unless it matches.
   string sha256 = 2;
 }
 
@@ -394,15 +335,12 @@ message WorkerAction {
   bool rollback_cordon = 10;
   bool force_eviction = 11;
   int64 force_eviction_before_unix = 12;
-  // Brimble confirmed the machine is dead: release its pods and volumes without waiting for its kubelet.
-  // Only valid with remove, in pool-drain.
+  // Only for a confirmed dead machine during pool removal.
   bool lost = 13;
-  // The machine is a control plane. Only valid with remove. Its etcd member must be dead and the others a healthy
-  // majority: pool-drain checks that, and finalize_removal checks it again and then removes the member.
+  // Recheck etcd quorum before removing the dead member.
   bool control_plane = 14;
-  // The control plane's address inside the cluster, which identifies its etcd member.
   string node_ip = 15;
-  // BYO only: the customer accepts losing the volumes stored on a dead machine's own disk. Only valid with lost.
+  // Only a lost BYO machine can be removed with local data loss.
   bool abandon_local_data = 16;
 }
 
@@ -427,11 +365,7 @@ message InstallPlan {
   repeated NodeTaint taints = 36;
   // Echo assignment_id in every Report for this plan.
   string assignment_id = 1;
-  // install, components, pool phases, and the maintenance phases: os-patch (install pinned OS updates),
-  // reboot (restart the machine after Brimble drained it), upgrade (move k3s to this plan's pinned version)
-  // and agent-update (stage and trial this plan's pinned agent).
   string phase = 2;
-  // server-init, server-join, agent
   string role = 3;
   int32 attempt = 4;
   string cluster_id = 5;
@@ -444,57 +378,46 @@ message InstallPlan {
   Artifact cilium_chart = 12;
   string etcd_version = 13;
   Artifact etcd_archive = 14;
-  // components phase only.
   repeated Component components = 15;
   repeated NodePool node_pools = 16;
-  // Empty for server-init.
   string join_url = 17;
-  // Secret: write it to a 0600 file, never to a command line or log.
+  // Store the join token in a 0600 file and keep it out of logs and command lines.
   string join_token = 18;
   repeated string tls_sans = 19;
   string node_ip = 20;
   map<string, string> labels = 21;
   bool dedicated_control_plane = 22;
   int32 control_planes = 23;
-  // Fully qualified provider id from core; never infer it from a provider name.
+  // Use the full provider ID from Core.
   string provider_id = 24;
   string pod_cidr = 25;
   string service_cidr = 26;
   uint32 cilium_mtu = 27;
-  // Secret-bearing block: only the assigned components server receives it, over TLS.
+  // Only the assigned components server may receive these secrets over TLS.
   TelemetryConfig telemetry = 28;
   repeated string remove_components = 29;
   int64 telemetry_revision = 30;
-  // Bring-your-own clusters keep k3s's bundled service load balancer (BRI-773): Brimble can't give them a provider one.
   bool bring_your_own = 31;
-  // Only the assigned components control plane receives this secret-bearing configuration.
+  // Only the assigned control plane may receive these credentials.
   StorageConfig storage = 32;
   bool managed_storage = 33;
-  // Server-only agent enrollment secret; never distribute the server join token to workers.
+  // Never send the server join token to workers.
   string agent_join_token = 34;
-  // os-patch phase only.
   OSPatch os_patch = 40;
-  // agent-update phase only.
   AgentUpdate agent_update = 41;
 }
 
-// A pinned OS patch: every node installs from the same Ubuntu archive snapshot, so a patch tested on one cluster
-// installs the same packages everywhere.
 message OSPatch {
-  // Brimble's patch record id, echoed back as the applied patch once the install succeeded.
   string patch_id = 1;
-  // Ubuntu snapshot service timestamp, e.g. 20261215T000000Z.
   string ubuntu_snapshot = 2;
-  // How long to wait for a package run already in progress before failing; never kill it.
+  // Wait for the package lock without killing the other process.
   int32 package_lock_wait_seconds = 3;
 }
 
-// A pinned agent release. The agent stages and trials it, keeping the previous executable for rollback.
 message AgentUpdate {
   string version = 1;
   // Pinned by its SHA-256 from the release process, never from a checksum file next to the download.
   Artifact archive = 2;
-  // Stage the retained previous executable instead.
   bool rollback = 3;
 }
 
@@ -525,37 +448,23 @@ message EtcdMember {
 }
 
 message Health {
-  string autoscaler_status = 24; // ready, pending, absent; empty means unknown
+  string autoscaler_status = 24;
   NodeResources resources = 23;
   string k3s_version = 1;
   bool ready = 2;
-  // Servers: etcd membership as this server sees it, and the cluster CA certificate (public, PEM).
   repeated EtcdMember etcd_members = 3;
   string ca_certificate = 4;
-  // What this node's WireGuard sees of each peer, so the cluster service can tell which nodes can't reach each other
-  // and learn the public address of a peer behind NAT.
   repeated WireGuardPeerStatus wireguard_peers = 5;
   HostHealth host = 6;
-  // A failed readiness probe is unknown, not a fresh negative Kubernetes observation. Legacy agents omit this.
   bool readiness_unknown = 7;
   bool agent_token_configured = 8;
   EtcdStorage etcd_storage = 9;
-  // Packets each peer rule's source sent to a port it may not open, since the rules were last applied.
   repeated PeerRuleDrops peer_rule_drops = 10;
-  // The node has peer rules but could not read all their counters, so peer_rule_drops is incomplete or empty. A
-  // missing count is not a zero. Legacy agents omit this.
   bool peer_rule_drops_unknown = 11;
-  // The node could not read its WireGuard peers, so wireguard_peers is empty: its private network may be gone. That is
-  // not a node without peers. Legacy agents omit this.
   bool wireguard_peers_unknown = 12;
-  // 13-19 are free.
-  // The running agent's version, sent on every heartbeat so a self-update shows without registering again.
   string agent_version = 20;
-  // Maintenance phases this agent can run: os-patch, reboot, upgrade, agent-update. Heracle never assigns a
-  // phase the agent didn't list; legacy agents send none.
+  // Only assign phases the agent advertises.
   repeated string capabilities = 21;
-  // Servers only: deprecated Kubernetes APIs clients called since the local API server started
-  // (apiserver_requested_deprecated_apis). Bounded; empty when none or not a server.
   repeated DeprecatedAPIUse deprecated_apis = 22;
 }
 
@@ -564,7 +473,6 @@ message DeprecatedAPIUse {
   string version = 2;
   string resource = 3;
   string subresource = 4;
-  // The Kubernetes minor that stops serving it, e.g. 1.37; empty when no removal is scheduled.
   string removed_release = 5;
 }
 
@@ -582,7 +490,6 @@ message HostHealth {
   optional uint64 memory_available_bytes = 2;
   repeated FilesystemHealth filesystems = 3;
   optional bool clock_synchronized = 4;
-  // active, inactive, failed, activating, deactivating, or unknown.
   string k3s_service_state = 5;
 }
 
@@ -601,17 +508,11 @@ message PeerRuleDrops {
 
 message WireGuardPeerStatus {
   string public_key = 1;
-  // Unix seconds of the last completed handshake; 0 if there has been none.
   int64 latest_handshake = 2;
-  // host:port this node last received the peer's packets from; empty if none yet.
   string endpoint = 3;
-  // Bytes received from and sent to the peer since wg0 came up. Keepalives make received bytes grow every 25
-  // seconds, so a fresh handshake with received bytes that stopped growing is a tunnel that only works one way.
   int64 received_bytes = 4;
   int64 sent_bytes = 5;
-  // probed: this node pinged the peer's wg0 address while building this report. replied: the echo reply came back.
-  // Received bytes also count handshake packets, and a one-way tunnel keeps handshaking, so only a reply proves
-  // packets flow both ways. Older agents send probed = false and are judged on bytes.
+  // Only an echo reply proves two-way traffic. Older agents report byte counts alone.
   bool probed = 6;
   bool replied = 7;
 }
@@ -619,7 +520,6 @@ message WireGuardPeerStatus {
 message ReportRequest {
   int64 telemetry_revision = 6;
   string assignment_id = 1;
-  // running, succeeded, failed; empty for a heartbeat.
   string status = 2;
   string detail = 3;
   Health health = 4;
@@ -637,23 +537,21 @@ message ComponentStatus {
 }
 
 message ReportResponse {
-  // False when assignment_id is no longer current: stop that work and ask for a new assignment.
+  // Stop and request a new assignment if the current one is rejected.
   bool accepted = 1;
 }
 
-// Managed deployment configuration; driver binaries are supplied by the release catalog.
 message StorageConfig {
   string driver = 1;
   string storage_class = 2;
   map<string, string> secret_data = 3;
   map<string, string> parameters = 4;
-  // A broker token with no cloud API permissions, never a Nobus credential.
+  // Use a broker token without cloud API permissions.
   map<string, string> node_secret_data = 5;
   bool snapshots_enabled = 6;
   bool resize_enabled = 7;
 }
 
-// Diagnostic OS evidence; not an authorization or provider-acceptance signal.
 message NodeOSHealth {
  string baseline_version = 1;
  string status = 2;
@@ -663,8 +561,7 @@ message NodeOSHealth {
  string instance_id = 6;
  optional bool reboot_required = 7;
  string patch_policy = 8;
- // The last OSPatch.patch_id this node installed successfully; empty before the first one.
  string applied_patch_id = 9;
- // k3s or containerd must restart to use updated libraries: treated like a reboot (drain first).
+ // Drain before restarting k3s or containerd.
  optional bool runtime_restart_required = 10;
 }

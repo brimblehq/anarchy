@@ -3,8 +3,7 @@ package recoveryagent;
 option go_package = "heracle/internal/grpc/recoveryagentpb;recoveryagentpb";
 import "proto/node.proto";
 
-// Machine-token authenticated, outbound-only recovery channel. It is distinct
-// from the operator API and never accepts operator assertions from a node.
+// Only the machine token authorizes this channel.
 service RecoveryAgent {
   rpc Poll (RecoveryPoll) returns (RecoveryTask) {}
   rpc Claim (RecoveryClaim) returns (RecoveryGrant) {}
@@ -35,9 +34,10 @@ message RecoveryClaim {
 message RecoveryGrant { bool granted = 1; int64 expires_at_unix = 2; }
 message RecoveryReport {
   RecoveryClaim claim = 1;
-  string status = 2; // succeeded, failed, uncertain
+  string status = 2;
   string error_code = 3;
-  bytes facts_json = 4; // bounded, non-secret evidence; no arbitrary command output
+  // Exclude secrets and raw command output.
+  bytes facts_json = 4;
 }
 message RecoveryReceipt { bool accepted = 1; }
 message RecoveryChunk { bytes data = 1; }
@@ -62,5 +62,5 @@ message RecoveryInput {
   clusternode.InstallPlan storage_plan = 16;
   int64 recovery_started_unix = 17;
   map<string,bool> restarted_nodes = 18;
-  map<string,string> absent_nodes = 19; // dead workers that are left out
+  map<string,string> absent_nodes = 19;
 }
