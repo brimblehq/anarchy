@@ -47,9 +47,11 @@ func Observe(ctx context.Context, c Challenge, admin string, public map[string]s
 		}
 	}
 	client := &http.Client{
-		Timeout:       5 * time.Second,
-		Transport:     transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("Envoy admin redirects are forbidden") },
+		Timeout:   5 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("redirects from the Envoy admin endpoint are forbidden")
+		},
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/config_dump", nil)
 	if err != nil {
@@ -61,11 +63,11 @@ func Observe(ctx context.Context, c Challenge, admin string, public map[string]s
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return out, errors.New("Envoy active config is unavailable")
+		return out, errors.New("cannot read the active Envoy configuration")
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, (8<<20)+1))
 	if err != nil || len(data) > 8<<20 {
-		return out, errors.New("Envoy admin response exceeds its bound")
+		return out, errors.New("the Envoy admin response exceeds the size limit")
 	}
 	return ParseObservation(c, addresses, data, public, time.Now())
 }
@@ -84,7 +86,7 @@ func adminEndpoint(admin string) (string, *http.Transport, error) {
 			}}, nil
 		}
 	}
-	return "", nil, errors.New("Envoy admin must be an IPv4 loopback HTTP origin or unix:///path")
+	return "", nil, errors.New("the Envoy admin endpoint must be an IPv4 loopback HTTP origin or unix:///path")
 }
 
 // ReadAddressMap reads the edge program's JSON file of public addresses and this host's address for each, and returns

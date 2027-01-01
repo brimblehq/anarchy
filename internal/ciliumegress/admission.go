@@ -192,7 +192,7 @@ func (a Admission) evaluate(r AdmissionRequest, mutate bool) (*admissionResponse
 			return nil, errors.New("invalid egress policy")
 		}
 		if len(obj.Metadata.Name) >= 12 && obj.Metadata.Name[:12] == "brimble-app-" && !controller {
-			return nil, errors.New("Brimble egress policies can only be changed by the managed controller")
+			return nil, errors.New("only the managed controller can change Brimble egress policies")
 		}
 		if strings.HasPrefix(obj.Metadata.Name, "brimble-app-") && controller && a.AuthoritativeSnapshot != nil {
 			snapshot, err := a.currentSnapshot()

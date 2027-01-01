@@ -36,7 +36,7 @@ func (i Installer) UpgradeCilium(ctx context.Context, plan *nodepb.InstallPlan) 
 	}
 	var installed installation
 	if json.Unmarshal(data, &installed) != nil || installed.ClusterID != plan.GetClusterId() || installed.Role != Server {
-		return fmt.Errorf("Cilium upgrade assignment does not match this node's installation")
+		return fmt.Errorf("this Cilium upgrade assignment does not match the node's installation")
 	}
 	lead := plan.GetRole() == "server-init"
 	_, statErr := os.Stat(i.Files.Path(ciliumManifestPath))
@@ -72,7 +72,7 @@ func (i Installer) UpgradeCilium(ctx context.Context, plan *nodepb.InstallPlan) 
 	for !i.ciliumReady(ctx, plan.GetCiliumVersion()) {
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("Cilium %s did not become ready: %w", plan.GetCiliumVersion(), ctx.Err())
+			return fmt.Errorf("waiting for Cilium %s to become ready: %w", plan.GetCiliumVersion(), ctx.Err())
 		case <-time.After(poll):
 		}
 	}

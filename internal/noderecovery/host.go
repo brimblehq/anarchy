@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -193,7 +194,7 @@ func (h LocalHost) Hold(ctx context.Context, in *pb.RecoveryInput) error {
 		if pod.State != "SANDBOX_READY" {
 			continue
 		}
-		if !hexIdentifier(pod.ID) {
+		if !hexIdentifier.MatchString(pod.ID) {
 			return ErrUnsafe
 		}
 		if _, err = h.run(ctx, nodeinstall.BinaryPath, "crictl", "--runtime-endpoint=unix:///run/k3s/containerd/containerd.sock", "stopp", pod.ID); err != nil {
@@ -472,17 +473,8 @@ func (h LocalHost) verifyPreparedSnapshot(in *pb.RecoveryInput, directory string
 	return nil
 }
 
-func hexIdentifier(id string) bool {
-	if len(id) < 1 || len(id) > 64 {
-		return false
-	}
-	for _, c := range id {
-		if !(c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' || c >= '0' && c <= '9') {
-			return false
-		}
-	}
-	return true
-}
+var hexIdentifier = regexp.MustCompile(`^[0-9a-fA-F]{1,64}$`)
+
 func memberID(id json.Number) string {
 	n, err := strconv.ParseUint(string(id), 10, 64)
 	if err != nil {

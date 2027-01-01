@@ -143,7 +143,7 @@ func Validate(plan *nodepb.InstallPlan) error {
 		return fmt.Errorf("OS patch id %q is invalid", patch.GetPatchId())
 	}
 	if !snapshotPattern.MatchString(patch.GetUbuntuSnapshot()) {
-		return fmt.Errorf("Ubuntu snapshot %q is invalid", patch.GetUbuntuSnapshot())
+		return fmt.Errorf("invalid Ubuntu snapshot %q", patch.GetUbuntuSnapshot())
 	}
 	if wait := patch.GetPackageLockWaitSeconds(); wait < 0 || time.Duration(wait)*time.Second > maxLockWait {
 		return fmt.Errorf("package lock wait %ds is outside 0-%s", wait, maxLockWait)

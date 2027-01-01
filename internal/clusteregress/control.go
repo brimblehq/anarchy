@@ -35,9 +35,9 @@ func observe(ctx context.Context, url, source string, post []byte) (string, erro
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return errors.New("source observer redirects are forbidden")
 	}}
-	method := "GET"
+	method := http.MethodGet
 	if post != nil {
-		method = "POST"
+		method = http.MethodPost
 	}
 	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(post))
 	if err != nil {
@@ -55,7 +55,10 @@ func observe(ctx context.Context, url, source string, post []byte) (string, erro
 	if err != nil || len(body) > 4096 {
 		return "", errors.New("invalid source response")
 	}
-	if res.StatusCode != 200 && !(post != nil && res.StatusCode == http.StatusNoContent) {
+	if post != nil && res.StatusCode == http.StatusNoContent {
+		return "", nil
+	}
+	if res.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("source observer returned HTTP %d", res.StatusCode)
 	}
 	if post != nil {

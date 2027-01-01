@@ -5,9 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	pb "github.com/brimblehq/anarchy/internal/recoveryagentpb"
 	"os"
 	"strings"
+
+	pb "github.com/brimblehq/anarchy/internal/recoveryagentpb"
 )
 
 func (h LocalHost) etcd(ctx context.Context, in *pb.RecoveryInput, args ...string) ([]byte, error) {
@@ -118,7 +119,7 @@ func (h LocalHost) Inspect(ctx context.Context, in *pb.RecoveryInput, live bool)
 }
 
 func (h LocalHost) RemoveMember(ctx context.Context, in *pb.RecoveryInput) (Facts, error) {
-	if in.GetMode() != "replace" || !hexIdentifier(in.GetMemberId()) || in.GetSnapshotId() == "" {
+	if in.GetMode() != "replace" || !hexIdentifier.MatchString(in.GetMemberId()) || in.GetSnapshotId() == "" {
 		return Facts{}, ErrUnsafe
 	}
 	facts, err := h.Inspect(ctx, in, true)

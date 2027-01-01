@@ -227,7 +227,7 @@ func (r Remover) processesEnded(ctx context.Context, containers []process) error
 		}
 	}
 	if len(left) > 0 {
-		return fmt.Errorf("Kubernetes or its containers still run on this server:\n%s", list(left))
+		return fmt.Errorf("this server is still running Kubernetes or its containers:\n%s", list(left))
 	}
 	return nil
 }

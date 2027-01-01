@@ -122,7 +122,7 @@ func (a *appRuntime) credentials(ctx context.Context) error {
 		return err
 	}
 	if len(bytes.TrimSpace(token)) < 32 {
-		return errors.New("Kubernetes returned an invalid controller credential")
+		return errors.New("invalid controller credential from Kubernetes")
 	}
 	if err = egressnet.WritePrivateFile(StateDir+"/app-controller.token", bytes.TrimSpace(token)); err != nil {
 		return err
