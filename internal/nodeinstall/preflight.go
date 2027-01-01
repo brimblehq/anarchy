@@ -71,6 +71,7 @@ type Options struct {
 	ServiceAddress        string
 	JoinURL               string
 	RequireInstanceData   bool
+	MirrorEnabled         bool
 	RequireVirtualization bool
 	// WireGuardPublicKey and WireGuardEndpoint join the cluster's WireGuard network (bring-your-own machines).
 	WireGuardPublicKey string
@@ -279,24 +280,27 @@ func Preflight(ctx context.Context, host Probe, options Options) (Result, error)
 		}
 		add("virtualization", capable, "enable hardware virtualization; on ARM dedicated hosts expose /dev/kvm")
 	}
-	addresses := []string{
-		options.ServiceAddress,
-		"github.com:443",
-		"objects.githubusercontent.com:443",
-		"helm.cilium.io:443",
-		"quay.io:443",
-		"registry.k8s.io:443",
-	}
-	if joinAddress != "" {
-		addresses = append(addresses, joinAddress)
-	}
-	for _, address := range addresses {
+	checkAddress := func(address string, advisory bool) {
 		detail := "allow outbound TCP to " + address + " (check DNS, routes and firewall)"
 		err := host.Dial(ctx, address)
 		if err != nil {
 			detail += ": " + err.Error()
 		}
-		addInstallOnly("reachability:"+address, err == nil, detail)
+		add("reachability:"+address, err == nil, detail)
+		result.Checks[len(result.Checks)-1].Warning = advisory && err != nil
+	}
+	checkAddress(options.ServiceAddress, installed)
+	if joinAddress != "" {
+		checkAddress(joinAddress, installed)
+	}
+	for _, address := range []string{
+		"github.com:443",
+		"objects.githubusercontent.com:443",
+		"helm.cilium.io:443",
+		"quay.io:443",
+		"registry.k8s.io:443",
+	} {
+		checkAddress(address, installed || options.MirrorEnabled)
 	}
 	return result, nil
 }

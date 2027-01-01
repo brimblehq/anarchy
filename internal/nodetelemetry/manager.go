@@ -115,6 +115,7 @@ func (m Manager) Apply(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb
 	if err != nil {
 		return nil, err
 	}
+	m.Fetcher = m.Fetcher.WithMirror(plan.GetDownloadMirror())
 	// Verify and render every archive before changing the cluster.
 	// One credential snapshot keeps the Secret and rollout checksum consistent even during file rotation.
 	config := *m.Config

@@ -57,8 +57,9 @@ func (i Installer) Upgrade(ctx context.Context, plan *nodepb.InstallPlan) error 
 		}{plan.GetEtcdArchive(), 256 << 20})
 	}
 	// Everything is downloaded and checked before anything on the node changes.
+	fetcher := i.Fetcher.WithMirror(plan.GetDownloadMirror())
 	for _, artifact := range artifacts {
-		if err := i.Fetcher.Fetch(ctx, artifact.a, cache(artifact.a), artifact.limit); err != nil {
+		if err := fetcher.Fetch(ctx, artifact.a, cache(artifact.a), artifact.limit); err != nil {
 			return err
 		}
 	}
@@ -106,6 +107,9 @@ func (i Installer) Upgrade(ctx context.Context, plan *nodepb.InstallPlan) error 
 		unit = "k3s-agent"
 	}
 	if next.GatePending || i.runningVersion(ctx) != plan.GetK3SVersion() {
+		if _, err := i.writeRegistries(plan); err != nil {
+			return err
+		}
 		if _, err := i.Commands.Run(ctx, nil, "systemctl", "restart", "--no-block", unit); err != nil {
 			return err
 		}

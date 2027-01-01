@@ -88,6 +88,7 @@ func (m Manager) Apply(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb
 	if err != nil {
 		return nil, err
 	}
+	m.Fetcher = m.Fetcher.WithMirror(plan.GetDownloadMirror())
 	charts := map[string][]byte{}
 	for name := range chartNames {
 		if c := s.components[name]; c != nil {

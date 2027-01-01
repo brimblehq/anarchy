@@ -45,7 +45,7 @@ func (i Installer) UpgradeCilium(ctx context.Context, plan *nodepb.InstallPlan) 
 		return nil
 	}
 	cache := i.Files.Path("/var/lib/rancher/brimble/cache/" + chartArtifact.GetSha256())
-	if err := i.Fetcher.Fetch(ctx, chartArtifact, cache, 64<<20); err != nil {
+	if err := i.Fetcher.WithMirror(plan.GetDownloadMirror()).Fetch(ctx, chartArtifact, cache, 64<<20); err != nil {
 		return err
 	}
 	chart, err := os.ReadFile(cache)
