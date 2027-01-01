@@ -108,6 +108,10 @@ func telemetryFixture(t *testing.T) (Manager, *nodepb.InstallPlan, *telemetrySim
 		for _, release := range releases {
 			annotations := map[string]string{}
 			runningImage := "exporter:1.2.3"
+			workload := release.release
+			if release.release == "brimble-otel-agent" {
+				workload = "brimble-otel-agent-agent"
+			}
 			if name == "otel-collector-chart" {
 				annotations["brimble.app/telemetry-config"] = checksum
 				runningImage = image.Image
@@ -116,7 +120,7 @@ func telemetryFixture(t *testing.T) (Manager, *nodepb.InstallPlan, *telemetrySim
 				k.workloads,
 				map[string]any{
 					"kind":     release.kind,
-					"metadata": map[string]any{"name": release.release, "generation": 1, "labels": map[string]string{"helm.sh/chart": release.name + "-1.2.3"}},
+					"metadata": map[string]any{"name": workload, "generation": 1, "labels": map[string]string{"helm.sh/chart": release.name + "-1.2.3"}},
 					"spec": map[string]any{
 						"replicas": 1,
 						"template": map[string]any{

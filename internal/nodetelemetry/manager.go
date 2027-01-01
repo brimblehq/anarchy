@@ -316,11 +316,15 @@ func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*node
 		}
 	}
 	check := func(spec chartSpec, c *nodepb.Component) bool {
-		w, ok := byName[spec.release]
+		telemetry := spec.name == "opentelemetry-collector"
+		name := spec.release
+		if telemetry && spec.kind == "DaemonSet" {
+			name += "-agent"
+		}
+		w, ok := byName[name]
 		if !ok || w.Kind != spec.kind || !w.ready() || w.Metadata.Labels["helm.sh/chart"] != strings.ReplaceAll(spec.name+"-"+c.GetVersion(), "+", "_") {
 			return false
 		}
-		telemetry := spec.name == "opentelemetry-collector"
 		if telemetry &&
 			(w.Spec.Template.Metadata.Annotations["brimble.app/telemetry-config"] != checksum || len(w.Spec.Template.Spec.Containers) != 1 || w.Spec.Template.Spec.Containers[0].Image != image.GetImage()) {
 			return false
