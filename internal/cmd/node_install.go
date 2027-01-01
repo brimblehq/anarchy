@@ -103,6 +103,7 @@ func newNodeInstallCmd() *cobra.Command {
 			options := nodeinstall.Options{
 				ServiceAddress:        address,
 				RequireInstanceData:   !byo,
+				MirrorEnabled:         !byo && os.Getenv("BRIMBLE_DOWNLOAD_MIRROR_ENABLED") == "1",
 				RequireVirtualization: dedicated,
 				ClockWait:             nodeinstall.DefaultClockWait,
 			}
@@ -171,8 +172,10 @@ func newNodeInstallCmd() *cobra.Command {
 				if !update.GetRollback() && strings.TrimPrefix(update.GetVersion(), "v") == strings.TrimPrefix(version, "v") {
 					return nil
 				}
-				archive := update.GetArchive()
-				return nodeagent.Stage(ctx, archive.GetUrl(), archive.GetSha256(), update.GetVersion(), update.GetRollback())
+				if update.GetRollback() {
+					return nodeagent.Stage(ctx, "", "", "", true)
+				}
+				return stageAgentUpdate(ctx, update, plan.GetDownloadMirror(), logf)
 			}
 			capabilities := []string{"agent-update"}
 			if patcher := (nodepatch.Patcher{}); patcher.Supported(cmd.Context()) {
@@ -201,9 +204,11 @@ func newNodeInstallCmd() *cobra.Command {
 				issuer = &nodescaling.Issuer{Agent: client}
 				capabilities = append(capabilities, "worker-removal")
 			}
+			fetcher := nodeinstall.Fetcher{Logf: logf}
 			installer := nodeinstall.Installer{
 				Probe:        nodeinstall.LocalProbe{},
 				Commands:     nodeinstall.LocalRunner{},
+				Fetcher:      fetcher,
 				Options:      options,
 				Peers:        network,
 				AppEgress:    appEgress,
@@ -228,10 +233,10 @@ func newNodeInstallCmd() *cobra.Command {
 			}
 			manager := nodecomponents.RuntimeComponents{
 				DNS:       nodecomponents.Manager{Kubectl: kubectl},
-				Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry},
+				Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry, Fetcher: fetcher},
 				Scaling:   nodescaling.Manager{Kubectl: kubectl, Config: scaling, Issuer: issuer},
 				Storage:   nodestorage.Manager{Kubectl: kubectl},
-				Addons:    nodeaddons.Manager{Kubectl: kubectl},
+				Addons:    nodeaddons.Manager{Kubectl: kubectl, Fetcher: fetcher},
 			}
 			// Control planes also take the encrypted etcd snapshots the cluster service schedules.
 			snapshots, stopSnapshots := context.WithCancel(cmd.Context())
@@ -243,7 +248,7 @@ func newNodeInstallCmd() *cobra.Command {
 				// Bring-your-own clusters keep k3s's servicelb, so no edge ever connects to them.
 				if reportLoadBalancers && !byo {
 					proxy := &nodeloadbalancer.Proxy{
-						Agent: client, Commands: nodenetwork.LocalCommands{}, Fetch: nodeinstall.Fetcher{}.Fetch,
+						Agent: client, Commands: nodenetwork.LocalCommands{}, Fetch: fetcher.Fetch,
 						Wanted: network.ReachableByEdges, Routes: conn, Arch: runtime.GOARCH, Now: time.Now, Logf: logf,
 					}
 					go proxy.Run(snapshots)

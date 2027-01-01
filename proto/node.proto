@@ -420,6 +420,9 @@ message InstallPlan {
   OSPatch os_patch = 40;
   AgentUpdate agent_update = 41;
   ScaleDownProtection scale_down_protection = 37;
+  // Base address of this region's copy of the pinned files and images, empty where there is none. Every download still
+  // falls back to its original address.
+  string download_mirror = 44;
 }
 
 message OSPatch {
