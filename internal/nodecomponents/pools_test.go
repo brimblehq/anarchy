@@ -475,7 +475,7 @@ func TestBYOAbandonsLocalVolumesOnlyOnADeadMachine(t *testing.T) {
 	}
 }
 
-func TestBYOProtectsLocalVolumesThatNoPodUses(t *testing.T) {
+func TestPoolRemovalProtectsLocalVolumesThatNoPodUses(t *testing.T) {
 	volume := func(phase, source, affinity string) string {
 		return fmt.Sprintf(`{"items":[{"spec":{%s,"nodeAffinity":{"required":{"nodeSelectorTerms":[%s]}}},"status":{"phase":%q}}]}`, source, affinity, phase)
 	}
@@ -519,8 +519,8 @@ func TestBYOProtectsLocalVolumesThatNoPodUses(t *testing.T) {
 	}
 	managed := newPoolKubectl()
 	managed.volumes = volume("Bound", hostPath, here)
-	if err := MaintainWorkers(context.Background(), managed, nil, removalPlan(false)); err != nil {
-		t.Fatalf("changed the check of managed clusters: %v", err)
+	if err := MaintainWorkers(context.Background(), managed, nil, removalPlan(false)); err != errLocalVolume || managed.called("drain") {
+		t.Fatalf("managed worker with a claimed local volume was not protected: %v", err)
 	}
 }
 

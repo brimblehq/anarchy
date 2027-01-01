@@ -26,12 +26,22 @@ func (m Manager) Apply(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb
 	if err != nil {
 		return nil, err
 	}
+	return m.apply(ctx, plan, desired)
+}
+
+func (m Manager) apply(ctx context.Context, plan *nodepb.InstallPlan, desired rendered) ([]*nodepb.ComponentStatus, error) {
 	if _, err := m.Kubectl.Run(ctx, desired.manifest, "apply", "--server-side", "--field-manager=brimble-scaling", "--force-conflicts", "-f", "-"); err != nil {
 		// Admission errors may echo the Secret's data. Keep raw kubectl errors out of reports/logs.
 		return nil, fmt.Errorf("applying scaling resources failed (details redacted because the request includes credentials)")
 	}
-	if err := m.pruneHeadroom(ctx, plan, desired); err != nil {
+	obsolete, err := m.obsoleteHeadroom(ctx, plan, desired)
+	if err != nil {
 		return nil, err
+	}
+	for _, name := range obsolete {
+		if _, err := m.Kubectl.Run(ctx, nil, "delete", "deployment", name, "-n", Namespace, "--ignore-not-found=true", "--wait=false"); err != nil {
+			return nil, fmt.Errorf("removing obsolete managed headroom failed")
+		}
 	}
 	poll := m.Poll
 	if poll <= 0 {
@@ -87,27 +97,26 @@ func (m Manager) deployments(ctx context.Context) ([]managedDeployment, error) {
 	return list.Items, nil
 }
 
-func (m Manager) pruneHeadroom(ctx context.Context, plan *nodepb.InstallPlan, desired rendered) error {
+func (m Manager) obsoleteHeadroom(ctx context.Context, plan *nodepb.InstallPlan, desired rendered) ([]string, error) {
 	assigned := false
 	for _, c := range plan.GetComponents() {
 		assigned = assigned || c.GetName() == Headroom
 	}
 	if !assigned {
-		return nil
+		return nil, nil
 	}
 	deployments, err := m.deployments(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var obsolete []string
 	for _, deployment := range deployments {
 		name := deployment.Metadata.Name
 		if strings.HasPrefix(name, "brimble-headroom-") && !desired.deployments[Namespace+"/"+name] {
-			if _, err := m.Kubectl.Run(ctx, nil, "delete", "deployment", name, "-n", Namespace, "--ignore-not-found=true", "--wait=false"); err != nil {
-				return fmt.Errorf("removing obsolete managed headroom failed")
-			}
+			obsolete = append(obsolete, name)
 		}
 	}
-	return nil
+	return obsolete, nil
 }
 
 func (m Manager) observe(ctx context.Context, plan *nodepb.InstallPlan, desired rendered) ([]*nodepb.ComponentStatus, error) {
@@ -143,14 +152,12 @@ func (m Manager) observe(ctx context.Context, plan *nodepb.InstallPlan, desired 
 			matched = matched && DeploymentReady(actual)
 		}
 	}
-	deployments, err := m.deployments(ctx)
+	obsolete, err := m.obsoleteHeadroom(ctx, plan, desired)
 	if err != nil {
 		return nil, err
 	}
-	for _, deployment := range deployments {
-		if strings.HasPrefix(deployment.Metadata.Name, "brimble-headroom-") && !desired.deployments[deployment.Metadata.Namespace+"/"+deployment.Metadata.Name] {
-			matched = false
-		}
+	if len(obsolete) > 0 {
+		matched = false
 	}
 	pods, err := m.Kubectl.Run(ctx, nil, "get", "pods", "-n", Namespace, "-l", "app.kubernetes.io/part-of=brimble-scaling", "-o", "json")
 	if err != nil {

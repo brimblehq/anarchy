@@ -3,6 +3,7 @@ package nodeinstall
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +40,7 @@ func healthyProbe() *probeSimulator {
 func (p *probeSimulator) ReadFile(path string) ([]byte, error) {
 	value, ok := p.files[path]
 	if !ok {
-		return nil, errors.New("not found")
+		return nil, os.ErrNotExist
 	}
 	return []byte(value), nil
 }
