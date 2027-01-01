@@ -41,7 +41,7 @@ func Reconcile(ctx context.Context, k Kubectl, s Snapshot) error {
 		return err
 	}
 	if k == nil {
-		return fmt.Errorf("Kubernetes client is required")
+		return fmt.Errorf("a Kubernetes client is required")
 	}
 	for _, a := range s.Assignments {
 		data, err := a.Policy()

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"strings"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 type Kubernetes interface {
 	Run(context.Context, []byte, ...string) ([]byte, error)
 }
+
 type Manager struct {
 	Issuer  *Issuer
 	Kubectl Kubernetes
@@ -30,14 +30,7 @@ func (m Manager) Apply(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb
 }
 
 func (m Manager) apply(ctx context.Context, plan *nodepb.InstallPlan, desired rendered) ([]*nodepb.ComponentStatus, error) {
-	if m.Kubectl == nil {
-		return nil, fmt.Errorf("scaling kubectl is required")
-	}
-	manifest, err := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "List", "items": desired.Items})
-	if err != nil {
-		return nil, err
-	}
-	if _, err := m.Kubectl.Run(ctx, manifest, "apply", "--server-side", "--field-manager=brimble-scaling", "--force-conflicts", "-f", "-"); err != nil {
+	if _, err := m.Kubectl.Run(ctx, desired.manifest, "apply", "--server-side", "--field-manager=brimble-scaling", "--force-conflicts", "-f", "-"); err != nil {
 		// Admission errors may echo the Secret's data. Keep raw kubectl errors out of reports/logs.
 		return nil, fmt.Errorf("applying scaling resources failed (details redacted because the request includes credentials)")
 	}
@@ -55,7 +48,7 @@ func (m Manager) apply(ctx context.Context, plan *nodepb.InstallPlan, desired re
 		poll = 2 * time.Second
 	}
 	for {
-		results, err := m.observe(ctx, plan, desired, manifest)
+		results, err := m.observe(ctx, plan, desired)
 		if err != nil {
 			return results, err
 		}
@@ -81,33 +74,27 @@ func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*node
 	if err != nil {
 		return nil, err
 	}
-	if m.Kubectl == nil {
-		return nil, fmt.Errorf("scaling kubectl is required")
-	}
-	manifest, err := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "List", "items": desired.Items})
-	if err != nil {
-		return nil, err
-	}
-	return m.observe(ctx, plan, desired, manifest)
+	return m.observe(ctx, plan, desired)
 }
 
-func (m Manager) deployments(ctx context.Context) ([]map[string]any, error) {
-	data, err := m.Kubectl.Run(
-		ctx,
-		nil,
-		"get",
-		"deployments",
-		"-n",
-		Namespace,
-		"-l",
-		"app.kubernetes.io/part-of=brimble-scaling,app.kubernetes.io/managed-by=brimble",
-		"-o",
-		"json",
-	)
+type managedDeployment struct {
+	Metadata struct{ Namespace, Name string }
+}
+
+func (m Manager) deployments(ctx context.Context) ([]managedDeployment, error) {
+	const selector = "app.kubernetes.io/part-of=brimble-scaling,app.kubernetes.io/managed-by=brimble"
+	data, err := m.Kubectl.Run(ctx, nil, "get", "deployments", "-n", Namespace, "-l", selector, "-o", "json")
 	if err != nil {
 		return nil, fmt.Errorf("cannot read managed scaling deployments")
 	}
-	return readList(data)
+	var list struct {
+		Kind  string
+		Items []managedDeployment
+	}
+	if json.Unmarshal(data, &list) != nil || !strings.HasSuffix(list.Kind, "List") {
+		return nil, fmt.Errorf("invalid Kubernetes scaling response")
+	}
+	return list.Items, nil
 }
 
 func (m Manager) obsoleteHeadroom(ctx context.Context, plan *nodepb.InstallPlan, desired rendered) ([]string, error) {
@@ -118,28 +105,22 @@ func (m Manager) obsoleteHeadroom(ctx context.Context, plan *nodepb.InstallPlan,
 	if !assigned {
 		return nil, nil
 	}
-	wanted := map[string]bool{}
-	for _, item := range desired.Items {
-		if item["kind"] == "Deployment" {
-			wanted[text(objectMap(item["metadata"])["name"])] = true
-		}
-	}
 	deployments, err := m.deployments(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var obsolete []string
 	for _, deployment := range deployments {
-		name := text(objectMap(deployment["metadata"])["name"])
-		if strings.HasPrefix(name, "brimble-headroom-") && !wanted[name] {
+		name := deployment.Metadata.Name
+		if strings.HasPrefix(name, "brimble-headroom-") && !desired.deployments[Namespace+"/"+name] {
 			obsolete = append(obsolete, name)
 		}
 	}
 	return obsolete, nil
 }
 
-func (m Manager) observe(ctx context.Context, plan *nodepb.InstallPlan, desired rendered, manifest []byte) ([]*nodepb.ComponentStatus, error) {
-	data, err := m.Kubectl.Run(ctx, manifest, "get", "-f", "-", "-o", "json")
+func (m Manager) observe(ctx context.Context, plan *nodepb.InstallPlan, desired rendered) ([]*nodepb.ComponentStatus, error) {
+	data, err := m.Kubectl.Run(ctx, desired.manifest, "get", "-f", "-", "-o", "json")
 	if err != nil {
 		return nil, fmt.Errorf("a managed scaling resource is missing or unreadable")
 	}
@@ -151,31 +132,24 @@ func (m Manager) observe(ctx context.Context, plan *nodepb.InstallPlan, desired 
 	for _, item := range live {
 		byID[resourceID(item)] = item
 	}
-	// Marshal desired objects once so numbers/maps have the same representation as Kubernetes JSON.
-	var expected struct {
-		Items []map[string]any `json:"items"`
-	}
-	if json.Unmarshal(manifest, &expected) != nil {
-		return nil, fmt.Errorf("cannot decode desired scaling resources")
-	}
 	var observedPolicy map[string]any
 	matched := true
-	for _, item := range expected.Items {
+	for _, item := range desired.items {
 		actual := byID[resourceID(item)]
 		if actual == nil || objectMap(actual["metadata"])["deletionTimestamp"] != nil || !contains(actual, item) {
 			matched = false
 		}
-		if item["kind"] == "ClusterRole" && actual["aggregationRule"] != nil {
-			matched = false
-		}
-		if item["kind"] == "PriorityClass" && actual["globalDefault"] == true {
-			matched = false
-		}
-		if item["kind"] == "ConfigMap" && text(objectMap(item["metadata"])["name"]) == policyName {
-			observedPolicy = objectMap(actual["data"])
-		}
-		if item["kind"] == "Deployment" && !DeploymentReady(actual) {
-			matched = false
+		switch item["kind"] {
+		case "ClusterRole":
+			matched = matched && actual["aggregationRule"] == nil
+		case "PriorityClass":
+			matched = matched && actual["globalDefault"] != true
+		case "ConfigMap":
+			if objectMap(item["metadata"])["name"] == policyName {
+				observedPolicy = objectMap(actual["data"])
+			}
+		case "Deployment":
+			matched = matched && DeploymentReady(actual)
 		}
 	}
 	obsolete, err := m.obsoleteHeadroom(ctx, plan, desired)
@@ -193,16 +167,27 @@ func (m Manager) observe(ctx context.Context, plan *nodepb.InstallPlan, desired 
 	if err != nil {
 		return nil, fmt.Errorf("cannot read scaling node readiness")
 	}
-	livePods, err := readList(pods)
-	if err != nil {
-		return nil, err
+	var livePods struct {
+		Kind  string
+		Items []scalingPod
 	}
-	liveNodes, err := readList(nodes)
-	if err != nil {
-		return nil, err
+	var liveNodes struct {
+		Kind  string
+		Items []struct {
+			Metadata struct{ Name string }
+			Status   workloadStatus
+		}
 	}
-	for _, item := range expected.Items {
-		if item["kind"] == "Deployment" && !podsReady(item, livePods, liveNodes) {
+	if json.Unmarshal(pods, &livePods) != nil || !strings.HasSuffix(livePods.Kind, "List") ||
+		json.Unmarshal(nodes, &liveNodes) != nil || !strings.HasSuffix(liveNodes.Kind, "List") {
+		return nil, fmt.Errorf("invalid Kubernetes scaling response")
+	}
+	readyNodes := make(map[string]bool, len(liveNodes.Items))
+	for _, node := range liveNodes.Items {
+		readyNodes[node.Metadata.Name] = node.Status.ready()
+	}
+	for _, item := range desired.items {
+		if item["kind"] == "Deployment" && !podsReady(item, livePods.Items, readyNodes) {
 			matched = false
 		}
 	}
@@ -228,7 +213,7 @@ func readList(data []byte) ([]map[string]any, error) {
 		Kind  string           `json:"kind"`
 		Items []map[string]any `json:"items"`
 	}
-	if json.Unmarshal(data, &list) != nil || list.Kind != "List" && !strings.HasSuffix(list.Kind, "List") {
+	if json.Unmarshal(data, &list) != nil || !strings.HasSuffix(list.Kind, "List") {
 		return nil, fmt.Errorf("invalid Kubernetes scaling response")
 	}
 	return list.Items, nil
@@ -237,6 +222,7 @@ func readList(data []byte) ([]map[string]any, error) {
 func objectMap(value any) map[string]any { result, _ := value.(map[string]any); return result }
 func text(value any) string              { result, _ := value.(string); return result }
 func number(value any) float64           { result, _ := value.(float64); return result }
+
 func resourceID(item map[string]any) string {
 	metadata := objectMap(item["metadata"])
 	return text(item["kind"]) + "/" + text(metadata["namespace"]) + "/" + text(metadata["name"])
@@ -267,7 +253,7 @@ func contains(actual, desired any) bool {
 		}
 		return true
 	default:
-		return reflect.DeepEqual(actual, desired)
+		return actual == desired
 	}
 }
 
@@ -284,40 +270,54 @@ func DeploymentReady(item map[string]any) bool {
 		number(status["availableReplicas"]) == desired
 }
 
-func readyCondition(status map[string]any) bool {
-	conditions, _ := status["conditions"].([]any)
-	for _, condition := range conditions {
-		entry := objectMap(condition)
-		if entry["type"] == "Ready" && entry["status"] == "True" {
+type workloadStatus struct {
+	Phase      string
+	Conditions []struct{ Type, Status string }
+}
+
+func (s workloadStatus) ready() bool {
+	for _, condition := range s.Conditions {
+		if condition.Type == "Ready" && condition.Status == "True" {
 			return true
 		}
 	}
 	return false
 }
 
-func podsReady(deployment map[string]any, pods, nodes []map[string]any) bool {
-	spec, metadata := objectMap(deployment["spec"]), objectMap(deployment["metadata"])
-	template := objectMap(spec["template"])
-	wantedSpec := objectMap(template["spec"])
-	name := text(metadata["name"])
-	readyNodes := map[string]bool{}
-	for _, node := range nodes {
-		readyNodes[text(objectMap(node["metadata"])["name"])] = readyCondition(objectMap(node["status"]))
+type scalingPod struct {
+	Metadata struct {
+		Labels            map[string]string
+		Annotations       map[string]any
+		DeletionTimestamp *string
 	}
+	Spec struct {
+		NodeName          string
+		PriorityClassName string
+		NodeSelector      map[string]any
+		Containers        []any
+	}
+	Status workloadStatus
+}
+
+func podsReady(deployment map[string]any, pods []scalingPod, readyNodes map[string]bool) bool {
+	spec := objectMap(deployment["spec"])
+	template := objectMap(spec["template"])
+	wanted := objectMap(template["spec"])
+	annotations := objectMap(objectMap(template["metadata"])["annotations"])
+	name := text(objectMap(deployment["metadata"])["name"])
 	count := 0
 	for _, pod := range pods {
-		pm, ps, status := objectMap(pod["metadata"]), objectMap(pod["spec"]), objectMap(pod["status"])
-		if objectMap(pm["labels"])["app.kubernetes.io/name"] != name || pm["deletionTimestamp"] != nil {
+		if pod.Metadata.Labels["app.kubernetes.io/name"] != name || pod.Metadata.DeletionTimestamp != nil {
 			continue
 		}
-		if status["phase"] != "Running" || !readyCondition(status) || !readyNodes[text(ps["nodeName"])] ||
-			!contains(ps["containers"], wantedSpec["containers"]) ||
-			!contains(ps["nodeSelector"], wantedSpec["nodeSelector"]) ||
-			ps["priorityClassName"] != wantedSpec["priorityClassName"] {
+		if pod.Status.Phase != "Running" || !pod.Status.ready() || !readyNodes[pod.Spec.NodeName] {
 			return false
 		}
-		annotations := objectMap(objectMap(template["metadata"])["annotations"])
-		if len(annotations) > 0 && !contains(objectMap(pm["annotations"]), annotations) {
+		if !contains(pod.Spec.Containers, wanted["containers"]) || !contains(pod.Spec.NodeSelector, wanted["nodeSelector"]) ||
+			pod.Spec.PriorityClassName != text(wanted["priorityClassName"]) {
+			return false
+		}
+		if len(annotations) > 0 && !contains(pod.Metadata.Annotations, annotations) {
 			return false
 		}
 		count++

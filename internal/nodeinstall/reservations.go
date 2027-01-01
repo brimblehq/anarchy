@@ -5,10 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/brimblehq/anarchy/internal/nodepb"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/brimblehq/anarchy/internal/nodepb"
 )
 
 const PhaseReservations = "reservations"
@@ -19,16 +20,20 @@ func floor(cores, mib int64) *nodepb.NodeResources {
 	mem := (min(mib, 4096)*25 + min(max(mib-4096, 0), 4096)*20 + min(max(mib-8192, 0), 8192)*10 + min(max(mib-16384, 0), 114688)*6 + max(mib-131072, 0)*2 + 99) / 100
 	return &nodepb.NodeResources{FloorCpuMillis: int32(cpu), FloorMemoryMib: int32(mem), CapacityCpuMillis: int32(cores * 1000), CapacityMemoryMib: int32(mib)}
 }
+
 func reservations(probe Probe, p *nodepb.InstallPlan) (*nodepb.NodeResources, error) {
 	if probe == nil {
 		return nil, fmt.Errorf("machine probe required")
 	}
 	_, _, _, cores := probe.Platform()
 	data, err := probe.ReadFile("/proc/meminfo")
+	if err != nil {
+		return nil, fmt.Errorf("cannot determine machine capacity: %w", err)
+	}
 	var kb int64
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		if strings.HasPrefix(line, "MemTotal:") {
-			fmt.Sscanf(line, "MemTotal: %d kB", &kb)
+			_, err = fmt.Sscanf(line, "MemTotal: %d kB", &kb)
 			break
 		}
 	}
@@ -46,6 +51,7 @@ func reservations(probe Probe, p *nodepb.InstallPlan) (*nodepb.NodeResources, er
 	r.KubeCpuMillis, r.KubeMemoryMib = cpu-r.SystemCpuMillis, mem-r.SystemMemoryMib
 	return r, nil
 }
+
 func reservationArgs(r *nodepb.NodeResources) []string {
 	return []string{fmt.Sprintf("kube-reserved=cpu=%dm,memory=%dMi", r.KubeCpuMillis, r.KubeMemoryMib),
 		fmt.Sprintf("system-reserved=cpu=%dm,memory=%dMi", r.SystemCpuMillis, r.SystemMemoryMib),
@@ -55,22 +61,24 @@ func reservationArgs(r *nodepb.NodeResources) []string {
 		),
 		"enforce-node-allocatable=pods"}
 }
-func observedResources(probe Probe, config map[string]any) *nodepb.NodeResources {
+
+func observedResources(probe Probe, args []string) *nodepb.NodeResources {
 	r, err := reservations(probe, nil)
 	if err != nil {
 		return nil
 	}
 	r.KubeCpuMillis, r.KubeMemoryMib, r.SystemCpuMillis, r.SystemMemoryMib, r.EvictionMemoryMib = 0, 0, 0, 0, 0
-	args, _ := config["kubelet-arg"].([]any)
-	for _, arg := range args {
-		s, _ := arg.(string)
+	for _, s := range args {
 		switch {
 		case strings.HasPrefix(s, "kube-reserved="):
-			fmt.Sscanf(s, "kube-reserved=cpu=%dm,memory=%dMi", &r.KubeCpuMillis, &r.KubeMemoryMib)
+			_, err = fmt.Sscanf(s, "kube-reserved=cpu=%dm,memory=%dMi", &r.KubeCpuMillis, &r.KubeMemoryMib)
 		case strings.HasPrefix(s, "system-reserved="):
-			fmt.Sscanf(s, "system-reserved=cpu=%dm,memory=%dMi", &r.SystemCpuMillis, &r.SystemMemoryMib)
+			_, err = fmt.Sscanf(s, "system-reserved=cpu=%dm,memory=%dMi", &r.SystemCpuMillis, &r.SystemMemoryMib)
 		case strings.HasPrefix(s, "eviction-hard="):
-			fmt.Sscanf(s, "eviction-hard=memory.available<%dMi", &r.EvictionMemoryMib)
+			_, err = fmt.Sscanf(s, "eviction-hard=memory.available<%dMi", &r.EvictionMemoryMib)
+		}
+		if err != nil {
+			return nil
 		}
 	}
 	return r
@@ -102,29 +110,33 @@ func (i Installer) ApplyReservations(ctx context.Context, p *nodepb.InstallPlan)
 	if json.Unmarshal(raw, &config) != nil || config == nil {
 		return fmt.Errorf("invalid installed config")
 	}
-	old := observedResources(i.Probe, config)
-	if old == nil || old.KubeCpuMillis+old.SystemCpuMillis > r.KubeCpuMillis+r.SystemCpuMillis ||
-		old.KubeMemoryMib+old.SystemMemoryMib > r.KubeMemoryMib+r.SystemMemoryMib {
-		return fmt.Errorf("cannot reduce existing reservations")
-	}
-	args := reservationArgs(r)
+	var current []string
 	if v, ok := config["kubelet-arg"]; ok {
 		list, ok := v.([]any)
 		if !ok {
 			return fmt.Errorf("invalid kubelet arguments")
 		}
 		for _, v := range list {
-			s, ok := v.(string)
+			arg, ok := v.(string)
 			if !ok {
 				return fmt.Errorf("invalid kubelet argument")
 			}
-			key, _, _ := strings.Cut(s, "=")
-			switch key {
-			case "kube-reserved", "system-reserved", "eviction-hard", "enforce-node-allocatable":
-				continue
-			}
-			args = append(args, s)
+			current = append(current, arg)
 		}
+	}
+	old := observedResources(i.Probe, current)
+	if old == nil || old.KubeCpuMillis+old.SystemCpuMillis > r.KubeCpuMillis+r.SystemCpuMillis ||
+		old.KubeMemoryMib+old.SystemMemoryMib > r.KubeMemoryMib+r.SystemMemoryMib {
+		return fmt.Errorf("cannot reduce existing reservations")
+	}
+	args := reservationArgs(r)
+	for _, arg := range current {
+		key, _, _ := strings.Cut(arg, "=")
+		switch key {
+		case "kube-reserved", "system-reserved", "eviction-hard", "enforce-node-allocatable":
+			continue
+		}
+		args = append(args, arg)
 	}
 	config["kubelet-arg"] = args
 	encoded, err := json.MarshalIndent(config, "", "  ")

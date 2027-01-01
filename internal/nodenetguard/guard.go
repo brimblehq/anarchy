@@ -5,6 +5,7 @@ package nodenetguard
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 )
 
 // ManifestPath is in the folder k3s applies by itself on every server, next to brimble-cilium.json.
@@ -38,9 +39,7 @@ func Policies() []object {
 			"endpointSelector":  customerPods,
 			"enableDefaultDeny": object{"egress": false, "ingress": false},
 		}
-		for key, value := range rules {
-			spec[key] = value
-		}
+		maps.Copy(spec, rules)
 		return object{
 			"apiVersion": "cilium.io/v2",
 			"kind":       "CiliumClusterwideNetworkPolicy",

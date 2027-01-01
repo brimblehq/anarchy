@@ -85,13 +85,15 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	}
 	var configHash string
 	if configData, e := os.ReadFile(i.Files.Path(ConfigPath)); e == nil {
-		var config map[string]any
+		var config struct {
+			AgentToken  string   `json:"agent-token"`
+			Token       string   `json:"token"`
+			KubeletArgs []string `json:"kubelet-arg"`
+		}
 		if json.Unmarshal(configData, &config) == nil {
 			configHash = fmt.Sprintf("%x", sha256.Sum256(configData))
-			health.Resources = observedResources(i.Probe, config)
-			agent, ok := config["agent-token"].(string)
-			server, _ := config["token"].(string)
-			health.AgentTokenConfigured = ok && len(agent) >= 32 && agent != server
+			health.Resources = observedResources(i.Probe, config.KubeletArgs)
+			health.AgentTokenConfigured = len(config.AgentToken) >= 32 && config.AgentToken != config.Token
 		}
 	}
 	data, err := os.ReadFile(i.Files.Path(IntentPath))
@@ -111,7 +113,7 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	if err != nil {
 		return health, nil
 	}
-	for _, field := range strings.Fields(string(version)) {
+	for field := range strings.FieldsSeq(string(version)) {
 		if releaseVersion.MatchString(field) {
 			health.K3SVersion = field
 			break

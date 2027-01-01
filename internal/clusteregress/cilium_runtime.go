@@ -47,14 +47,14 @@ func checkCiliumRuntime(ctx context.Context, client ciliumHTTPDoer, apps, requir
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("Cilium config API returned HTTP %d", res.StatusCode)
+		return fmt.Errorf("reading the Cilium configuration returned HTTP %d", res.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
 	if err != nil {
 		return err
 	}
 	if len(data) > 1<<20 {
-		return errors.New("Cilium configuration exceeds 1 MiB")
+		return errors.New("the Cilium configuration exceeds 1 MiB")
 	}
 	var config struct {
 		Status struct {

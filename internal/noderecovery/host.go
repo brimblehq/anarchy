@@ -4,13 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/brimblehq/anarchy/internal/nodeinstall"
-	pb "github.com/brimblehq/anarchy/internal/recoveryagentpb"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/brimblehq/anarchy/internal/nodeinstall"
+	pb "github.com/brimblehq/anarchy/internal/recoveryagentpb"
 )
 
 const dataDir = "/var/lib/rancher/k3s/server/db"
@@ -75,7 +77,7 @@ func (h LocalHost) Prepare(ctx context.Context, t *pb.RecoveryTask, in *pb.Recov
 	cached := h.Disk.Path("/var/lib/rancher/brimble/cache/" + p.GetK3SBinary().GetSha256())
 	version, err := h.run(ctx, cached, "--version")
 	matchedVersion := false
-	for _, field := range strings.Fields(string(version)) {
+	for field := range strings.FieldsSeq(string(version)) {
 		if field == p.GetK3SVersion() {
 			matchedVersion = true
 		}
@@ -192,7 +194,7 @@ func (h LocalHost) Hold(ctx context.Context, in *pb.RecoveryInput) error {
 		if pod.State != "SANDBOX_READY" {
 			continue
 		}
-		if !hexIdentifier(pod.ID) {
+		if !hexIdentifier.MatchString(pod.ID) {
 			return ErrUnsafe
 		}
 		if _, err = h.run(ctx, nodeinstall.BinaryPath, "crictl", "--runtime-endpoint=unix:///run/k3s/containerd/containerd.sock", "stopp", pod.ID); err != nil {
@@ -471,17 +473,8 @@ func (h LocalHost) verifyPreparedSnapshot(in *pb.RecoveryInput, directory string
 	return nil
 }
 
-func hexIdentifier(id string) bool {
-	if len(id) < 1 || len(id) > 64 {
-		return false
-	}
-	for _, c := range id {
-		if !(c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' || c >= '0' && c <= '9') {
-			return false
-		}
-	}
-	return true
-}
+var hexIdentifier = regexp.MustCompile(`^[0-9a-fA-F]{1,64}$`)
+
 func memberID(id json.Number) string {
 	n, err := strconv.ParseUint(string(id), 10, 64)
 	if err != nil {

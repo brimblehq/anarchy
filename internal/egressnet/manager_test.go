@@ -149,7 +149,7 @@ func (f *fakeCommands) Run(_ context.Context, input []byte, name string, args ..
 		if f.chains == nil {
 			f.chains = map[string]bool{}
 		}
-		for _, line := range strings.Split(string(input), "\n") {
+		for line := range strings.SplitSeq(string(input), "\n") {
 			if strings.HasPrefix(line, "add chain "+tableRef+" ") {
 				fields := strings.Fields(line)
 				f.chains[fields[4]] = true

@@ -114,7 +114,7 @@ func TestSourceRuleOwnershipRejectsForeignRules(t *testing.T) {
 	c := workerConfig()
 	s := &commandStub{ruleJSON: `[{"priority":18182,"src":"192.0.2.5","table":99}]`}
 	m := Manager{Commands: s}
-	if err := m.sourceRules(context.Background(), c, nil, true); err == nil {
+	if err := m.sourceRules(context.Background(), c, nil); err == nil {
 		t.Fatal("foreign route adopted")
 	}
 	if len(s.calls) != 1 {
@@ -124,7 +124,7 @@ func TestSourceRuleOwnershipRejectsForeignRules(t *testing.T) {
 
 func TestPodRepliesAreNotCapturedByAnUnconditionalSourceRoute(t *testing.T) {
 	s := &commandStub{}
-	if err := (Manager{Commands: s}).sourceRules(context.Background(), workerConfig(), nil, true); err != nil {
+	if err := (Manager{Commands: s}).sourceRules(context.Background(), workerConfig(), nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, call := range s.calls {

@@ -6,25 +6,34 @@ import (
 	"errors"
 )
 
-// AdmissionConfigurations scopes initial classification by customer selectors,
-// and separately protects existing/forged reserved labels. A label which is only
-// stamped by this webhook cannot be the sole selector for the mutating webhook.
-// The service's TLS certificate must cover service.namespace.svc; caPEM is the
-// operator-provided signing CA, never a generated or insecure placeholder.
+const LocalWebhookAddress = "127.0.0.1:9443"
+
 func (s Snapshot) AdmissionConfigurations(service, namespace string, caPEM []byte) ([]byte, error) {
-	if err := s.Validate(); err != nil {
-		return nil, err
-	}
 	if !name.MatchString(service) || !name.MatchString(namespace) || len(caPEM) == 0 {
 		return nil, errors.New("webhook service identity and real CA are required")
 	}
-	client := func(path string) map[string]any {
-		return map[string]any{
-			"service":  map[string]any{"name": service, "namespace": namespace, "path": path, "port": 443},
-			"caBundle": base64.StdEncoding.EncodeToString(caPEM),
-		}
+	return s.admissionConfigurations(service, namespace, caPEM)
+}
+
+func (s Snapshot) LocalAdmissionConfigurations(caPEM []byte) ([]byte, error) {
+	if len(caPEM) == 0 {
+		return nil, errors.New("webhook CA is required")
 	}
+	return s.admissionConfigurations("", "", caPEM)
+}
+
+func (s Snapshot) admissionConfigurations(service, namespace string, caPEM []byte) ([]byte, error) {
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	bundle := base64.StdEncoding.EncodeToString(caPEM)
 	entry := func(webhookName, path string, operations []string) map[string]any {
+		client := map[string]any{"caBundle": bundle}
+		if service == "" {
+			client["url"] = "https://" + LocalWebhookAddress + path
+		} else {
+			client["service"] = map[string]any{"name": service, "namespace": namespace, "path": path, "port": 443}
+		}
 		return map[string]any{
 			"name":                    webhookName,
 			"admissionReviewVersions": []string{"v1"},
@@ -32,7 +41,7 @@ func (s Snapshot) AdmissionConfigurations(service, namespace string, caPEM []byt
 			"failurePolicy":           "Fail",
 			"matchPolicy":             "Equivalent",
 			"timeoutSeconds":          5,
-			"clientConfig":            client(path),
+			"clientConfig":            client,
 			"rules": []any{
 				map[string]any{
 					"operations":  operations,
@@ -44,8 +53,8 @@ func (s Snapshot) AdmissionConfigurations(service, namespace string, caPEM []byt
 			},
 		}
 	}
-	mutating := []any{}
-	validating := []any{}
+	mutating := make([]map[string]any, 0, len(s.Assignments))
+	validating := make([]map[string]any, 0, len(s.Assignments)+2)
 	for _, a := range s.Assignments {
 		m := entry(a.ID+".classify.egress.brimble.io", "/mutate", []string{"CREATE"})
 		m["reinvocationPolicy"] = "Never"

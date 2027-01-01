@@ -12,7 +12,7 @@ import (
 
 const maxFile = 8 << 20
 
-func checkPath(path string) error {
+func CheckPrivatePath(path string) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || os.Geteuid() != 0 {
 		return errors.New("gateway files require root and a clean absolute path")
 	}
@@ -34,7 +34,7 @@ func checkPath(path string) error {
 }
 
 func openPrivate(path string, flags int) (*os.File, error) {
-	if err := checkPath(path); err != nil {
+	if err := CheckPrivatePath(path); err != nil {
 		return nil, err
 	}
 	fd, err := syscall.Open(path, flags|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0o600)
@@ -55,7 +55,7 @@ func openPrivate(path string, flags int) (*os.File, error) {
 	return file, nil
 }
 
-func readPrivate(path string) ([]byte, error) {
+func ReadPrivateFile(path string) ([]byte, error) {
 	file, err := openPrivate(path, syscall.O_RDONLY)
 	if err != nil {
 		return nil, err
@@ -68,17 +68,17 @@ func readPrivate(path string) ([]byte, error) {
 	return data, err
 }
 
-func writePrivate(path string, data []byte) error {
+func WritePrivateFile(path string, data []byte) error {
 	if len(data) > maxFile {
 		return errors.New("gateway state exceeds safety bound")
 	}
-	if err := checkPath(path); err != nil {
+	if err := CheckPrivatePath(path); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	if err := checkPath(path); err != nil {
+	if err := CheckPrivatePath(path); err != nil {
 		return err
 	}
 	if _, err := os.Lstat(path); err == nil {
@@ -121,7 +121,7 @@ func writePrivate(path string, data []byte) error {
 // entire process; removing a live lock file would create two independent locks.
 func (s FileStore) Lock() (func(), error) {
 	path := filepath.Join(s.dir(), "supervisor.lock")
-	if err := checkPath(path); err != nil {
+	if err := CheckPrivatePath(path); err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(s.dir(), 0o700); err != nil {

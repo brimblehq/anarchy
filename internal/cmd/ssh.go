@@ -41,17 +41,16 @@ To disconnect, press Ctrl+D, type "exit", or press ~. at the start of a line.`,
 			}
 			return completeProjectNames(cmd, args, toComplete)
 		},
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				if !ui.IsInteractive() {
-					return fmt.Errorf("an interactive terminal is required — run `brimble ssh` from a real terminal")
-				}
-				target, err := resolveTerminalTarget(ctx, argOr(args, 0), sandbox)
-				if err != nil {
-					return err
-				}
-				return startTerminal(ctx, target, cwd)
-			})
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			if !ui.IsInteractive() {
+				return fmt.Errorf("an interactive terminal is required — run `brimble ssh` from a real terminal")
+			}
+			target, err := resolveTerminalTarget(ctx, argOr(args, 0), sandbox)
+			if err != nil {
+				return err
+			}
+			return startTerminal(ctx, target, cwd)
 		},
 	}
 
@@ -203,29 +202,36 @@ func startTerminal(ctx context.Context, target terminalTarget, cwd string) error
 		return err
 	}
 
-	// Dial the PTY before entering raw mode so connection errors render
-	// against a normal terminal.
 	var conn *client.TerminalConn
+	defer func() {
+		if err := coreClient.CloseTerminalSession(context.WithoutCancel(ctx), target.resource, target.id, sess.SessionID, cfg.TeamID); err != nil {
+			ui.Warn("could not close terminal session: %v", err)
+		}
+		if conn != nil {
+			_ = conn.Close()
+		}
+	}()
+
+	// Dial before entering raw mode so connection errors render normally.
 	err = ui.WithSpinner("Connecting…", func() error {
 		var err error
 		conn, err = coreClient.OpenTerminal(ctx, target.resource, target.id, sess.SessionID, 80, 24)
 		return err
 	})
 	if err != nil {
-		_ = coreClient.CloseTerminalSession(context.Background(), target.resource, target.id, sess.SessionID, cfg.TeamID)
 		return err
 	}
-	defer conn.Close()
-	defer func() {
-		_ = coreClient.CloseTerminalSession(context.Background(), target.resource, target.id, sess.SessionID, cfg.TeamID)
-	}()
 
 	fd := int(os.Stdin.Fd())
 	oldState, err := term.MakeRaw(fd)
 	if err != nil {
 		return fmt.Errorf("enable raw terminal mode: %w", err)
 	}
-	defer term.Restore(fd, oldState)
+	defer func() {
+		if err := term.Restore(fd, oldState); err != nil {
+			ui.Warn("could not restore terminal: %v", err)
+		}
+	}()
 
 	cols, rows, _ := term.GetSize(fd)
 	if cols <= 0 {

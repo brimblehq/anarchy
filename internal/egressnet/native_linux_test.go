@@ -247,7 +247,7 @@ func TestNativePrivateFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writePrivate(path, data); err != nil {
+	if err := WritePrivateFile(path, data); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ReadProfile(path); err != nil {
@@ -278,13 +278,13 @@ func TestNativePrivateFiles(t *testing.T) {
 	if _, err := ReadProfile(alias); err == nil {
 		t.Fatal("symlinked private file accepted")
 	}
-	if err := writePrivate(path, append(data, []byte(" {}")...)); err != nil {
+	if err := WritePrivateFile(path, append(data, []byte(" {}")...)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ReadProfile(path); err == nil {
 		t.Fatal("trailing profile JSON accepted")
 	}
-	if err := writePrivate(filepath.Join(dir, "state.json"), []byte(`{}`)); err != nil {
+	if err := WritePrivateFile(filepath.Join(dir, "state.json"), []byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(dir, "private.key")); err != nil {

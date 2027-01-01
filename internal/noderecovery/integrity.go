@@ -15,7 +15,11 @@ import (
 	"strings"
 )
 
-func Hash(data []byte) string { s := sha256.Sum256(data); return hex.EncodeToString(s[:]) }
+func Hash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 func fileHash(path string, max int64) (string, error) {
 	s, err := os.Lstat(path)
 	if err != nil || !s.Mode().IsRegular() || s.Size() > max {
@@ -33,6 +37,7 @@ func fileHash(path string, max int64) (string, error) {
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
+
 func CertificateHash(data []byte) (string, error) {
 	b, _ := pem.Decode(data)
 	if b == nil || b.Type != "CERTIFICATE" {
@@ -74,15 +79,15 @@ func VerifySnapshotHash(path string, max int64) error {
 	if err != nil {
 		return err
 	}
-	if !s.Mode().IsRegular() || s.Size() <= 32 || s.Size() > max || s.Size()%512 != 32 {
+	if !s.Mode().IsRegular() || s.Size() <= sha256.Size || s.Size() > max || s.Size()%512 != sha256.Size {
 		return errors.New("unsupported or truncated etcd snapshot")
 	}
 	hash := sha256.New()
-	if _, err = io.Copy(hash, io.NewSectionReader(f, 0, s.Size()-32)); err != nil {
+	if _, err = io.Copy(hash, io.NewSectionReader(f, 0, s.Size()-sha256.Size)); err != nil {
 		return err
 	}
-	want := make([]byte, 32)
-	if _, err = f.ReadAt(want, s.Size()-32); err != nil {
+	want := make([]byte, sha256.Size)
+	if _, err = f.ReadAt(want, s.Size()-sha256.Size); err != nil {
 		return err
 	}
 	if subtle.ConstantTimeCompare(hash.Sum(nil), want) != 1 {
@@ -99,8 +104,11 @@ func NormalizeSnapshot(input, output string, max int64) error {
 		return err
 	}
 	var header [4]byte
-	_, _ = f.Read(header[:])
+	_, err = io.ReadFull(f, header[:])
 	_ = f.Close()
+	if err != nil {
+		return err
+	}
 	if !bytes.Equal(header[:], []byte{'P', 'K', 3, 4}) {
 		if err = VerifySnapshotHash(input, max); err != nil {
 			return err
@@ -142,23 +150,12 @@ func NormalizeSnapshot(input, output string, max int64) error {
 		return err
 	}
 	defer r.Close()
-	out, err := os.OpenFile(output, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	n, err := io.Copy(out, io.LimitReader(r, max+1))
-	if err != nil || n > max {
-		return errors.New("snapshot expansion exceeds limit")
-	}
-	if err = out.Sync(); err != nil {
-		return err
-	}
-	if err = out.Close(); err != nil {
+	if err := writeRecoveryFile(output, r, int64(selected.UncompressedSize64)); err != nil {
 		return err
 	}
 	return VerifySnapshotHash(output, max)
 }
+
 func copyRegular(source, target string, max int64) error {
 	info, err := os.Lstat(source)
 	if err != nil {
@@ -172,20 +169,24 @@ func copyRegular(source, target string, max int64) error {
 		return err
 	}
 	defer in.Close()
+	return writeRecoveryFile(target, in, info.Size())
+}
+
+func writeRecoveryFile(target string, src io.Reader, size int64) error {
 	out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-	n, err := io.Copy(out, io.LimitReader(in, max+1))
-	if err != nil {
-		return err
+	n, err := io.Copy(out, io.LimitReader(src, size+1))
+	if err == nil && n != size {
+		err = errors.New("recovery file changed or exceeded its limit")
 	}
-	if n != info.Size() {
-		return errors.New("recovery file changed or exceeded its limit")
+	if err == nil {
+		err = out.Sync()
 	}
-	return out.Sync()
+	return errors.Join(err, out.Close())
 }
+
 func copyTree(source, target string, max int64) error {
 	var total int64
 	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {

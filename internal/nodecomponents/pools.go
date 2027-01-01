@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"strings"
 
@@ -284,9 +285,7 @@ func releaseLostNode(ctx context.Context, k Kubectl, node poolNode, abandonLocal
 		}
 	}
 	annotations := map[string]string{}
-	for key, value := range node.Metadata.Annotations {
-		annotations[key] = value
-	}
+	maps.Copy(annotations, node.Metadata.Annotations)
 	annotations[poolLostAnnotation] = "true"
 	if !node.Spec.Unschedulable {
 		annotations[poolCordonAnnotation] = "true"
@@ -309,9 +308,7 @@ func cordonPoolNode(ctx context.Context, k Kubectl, node poolNode) error {
 		return nil // Already cordoned, by us on an earlier attempt or by the customer.
 	}
 	annotations := map[string]string{}
-	for key, value := range node.Metadata.Annotations {
-		annotations[key] = value
-	}
+	maps.Copy(annotations, node.Metadata.Annotations)
 	annotations[poolCordonAnnotation] = "true"
 	patch, _ := json.Marshal(
 		[]map[string]any{

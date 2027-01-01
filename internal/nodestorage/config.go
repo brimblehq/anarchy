@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -35,12 +36,7 @@ var pinnedImage = regexp.MustCompile(`^[A-Za-z0-9./:_-]+:(?:v?\d+\.\d+\.\d+(?:[-
 var resourceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)
 
 func Supports(name string) bool {
-	for _, supported := range append(append([]string{}, componentNames...), "storage-snapshotter", "storage-snapshot-controller") {
-		if name == supported {
-			return true
-		}
-	}
-	return false
+	return name == "storage-snapshotter" || name == "storage-snapshot-controller" || slices.Contains(componentNames, name)
 }
 
 func validate(plan *nodepb.InstallPlan) (map[string]string, error) {

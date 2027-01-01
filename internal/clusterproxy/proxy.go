@@ -226,7 +226,7 @@ func (t *tunnel) probe(ctx context.Context) error {
 }
 
 func handshakeDone(status string) bool {
-	for _, line := range strings.Split(status, "\n") {
+	for line := range strings.SplitSeq(status, "\n") {
 		if value, ok := strings.CutPrefix(line, "last_handshake_time_sec="); ok {
 			return value != "" && value != "0"
 		}

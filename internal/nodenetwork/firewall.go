@@ -97,7 +97,7 @@ func (m Manager) ensureJump(ctx context.Context, tables string, rule ...string) 
 		}
 		index := 0
 		found := false
-		for _, line := range strings.Split(string(rules), "\n") {
+		for line := range strings.SplitSeq(string(rules), "\n") {
 			line = strings.TrimSpace(line)
 			if strings.HasPrefix(line, "-A INPUT ") {
 				index++

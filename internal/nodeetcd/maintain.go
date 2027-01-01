@@ -71,11 +71,12 @@ func (m Maintainer) Run(ctx context.Context) error {
 		task, err := m.Agent.GetEtcdMaintenanceTask(callCtx, &nodepb.GetEtcdMaintenanceTaskRequest{})
 		cancel()
 		wait := poll
-		if err == nil && task.GetTaskId() != "" {
+		switch {
+		case err == nil && task.GetTaskId() != "":
 			m.report(ctx, m.Do(ctx, task))
-		} else if status.Code(err) == codes.Unimplemented {
+		case status.Code(err) == codes.Unimplemented:
 			wait = unsupportedPoll
-		} else if err != nil && ctx.Err() == nil {
+		case err != nil && ctx.Err() == nil:
 			m.logf("etcd maintenance poll failed: %v", err)
 		}
 		select {

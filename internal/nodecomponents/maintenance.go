@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -95,9 +96,7 @@ func cordonMaintenance(ctx context.Context, k Kubectl, node poolNode) error {
 		return nil // already cordoned: by us on an earlier attempt (annotated) or by the customer (left alone)
 	}
 	annotations := map[string]string{}
-	for key, value := range node.Metadata.Annotations {
-		annotations[key] = value
-	}
+	maps.Copy(annotations, node.Metadata.Annotations)
 	annotations[maintenanceCordonAnnotation] = "true"
 	patch, _ := json.Marshal(
 		[]map[string]any{

@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,8 +34,8 @@ it again any time to update them. The rest of each file is left alone.
 Supported: ` + strings.Join(agents.ProjectIDs(), ", ") + `. For other agents, use "brimble mcp".`,
 		Example: `  brimble init
   brimble init claude-code cursor`,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error { return runInit(args) })
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runInit(args)
 		},
 	}
 }

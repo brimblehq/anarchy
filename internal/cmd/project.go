@@ -60,49 +60,48 @@ func newProjectListCmd() *cobra.Command {
 		Aliases: []string{"ls"},
 		Short:   "List projects",
 		Args:    cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				environmentID := ""
-				if environment != "" {
-					env, err := pickEnvironment(ctx, environment)
-					if err != nil {
-						return err
-					}
-					environmentID = env.ID
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			environmentID := ""
+			if environment != "" {
+				env, err := pickEnvironment(ctx, environment)
+				if err != nil {
+					return err
 				}
-				fetch := func(ctx context.Context) error {
-					var list client.ProjectList
-					var err error
-					load := func() error {
-						list, err = coreClient.ListProjects(ctx, client.ListProjectsOpts{
-							TeamID:        cfg.TeamID,
-							EnvironmentID: environmentID,
-							ServiceType:   serviceType,
-							Status:        strings.ToUpper(status),
-							Sort:          sort,
-							Page:          page,
-							Limit:         limit,
-						})
-						return err
-					}
-					if watch {
-						err = load()
-					} else {
-						err = ui.WithSpinner("Loading projects…", load)
-					}
-					if err != nil {
-						return err
-					}
-					if jsonOutput() {
-						return printResult(list)
-					}
-					return printProjectList(list)
+				environmentID = env.ID
+			}
+			fetch := func(ctx context.Context) error {
+				var list client.ProjectList
+				var err error
+				load := func() error {
+					list, err = coreClient.ListProjects(ctx, client.ListProjectsOpts{
+						TeamID:        cfg.TeamID,
+						EnvironmentID: environmentID,
+						ServiceType:   serviceType,
+						Status:        strings.ToUpper(status),
+						Sort:          sort,
+						Page:          page,
+						Limit:         limit,
+					})
+					return err
 				}
 				if watch {
-					return runWatch(ctx, interval, fetch)
+					err = load()
+				} else {
+					err = ui.WithSpinner("Loading projects…", load)
 				}
-				return fetch(ctx)
-			})
+				if err != nil {
+					return err
+				}
+				if jsonOutput() {
+					return printResult(list)
+				}
+				return printProjectList(list)
+			}
+			if watch {
+				return runWatch(ctx, interval, fetch)
+			}
+			return fetch(ctx)
 		},
 	}
 
@@ -125,37 +124,36 @@ func newProjectGetCmd() *cobra.Command {
 		Aliases: []string{"view", "show"},
 		Short:   "Show a project's details",
 		Args:    cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			fetch := func(ctx context.Context) error {
+				var project client.Project
+				var err error
+				load := func() error {
+					project, err = coreClient.GetProject(ctx, ref.ID, cfg.TeamID)
+					return err
+				}
+				if watch {
+					err = load()
+				} else {
+					err = ui.WithSpinner("Loading "+ref.Display()+"…", load)
+				}
 				if err != nil {
 					return err
 				}
-				fetch := func(ctx context.Context) error {
-					var project client.Project
-					var err error
-					load := func() error {
-						project, err = coreClient.GetProject(ctx, ref.ID, cfg.TeamID)
-						return err
-					}
-					if watch {
-						err = load()
-					} else {
-						err = ui.WithSpinner("Loading "+ref.Display()+"…", load)
-					}
-					if err != nil {
-						return err
-					}
-					if jsonOutput() {
-						return printResult(project)
-					}
-					return printProjectView(project)
+				if jsonOutput() {
+					return printResult(project)
 				}
-				if watch {
-					return runWatch(ctx, interval, fetch)
-				}
-				return fetch(ctx)
-			})
+				return printProjectView(project)
+			}
+			if watch {
+				return runWatch(ctx, interval, fetch)
+			}
+			return fetch(ctx)
 		},
 	}
 
@@ -183,17 +181,16 @@ one from an existing project with "brimble config pull".`,
   brimble project create --image nginx:1.27 --name edge
   brimble project create --dir ./dist --name docs-site`,
 		Args: cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				var draft *createDraft
-				if f.given() {
-					var err error
-					if draft, err = draftFromFlags(ctx, f); err != nil {
-						return err
-					}
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			var draft *createDraft
+			if f.given() {
+				var err error
+				if draft, err = draftFromFlags(ctx, f); err != nil {
+					return err
 				}
-				return runCreate(ctx, draft, createOptions{detach: detach, noLogs: noLogs})
-			})
+			}
+			return runCreate(ctx, draft, createOptions{detach: detach, noLogs: noLogs})
 		},
 	}
 
@@ -222,18 +219,17 @@ func newProjectRedeployCmd() *cobra.Command {
 To change build or runtime settings, edit brimble.toml in your repository
 and push; preview a change first with "brimble config plan".`,
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				logID, err := redeploy(ctx, ref, nil, false)
-				if err != nil {
-					return err
-				}
-				return afterDeployStarted(ctx, ref, logID, detach, !noLogs)
-			})
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			logID, err := redeploy(ctx, ref, nil, false)
+			if err != nil {
+				return err
+			}
+			return afterDeployStarted(ctx, ref, logID, detach, !noLogs)
 		},
 	}
 
@@ -248,22 +244,21 @@ func newProjectRestartCmd() *cobra.Command {
 		Use:   "restart [project]",
 		Short: "Restart the running deployment without rebuilding",
 		Args:  cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				body, err := json.Marshal(client.RedeployRequest{StartOnly: true})
-				if err != nil {
-					return err
-				}
-				logID, err := redeploy(ctx, ref, body, true)
-				if err != nil {
-					return err
-				}
-				return afterDeployStarted(ctx, ref, logID, detach, false)
-			})
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			body, err := json.Marshal(client.RedeployRequest{StartOnly: true})
+			if err != nil {
+				return err
+			}
+			logID, err := redeploy(ctx, ref, body, true)
+			if err != nil {
+				return err
+			}
+			return afterDeployStarted(ctx, ref, logID, detach, false)
 		},
 	}
 	cmd.Flags().BoolVarP(&detach, "detach", "d", false, "Don't wait for the restart to finish")
@@ -276,41 +271,40 @@ func newProjectCancelCmd() *cobra.Command {
 		Use:   "cancel [project] [deploymentId]",
 		Short: "Cancel an in-progress deployment",
 		Args:  cobra.RangeArgs(0, 2),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			logID := argOr(args, 1)
+			if logID != "" {
+				d, err := findDeployment(ctx, ref, logID)
 				if err != nil {
 					return err
 				}
-				logID := argOr(args, 1)
-				if logID != "" {
-					d, err := findDeployment(ctx, ref, logID)
-					if err != nil {
-						return err
-					}
-					logID = d.ID
-				} else {
-					d, err := pickDeployment(ctx, ref, "Cancel which deployment?", func(d client.DeployLog) bool {
-						return !deployFinished(d.Status)
-					})
-					if err != nil {
-						return fmt.Errorf("%s has no deployment in progress", ref.Display())
-					}
-					logID = d.ID
-				}
-				ok, err := confirmOrAbort(yes, fmt.Sprintf("Cancel deployment %s of %s?", shortID(logID), ref.Display()), false)
-				if err != nil || !ok {
-					return err
-				}
-				err = ui.WithSpinner("Cancelling deployment…", func() error {
-					return coreClient.CancelDeploy(ctx, ref.ID, logID, cfg.TeamID)
+				logID = d.ID
+			} else {
+				d, err := pickDeployment(ctx, ref, "Cancel which deployment?", func(d client.DeployLog) bool {
+					return !deployFinished(d.Status)
 				})
 				if err != nil {
-					return err
+					return fmt.Errorf("%s has no deployment in progress", ref.Display())
 				}
-				ui.Success("Cancelled deployment %s of %s", shortID(logID), ref.Display())
-				return nil
+				logID = d.ID
+			}
+			ok, err := confirmOrAbort(yes, fmt.Sprintf("Cancel deployment %s of %s?", shortID(logID), ref.Display()), false)
+			if err != nil || !ok {
+				return err
+			}
+			err = ui.WithSpinner("Cancelling deployment…", func() error {
+				return coreClient.CancelDeploy(ctx, ref.ID, logID, cfg.TeamID)
 			})
+			if err != nil {
+				return err
+			}
+			ui.Success("Cancelled deployment %s of %s", shortID(logID), ref.Display())
+			return nil
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip confirmation")
@@ -327,39 +321,38 @@ func newProjectStartStopCmd(action string) *cobra.Command {
 		Use:   action + " [project]",
 		Short: short,
 		Args:  cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
-				if err != nil {
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			if action == "stop" {
+				ok, err := confirmOrAbort(yes, fmt.Sprintf("Stop %s? It will stop serving traffic.", ref.Display()), true)
+				if err != nil || !ok {
 					return err
 				}
-				if action == "stop" {
-					ok, err := confirmOrAbort(yes, fmt.Sprintf("Stop %s? It will stop serving traffic.", ref.Display()), true)
-					if err != nil || !ok {
-						return err
-					}
+			}
+			var data json.RawMessage
+			verb := map[string]string{"start": "Starting", "stop": "Stopping"}[action]
+			err = ui.WithSpinner(verb+" "+ref.Display()+"…", func() error {
+				var err error
+				if action == "start" {
+					data, err = coreClient.StartProject(ctx, ref.ID, cfg.TeamID)
+				} else {
+					data, err = coreClient.StopProject(ctx, ref.ID, cfg.TeamID)
 				}
-				var data json.RawMessage
-				verb := map[string]string{"start": "Starting", "stop": "Stopping"}[action]
-				err = ui.WithSpinner(verb+" "+ref.Display()+"…", func() error {
-					var err error
-					if action == "start" {
-						data, err = coreClient.StartProject(ctx, ref.ID, cfg.TeamID)
-					} else {
-						data, err = coreClient.StopProject(ctx, ref.ID, cfg.TeamID)
-					}
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(data)
-				}
-				done := map[string]string{"start": "Started", "stop": "Stopped"}[action]
-				ui.Success("%s %s", done, ref.Display())
-				return nil
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(data)
+			}
+			done := map[string]string{"start": "Started", "stop": "Stopped"}[action]
+			ui.Success("%s %s", done, ref.Display())
+			return nil
 		},
 	}
 	if action == "stop" {
@@ -380,67 +373,66 @@ func newProjectToggleCmd(setting, short, long string) *cobra.Command {
 		Long:      short + ".\n\n" + long,
 		Args:      cobra.RangeArgs(1, 2),
 		ValidArgs: []string{"on", "off"},
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				state := args[len(args)-1]
-				projectArg := ""
-				if len(args) == 2 {
-					projectArg = args[0]
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			state := args[len(args)-1]
+			projectArg := ""
+			if len(args) == 2 {
+				projectArg = args[0]
+			}
+			var enabled bool
+			switch strings.ToLower(state) {
+			case "on", "true", "enable":
+				enabled = true
+			case "off", "false", "disable":
+			default:
+				return fmt.Errorf("expected on or off, got %q", state)
+			}
+			ref, err := pickProject(ctx, projectArg)
+			if err != nil {
+				return err
+			}
+
+			if sessionHours < 0 || sessionHours > maxPasswordSessionHours {
+				return fmt.Errorf("--session-hours must be from 1 to %d", maxPasswordSessionHours)
+			}
+			if sessionHours > 0 && !enabled {
+				return fmt.Errorf("--session-hours only applies when turning password protection on")
+			}
+
+			if setting == "password" && enabled && password == "" && sessionHours == 0 {
+				if !ui.IsInteractive() {
+					return fmt.Errorf("--password is required to turn password protection on")
 				}
-				var enabled bool
-				switch strings.ToLower(state) {
-				case "on", "true", "enable":
-					enabled = true
-				case "off", "false", "disable":
-				default:
-					return fmt.Errorf("expected on or off, got %q", state)
-				}
-				ref, err := pickProject(ctx, projectArg)
-				if err != nil {
+				if password, err = ui.Password("Password visitors must enter", ""); err != nil {
 					return err
 				}
+				if password == "" {
+					return fmt.Errorf("password cannot be empty")
+				}
+			}
 
-				if sessionHours < 0 || sessionHours > maxPasswordSessionHours {
-					return fmt.Errorf("--session-hours must be from 1 to %d", maxPasswordSessionHours)
-				}
-				if sessionHours > 0 && !enabled {
-					return fmt.Errorf("--session-hours only applies when turning password protection on")
-				}
-
-				if setting == "password" && enabled && password == "" && sessionHours == 0 {
-					if !ui.IsInteractive() {
-						return fmt.Errorf("--password is required to turn password protection on")
-					}
-					if password, err = ui.Password("Password visitors must enter", ""); err != nil {
-						return err
-					}
-					if password == "" {
-						return fmt.Errorf("password cannot be empty")
-					}
-				}
-
-				err = ui.WithSpinner("Updating "+ref.Display()+"…", func() error {
-					switch setting {
-					case "maintenance":
-						return coreClient.SetMaintenance(ctx, ref.ID, enabled, cfg.TeamID)
-					case "password":
-						return coreClient.SetPasswordProtection(ctx, ref.ID, enabled, password, sessionHours, cfg.TeamID)
-					case "previews":
-						return coreClient.SetPreviewDeployments(ctx, ref.ID, enabled, cfg.TeamID)
-					}
-					return nil
-				})
-				if err != nil {
-					return err
-				}
-				label := map[string]string{"maintenance": "Maintenance mode", "password": "Password protection", "previews": "Preview deployments"}[setting]
-				if enabled {
-					ui.Success("%s is on for %s", label, ref.Display())
-				} else {
-					ui.Success("%s is off for %s", label, ref.Display())
+			err = ui.WithSpinner("Updating "+ref.Display()+"…", func() error {
+				switch setting {
+				case "maintenance":
+					return coreClient.SetMaintenance(ctx, ref.ID, enabled, cfg.TeamID)
+				case "password":
+					return coreClient.SetPasswordProtection(ctx, ref.ID, enabled, password, sessionHours, cfg.TeamID)
+				case "previews":
+					return coreClient.SetPreviewDeployments(ctx, ref.ID, enabled, cfg.TeamID)
 				}
 				return nil
 			})
+			if err != nil {
+				return err
+			}
+			label := map[string]string{"maintenance": "Maintenance mode", "password": "Password protection", "previews": "Preview deployments"}[setting]
+			if enabled {
+				ui.Success("%s is on for %s", label, ref.Display())
+			} else {
+				ui.Success("%s is off for %s", label, ref.Display())
+			}
+			return nil
 		},
 	}
 	if setting == "password" {
@@ -458,32 +450,31 @@ func newProjectTransferCmd() *cobra.Command {
 		Short:   "Move a project to another team",
 		Example: "  brimble project transfer my-api --to acme",
 		Args:    cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				team, err := pickTeam(ctx, toTeam)
-				if err != nil {
-					return err
-				}
-				ok, err := confirmOrAbort(yes, fmt.Sprintf("Transfer %s to %s?", ref.Display(), team.Name), true)
-				if err != nil || !ok {
-					return err
-				}
-				err = ui.WithSpinner("Transferring…", func() error {
-					return coreClient.TransferProject(ctx, ref.ID, team.ID, cfg.TeamID)
-				})
-				if err != nil {
-					return err
-				}
-				ui.Success("Transferred %s to %s", ref.Display(), team.Name)
-				if linked != nil && linked.ProjectID == ref.ID {
-					ui.Hint("Run `brimble link %s --team %s` to update this directory's link", ref.Name, team.Slug)
-				}
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			team, err := pickTeam(ctx, toTeam)
+			if err != nil {
+				return err
+			}
+			ok, err := confirmOrAbort(yes, fmt.Sprintf("Transfer %s to %s?", ref.Display(), team.Name), true)
+			if err != nil || !ok {
+				return err
+			}
+			err = ui.WithSpinner("Transferring…", func() error {
+				return coreClient.TransferProject(ctx, ref.ID, team.ID, cfg.TeamID)
 			})
+			if err != nil {
+				return err
+			}
+			ui.Success("Transferred %s to %s", ref.Display(), team.Name)
+			if linked != nil && linked.ProjectID == ref.ID {
+				ui.Hint("Run `brimble link %s --team %s` to update this directory's link", ref.Name, team.Slug)
+			}
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&toTeam, "to", "", "Destination team (ID, name or slug)")
@@ -499,37 +490,36 @@ func newProjectDeleteCmd() *cobra.Command {
 		Aliases: []string{"rm"},
 		Short:   "Delete a project",
 		Args:    cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			if !yes {
+				if !ui.IsInteractive() {
+					return fmt.Errorf("refusing to delete without --yes in a non-interactive shell")
+				}
+				typed, err := ui.Text(fmt.Sprintf("This permanently deletes %s. Type the project name to confirm", ref.Display()), ref.Name, "")
 				if err != nil {
 					return err
 				}
-				if !yes {
-					if !ui.IsInteractive() {
-						return fmt.Errorf("refusing to delete without --yes in a non-interactive shell")
-					}
-					typed, err := ui.Text(fmt.Sprintf("This permanently deletes %s. Type the project name to confirm", ref.Display()), ref.Name, "")
-					if err != nil {
-						return err
-					}
-					if typed != ref.Name {
-						ui.Muted("Name did not match — aborted")
-						return nil
-					}
+				if typed != ref.Name {
+					ui.Muted("Name did not match — aborted")
+					return nil
 				}
-				err = ui.WithSpinner("Deleting "+ref.Display()+"…", func() error {
-					return coreClient.DeleteProject(ctx, ref.ID, deleteVolume, cfg.TeamID)
-				})
-				if err != nil {
-					return err
-				}
-				ui.Success("Deleted %s", ref.Display())
-				if linked != nil && linked.ProjectID == ref.ID {
-					ui.Hint("This directory is still linked to it — run `brimble unlink`")
-				}
-				return nil
+			}
+			err = ui.WithSpinner("Deleting "+ref.Display()+"…", func() error {
+				return coreClient.DeleteProject(ctx, ref.ID, deleteVolume, cfg.TeamID)
 			})
+			if err != nil {
+				return err
+			}
+			ui.Success("Deleted %s", ref.Display())
+			if linked != nil && linked.ProjectID == ref.ID {
+				ui.Hint("This directory is still linked to it — run `brimble unlink`")
+			}
+			return nil
 		},
 	}
 
@@ -552,40 +542,39 @@ scripts pass --repo. To link this directory to a project instead, use
 		Example: `  brimble project connect-repo
   brimble project connect-repo my-api --repo acme/api --branch main`,
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			var req client.LinkRepoRequest
+			if repo != "" {
+				source := strings.ToLower(git)
+				found, installationID, err := findRepo(ctx, source, repo)
 				if err != nil {
 					return err
 				}
-				var req client.LinkRepoRequest
-				if repo != "" {
-					source := strings.ToLower(git)
-					found, installationID, err := findRepo(ctx, source, repo)
-					if err != nil {
-						return err
-					}
-					req = client.LinkRepoRequest{Type: "repo", Repo: client.LinkRepoSpec{
-						Name: found.FullName, Branch: cmp.Or(branch, found.Branch, "main"),
-						Git: strings.ToUpper(source), InstallationID: installationID,
-					}}
-				} else if req, err = repoLinkQuestionnaire(ctx); err != nil {
-					return err
-				}
-				body, err := json.Marshal(req)
-				if err != nil {
-					return err
-				}
-				err = ui.WithSpinner("Connecting repository…", func() error {
-					return coreClient.LinkProject(ctx, ref.ID, body, cfg.TeamID)
-				})
-				if err != nil {
-					return err
-				}
-				ui.Success("Connected %s to %s", req.Repo.Name, ref.Display())
-				ui.Hint("Deploy it with `brimble deploy %s`", ref.Name)
-				return nil
+				req = client.LinkRepoRequest{Type: "repo", Repo: client.LinkRepoSpec{
+					Name: found.FullName, Branch: cmp.Or(branch, found.Branch, "main"),
+					Git: strings.ToUpper(source), InstallationID: installationID,
+				}}
+			} else if req, err = repoLinkQuestionnaire(ctx); err != nil {
+				return err
+			}
+			body, err := json.Marshal(req)
+			if err != nil {
+				return err
+			}
+			err = ui.WithSpinner("Connecting repository…", func() error {
+				return coreClient.LinkProject(ctx, ref.ID, body, cfg.TeamID)
 			})
+			if err != nil {
+				return err
+			}
+			ui.Success("Connected %s to %s", req.Repo.Name, ref.Display())
+			ui.Hint("Deploy it with `brimble deploy %s`", ref.Name)
+			return nil
 		},
 	}
 
@@ -657,25 +646,24 @@ func newProjectUnlinkCmd() *cobra.Command {
 		Short: "Disconnect the Git repository from a project",
 		Long:  "Disconnect the Git repository from a project. To unlink this directory instead, use \"brimble unlink\".",
 		Args:  cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				ok, err := confirmOrAbort(yes, fmt.Sprintf("Disconnect the repository from %s? Pushes will no longer deploy it.", ref.Display()), true)
-				if err != nil || !ok {
-					return err
-				}
-				err = ui.WithSpinner("Disconnecting…", func() error {
-					return coreClient.UnlinkProject(ctx, ref.ID, cfg.TeamID)
-				})
-				if err != nil {
-					return err
-				}
-				ui.Success("Disconnected the repository from %s", ref.Display())
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			ok, err := confirmOrAbort(yes, fmt.Sprintf("Disconnect the repository from %s? Pushes will no longer deploy it.", ref.Display()), true)
+			if err != nil || !ok {
+				return err
+			}
+			err = ui.WithSpinner("Disconnecting…", func() error {
+				return coreClient.UnlinkProject(ctx, ref.ID, cfg.TeamID)
 			})
+			if err != nil {
+				return err
+			}
+			ui.Success("Disconnected the repository from %s", ref.Display())
+			return nil
 		},
 	}
 
@@ -692,58 +680,57 @@ func newProjectStatsCmd() *cobra.Command {
 		Aliases: []string{"metrics"},
 		Short:   "Show CPU, memory, traffic and latency",
 		Args:    cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			fetch := func(ctx context.Context) error {
+				var stats client.ProjectStats
+				var db *client.DatabaseInsights
+				var err error
+				load := func() error {
+					// Core serves database metrics from a separate endpoint; the
+					// project one reports databases as unsupported.
+					isDB := ref.Project != nil && ref.Project.ServiceType == "database"
+					if !isDB {
+						stats, err = coreClient.ProjectStats(ctx, ref.ID, cfg.TeamID)
+						if err != nil {
+							return err
+						}
+						isDB = !stats.Supported && stats.ServiceType == "database"
+					}
+					if isDB {
+						var in client.DatabaseInsights
+						in, err = coreClient.DatabaseInsights(ctx, ref.ID, cfg.TeamID)
+						db = &in
+					}
+					return err
+				}
+				if watch {
+					err = load()
+				} else {
+					err = ui.WithSpinner("Loading stats…", load)
+				}
 				if err != nil {
 					return err
 				}
-				fetch := func(ctx context.Context) error {
-					var stats client.ProjectStats
-					var db *client.DatabaseInsights
-					var err error
-					load := func() error {
-						// Core serves database metrics from a separate endpoint; the
-						// project one reports databases as unsupported.
-						isDB := ref.Project != nil && ref.Project.ServiceType == "database"
-						if !isDB {
-							stats, err = coreClient.ProjectStats(ctx, ref.ID, cfg.TeamID)
-							if err != nil {
-								return err
-							}
-							isDB = !stats.Supported && stats.ServiceType == "database"
-						}
-						if isDB {
-							var in client.DatabaseInsights
-							in, err = coreClient.DatabaseInsights(ctx, ref.ID, cfg.TeamID)
-							db = &in
-						}
-						return err
-					}
-					if watch {
-						err = load()
-					} else {
-						err = ui.WithSpinner("Loading stats…", load)
-					}
-					if err != nil {
-						return err
-					}
-					if db != nil {
-						if jsonOutput() {
-							return printResult(*db)
-						}
-						return printDatabaseInsights(ref.Display(), *db)
-					}
+				if db != nil {
 					if jsonOutput() {
-						return printResult(stats)
+						return printResult(*db)
 					}
-					return printProjectStats(ref.Display(), stats)
+					return printDatabaseInsights(ref.Display(), *db)
 				}
-				if watch {
-					return runWatch(ctx, interval, fetch)
+				if jsonOutput() {
+					return printResult(stats)
 				}
-				return fetch(ctx)
-			})
+				return printProjectStats(ref.Display(), stats)
+			}
+			if watch {
+				return runWatch(ctx, interval, fetch)
+			}
+			return fetch(ctx)
 		},
 	}
 

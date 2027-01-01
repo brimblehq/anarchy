@@ -418,7 +418,7 @@ func ChartMetadata(data []byte, name, version string) (map[string]string, error)
 			return nil, err
 		}
 		values := map[string]string{}
-		for _, line := range strings.Split(string(metadata), "\n") {
+		for line := range strings.SplitSeq(string(metadata), "\n") {
 			if len(line) > 0 && line[0] != ' ' && line[0] != '\t' {
 				key, value, ok := strings.Cut(line, ":")
 				if ok {

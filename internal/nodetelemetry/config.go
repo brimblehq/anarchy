@@ -5,13 +5,14 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
-	"github.com/brimblehq/anarchy/internal/nodepb"
 	"io"
 	"net/url"
 	"os"
 	"regexp"
 	"runtime"
 	"strings"
+
+	"github.com/brimblehq/anarchy/internal/nodepb"
 )
 
 type Config struct {
@@ -57,7 +58,7 @@ func ReadConfig(path string) (*Config, error) {
 	if err := decoder.Decode(&config); err != nil {
 		return nil, fmt.Errorf("invalid observability configuration: %w", err)
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
+	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
 		return nil, fmt.Errorf("observability configuration must contain one JSON object")
 	}
 	if err := config.Validate(config.ClusterID); err != nil {

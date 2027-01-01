@@ -3,11 +3,12 @@ package nodeinstall
 import (
 	"context"
 	"errors"
-	"github.com/brimblehq/anarchy/internal/nodepb"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/brimblehq/anarchy/internal/nodepb"
 )
 
 func TestReservationTiers(t *testing.T) {
@@ -113,6 +114,25 @@ func TestReservationRestart(t *testing.T) {
 	p.ReservedCpuMillis = 200
 	if i.ApplyReservations(ctx, p) == nil {
 		t.Fatal("accepted a decrease")
+	}
+}
+
+func TestMalformedReservationLeavesConfigUntouched(t *testing.T) {
+	i, p, runner := reservationFixture(t)
+	path := i.Files.Path(ConfigPath)
+	const data = `{"kubelet-arg":["kube-reserved=cpu=200m,memory=oops"],"custom":true}`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := i.ApplyReservations(t.Context(), p); err == nil {
+		t.Fatal("accepted a partial reservation")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != data || runner.restarts != 0 {
+		t.Fatal("changed the config or restarted k3s")
 	}
 }
 

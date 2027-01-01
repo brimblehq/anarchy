@@ -18,12 +18,6 @@ import (
 
 const DefaultDir = "/var/lib/brimble/egress-gateway"
 
-// ReadPrivateFile and WritePrivateFile share the root-owned atomic file
-// contract with the worker runtime; they never expose gateway key material.
-func ReadPrivateFile(path string) ([]byte, error)     { return readPrivate(path) }
-func WritePrivateFile(path string, data []byte) error { return writePrivate(path, data) }
-func CheckPrivatePath(path string) error              { return checkPath(path) }
-
 type limitedBuffer struct {
 	bytes.Buffer
 	limit int
@@ -71,7 +65,7 @@ func (s FileStore) dir() string {
 }
 
 func (s FileStore) Load() (*State, error) {
-	data, err := readPrivate(filepath.Join(s.dir(), "state.json"))
+	data, err := ReadPrivateFile(filepath.Join(s.dir(), "state.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -107,12 +101,12 @@ func (s FileStore) Save(state *State) error {
 	if err != nil {
 		return err
 	}
-	return writePrivate(filepath.Join(s.dir(), "state.json"), data)
+	return WritePrivateFile(filepath.Join(s.dir(), "state.json"), data)
 }
 
 func (s FileStore) Key() (string, string, error) {
 	path := filepath.Join(s.dir(), "private.key")
-	data, err := readPrivate(path)
+	data, err := ReadPrivateFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		if _, stateErr := os.Lstat(filepath.Join(s.dir(), "state.json")); stateErr == nil {
 			return "", "", errors.New("gateway key is missing beside existing policy state; explicit identity recovery required")
@@ -124,7 +118,7 @@ func (s FileStore) Key() (string, string, error) {
 			return "", "", keyErr
 		}
 		data = []byte(base64.StdEncoding.EncodeToString(key.Bytes()))
-		if err := writePrivate(path, data); err != nil {
+		if err := WritePrivateFile(path, data); err != nil {
 			return "", "", err
 		}
 	} else if err != nil {
@@ -143,7 +137,7 @@ func (s FileStore) Key() (string, string, error) {
 
 func ReadProfile(path string) (Profile, error) {
 	var p Profile
-	data, err := readPrivate(path)
+	data, err := ReadPrivateFile(path)
 	if err != nil {
 		return p, err
 	}
@@ -157,7 +151,7 @@ func decode(data []byte, value any) error {
 	if err := decoder.Decode(value); err != nil {
 		return err
 	}
-	if decoder.Decode(new(any)) != io.EOF {
+	if decoder.Decode(new(json.RawMessage)) != io.EOF {
 		return errors.New("gateway JSON contains trailing data")
 	}
 	return nil

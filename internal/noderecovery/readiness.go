@@ -260,13 +260,13 @@ func validateRecoveryObjects(items []recoveryObject, in *pb.RecoveryInput, now t
 			}
 			if provider, absent := in.GetAbsentNodes()[item.Metadata.Name]; absent {
 				if provider != item.Spec.ProviderID {
-					return facts, errors.New("Kubernetes node inventory differs from the approved machine set")
+					return facts, errors.New("the Kubernetes node inventory differs from the approved machine set")
 				}
 				continue
 			}
 			expected, ok := in.GetExpectedNodes()[item.Metadata.Name]
 			if !ok || expected != item.Spec.ProviderID || seen[item.Metadata.Name] {
-				return facts, errors.New("Kubernetes node inventory differs from the approved machine set")
+				return facts, errors.New("the Kubernetes node inventory differs from the approved machine set")
 			}
 			ready := false
 			for _, condition := range item.Status.Conditions {

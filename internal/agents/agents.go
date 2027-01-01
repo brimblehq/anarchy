@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -318,13 +319,8 @@ func (e *serverEntry) usesKey() bool {
 func Find(key string) (Agent, bool) {
 	k := strings.ToLower(strings.TrimSpace(key))
 	for _, a := range All() {
-		if k == a.ID || strings.ToLower(a.Name) == k {
+		if k == a.ID || strings.ToLower(a.Name) == k || slices.Contains(a.Aliases, k) {
 			return a, true
-		}
-		for _, alias := range a.Aliases {
-			if k == alias {
-				return a, true
-			}
 		}
 	}
 	return Agent{}, false

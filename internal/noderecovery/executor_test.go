@@ -4,14 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"filippo.io/age"
-	"github.com/brimblehq/anarchy/internal/nodepb"
-	pb "github.com/brimblehq/anarchy/internal/recoveryagentpb"
-	"google.golang.org/protobuf/proto"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"filippo.io/age"
+	"github.com/brimblehq/anarchy/internal/nodepb"
+	pb "github.com/brimblehq/anarchy/internal/recoveryagentpb"
+	"google.golang.org/protobuf/proto"
 )
 
 type fakeHost struct {
@@ -97,7 +98,7 @@ func setup(t *testing.T) *fixture {
 			Identity:   key,
 			MachineID:  "machine",
 			BootID:     "boot",
-			Now:        func() time.Time { return time.Now() },
+			Now:        time.Now,
 			lock:       func(string) (func(), error) { return func() {}, nil },
 		},
 		h: h,

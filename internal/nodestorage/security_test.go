@@ -3,6 +3,7 @@ package nodestorage
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -67,17 +68,8 @@ func TestNodeCredentialAndRBACSeparation(t *testing.T) {
 
 func permits(resource, verb string) bool {
 	for _, rule := range rules() {
-		found := false
-		for _, name := range rule["resources"].([]string) {
-			found = found || name == resource
-		}
-		if !found {
-			continue
-		}
-		for _, allowed := range rule["verbs"].([]string) {
-			if allowed == verb {
-				return true
-			}
+		if slices.Contains(rule["resources"].([]string), resource) && slices.Contains(rule["verbs"].([]string), verb) {
+			return true
 		}
 	}
 	return false

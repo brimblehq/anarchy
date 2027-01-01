@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -47,52 +46,51 @@ func newProjectCronCmd() *cobra.Command {
 			"  brimble project cron my-worker --skip-if-running=false\n" +
 			"  brimble project cron my-worker --off",
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				projectArg := ""
-				if len(args) == 1 {
-					projectArg = args[0]
-				}
-				ref, err := pickProject(ctx, projectArg)
-				if err != nil {
-					return err
-				}
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			projectArg := ""
+			if len(args) == 1 {
+				projectArg = args[0]
+			}
+			ref, err := pickProject(ctx, projectArg)
+			if err != nil {
+				return err
+			}
 
-				update, changed, err := f.toUpdate(cmd)
-				if err != nil {
-					return err
-				}
-				if !changed {
-					settings, err := coreClient.ProjectCronSettings(ctx, ref.ID, cfg.TeamID)
-					if err != nil {
-						return err
-					}
-					if jsonOutput() {
-						return printResult(settings)
-					}
-					printCronSettings(ref.Display(), settings)
-					return nil
-				}
-
-				var result client.ProjectCronUpdateResult
-				err = ui.WithSpinner("Updating "+ref.Display()+"…", func() error {
-					result, err = coreClient.UpdateProjectCron(ctx, ref.ID, update, cfg.TeamID)
-					return err
-				})
+			update, changed, err := f.toUpdate(cmd)
+			if err != nil {
+				return err
+			}
+			if !changed {
+				settings, err := coreClient.ProjectCronSettings(ctx, ref.ID, cfg.TeamID)
 				if err != nil {
 					return err
 				}
 				if jsonOutput() {
-					return printResult(result)
+					return printResult(settings)
 				}
-				if result.Deployed {
-					ui.Success("Cron settings saved for %s. Redeploy started.", ref.Display())
-				} else {
-					ui.Success("Cron settings saved for %s", ref.Display())
-				}
-				printCronSettings(ref.Display(), result.Settings)
+				printCronSettings(ref.Display(), settings)
 				return nil
+			}
+
+			var result client.ProjectCronUpdateResult
+			err = ui.WithSpinner("Updating "+ref.Display()+"…", func() error {
+				result, err = coreClient.UpdateProjectCron(ctx, ref.ID, update, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(result)
+			}
+			if result.Deployed {
+				ui.Success("Cron settings saved for %s. Redeploy started.", ref.Display())
+			} else {
+				ui.Success("Cron settings saved for %s", ref.Display())
+			}
+			printCronSettings(ref.Display(), result.Settings)
+			return nil
 		},
 	}
 

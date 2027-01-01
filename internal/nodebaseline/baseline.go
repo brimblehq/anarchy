@@ -224,48 +224,72 @@ func (e Engine) readRecord() (Record, error) {
 	}
 	return r, err
 }
-func (e Engine) identity() (string, string, string, error) {
-	b, err := os.ReadFile(e.path("/etc/os-release"))
+
+func (e Engine) identity() (string, string, error) {
+	id, version, err := e.osRelease()
 	if err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
-	release := map[string]string{}
-	for _, line := range strings.Split(string(b), "\n") {
-		parts := strings.SplitN(line, "=", 2)
-		if len(parts) == 2 {
-			release[parts[0]] = strings.Trim(parts[1], "\"")
-		}
-	}
-	if release["ID"] != "ubuntu" || release["VERSION_ID"] != "24.04" {
-		return "", "", "", errors.New("managed nodes require Ubuntu 24.04")
+	if id != "ubuntu" || version != "24.04" {
+		return "", "", errors.New("managed nodes require Ubuntu 24.04")
 	}
 	kernel, err := os.ReadFile(e.path("/proc/sys/kernel/osrelease"))
 	if err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
 	k := strings.TrimSpace(string(kernel))
 	parts := strings.Split(k, ".")
 	if len(parts) < 2 {
-		return "", "", "", errors.New("unknown kernel")
+		return "", "", errors.New("unknown kernel")
 	}
 	minor, err := strconv.Atoi(parts[1])
 	if err != nil || parts[0] != "6" || minor < 8 {
-		return "", "", "", errors.New("managed kernel policy requires Ubuntu vendor kernel 6.8 or newer in the 6.x family")
+		return "", "", errors.New("managed kernel policy requires Ubuntu vendor kernel 6.8 or newer in the 6.x family")
 	}
 	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
-		return "", "", "", errors.New("unsupported architecture")
+		return "", "", errors.New("unsupported architecture")
 	}
-	b, err = os.ReadFile(e.path("/run/cloud-init/instance-data.json"))
+	instance, err := e.instanceID()
+	if err != nil {
+		return "", "", err
+	}
+	return k, instance, nil
+}
+
+func (e Engine) osRelease() (string, string, error) {
+	data, err := os.ReadFile(e.path("/etc/os-release"))
+	if err != nil {
+		return "", "", err
+	}
+	var id, version string
+	for line := range strings.SplitSeq(string(data), "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "ID":
+			id = strings.Trim(value, "\"")
+		case "VERSION_ID":
+			version = strings.Trim(value, "\"")
+		}
+	}
+	return id, version, nil
+}
+
+func (e Engine) instanceID() (string, error) {
+	b, err := os.ReadFile(e.path("/run/cloud-init/instance-data.json"))
 	var data struct {
 		V1 struct {
 			InstanceID string `json:"instance_id"`
 		} `json:"v1"`
 	}
 	if err != nil || json.Unmarshal(b, &data) != nil || data.V1.InstanceID == "" || len(data.V1.InstanceID) > 512 {
-		return "", "", "", errors.New("real cloud-init instance id required; do not fabricate metadata")
+		return "", errors.New("real cloud-init instance id required; do not fabricate metadata")
 	}
-	return "ubuntu-24.04", k, data.V1.InstanceID, nil
+	return data.V1.InstanceID, nil
 }
+
 func Firewall(c Config, ipv6 bool) []byte {
 	lines := []string{
 		"*filter",
@@ -369,7 +393,7 @@ func (e Engine) Verify(ctx context.Context, c Config, boot bool) error {
 	if err := Validate(c); err != nil {
 		return err
 	}
-	_, _, instance, err := e.identity()
+	_, instance, err := e.identity()
 	if err != nil {
 		return err
 	}
@@ -424,7 +448,7 @@ func (e Engine) Apply(ctx context.Context, c Config) error {
 	if err := Validate(c); err != nil {
 		return err
 	}
-	_, kernel, instance, err := e.identity()
+	kernel, instance, err := e.identity()
 	if err != nil {
 		return err
 	}
@@ -463,7 +487,7 @@ func (e Engine) Apply(ctx context.Context, c Config) error {
 	}
 	expectedKey := strings.Fields(c.AdminPublicKey)
 	found := false
-	for _, line := range strings.Split(string(keyData), "\n") {
+	for line := range strings.SplitSeq(string(keyData), "\n") {
 		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
 		}

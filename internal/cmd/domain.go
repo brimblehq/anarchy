@@ -97,41 +97,40 @@ func newDomainListCmd() *cobra.Command {
 		Aliases: []string{"ls"},
 		Short:   "List domains in the workspace",
 		Args:    cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				data, domains, err := loadDomains(ctx)
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(data.Domains)
-				}
-				if len(domains) == 0 {
-					ui.Muted("No domains yet — add one with `brimble domain add example.com`")
-					return nil
-				}
-				rows := make([][]string, 0, len(domains))
-				for _, d := range domains {
-					var status string
-					switch {
-					case !d.Custom:
-						status = ui.Dim("built-in")
-					case d.Active:
-						status = ui.Green("active")
-					default:
-						status = ui.Yellow("pending DNS")
-					}
-					primary := " "
-					if d.Primary {
-						primary = "yes"
-					}
-					rows = append(rows, []string{d.Name, cmp.Or(d.ProjectName, shortID(d.ProjectID)), status, primary})
-				}
-				fmt.Fprintln(os.Stdout)
-				ui.Table([]string{"DOMAIN", "PROJECT", "STATUS", "PRIMARY"}, rows)
-				fmt.Fprintln(os.Stdout)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			data, domains, err := loadDomains(ctx)
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(data.Domains)
+			}
+			if len(domains) == 0 {
+				ui.Muted("No domains yet — add one with `brimble domain add example.com`")
 				return nil
-			})
+			}
+			rows := make([][]string, 0, len(domains))
+			for _, d := range domains {
+				var status string
+				switch {
+				case !d.Custom:
+					status = ui.Dim("built-in")
+				case d.Active:
+					status = ui.Green("active")
+				default:
+					status = ui.Yellow("pending DNS")
+				}
+				primary := " "
+				if d.Primary {
+					primary = "yes"
+				}
+				rows = append(rows, []string{d.Name, cmp.Or(d.ProjectName, shortID(d.ProjectID)), status, primary})
+			}
+			fmt.Fprintln(os.Stdout)
+			ui.Table([]string{"DOMAIN", "PROJECT", "STATUS", "PRIMARY"}, rows)
+			fmt.Fprintln(os.Stdout)
+			return nil
 		},
 	}
 }
@@ -150,33 +149,32 @@ Afterwards, point your DNS at Brimble and check progress with
 		Example: `  brimble domain add app.example.com
   brimble domain add api.example.com --project my-api`,
 		Args: cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				name := normalizeDomain(args[0])
-				projectID, target := "", "your workspace"
-				if !workspaceOnly {
-					ref, err := pickProject(ctx, project)
-					if err != nil {
-						return err
-					}
-					projectID, target = ref.ID, ref.Display()
-				}
-				var data json.RawMessage
-				err := ui.WithSpinner("Adding "+name+"…", func() error {
-					var err error
-					data, err = coreClient.AddDomain(ctx, projectID, name, cfg.TeamID)
-					return err
-				})
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			name := normalizeDomain(args[0])
+			projectID, target := "", "your workspace"
+			if !workspaceOnly {
+				ref, err := pickProject(ctx, project)
 				if err != nil {
 					return err
 				}
-				if jsonOutput() {
-					return printResult(data)
-				}
-				ui.Success("Added %s to %s", name, target)
-				ui.Hint("Point its DNS at Brimble, then run `brimble domain status %s`", name)
-				return nil
+				projectID, target = ref.ID, ref.Display()
+			}
+			var data json.RawMessage
+			err := ui.WithSpinner("Adding "+name+"…", func() error {
+				var err error
+				data, err = coreClient.AddDomain(ctx, projectID, name, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(data)
+			}
+			ui.Success("Added %s to %s", name, target)
+			ui.Hint("Point its DNS at Brimble, then run `brimble domain status %s`", name)
+			return nil
 		},
 	}
 
@@ -194,40 +192,39 @@ func newDomainRemoveCmd() *cobra.Command {
 		Short:   "Remove a domain",
 		Long:    "Remove a domain from its project, or delete it from the workspace when it is not attached to one.",
 		Args:    cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				name := normalizeDomain(args[0])
-				_, domains, err := loadDomains(ctx)
-				if err != nil {
-					return err
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			name := normalizeDomain(args[0])
+			_, domains, err := loadDomains(ctx)
+			if err != nil {
+				return err
+			}
+			var target *domainRef
+			for i := range domains {
+				if domains[i].Name == name {
+					target = &domains[i]
+					break
 				}
-				var target *domainRef
-				for i := range domains {
-					if domains[i].Name == name {
-						target = &domains[i]
-						break
-					}
-				}
-				if target == nil {
-					return fmt.Errorf("domain %q not found%s — see `brimble domain list`", name, teamSuffix())
-				}
-				prompt := fmt.Sprintf("Delete %s from your workspace?", name)
-				if target.ProjectID != "" {
-					prompt = fmt.Sprintf("Remove %s from %s?", name, cmp.Or(target.ProjectName, "its project"))
-				}
-				ok, err := confirmOrAbort(yes, prompt, true)
-				if err != nil || !ok {
-					return err
-				}
-				err = ui.WithSpinner("Removing "+name+"…", func() error {
-					return coreClient.DeleteDomain(ctx, target.ID, target.ProjectID, cfg.TeamID)
-				})
-				if err != nil {
-					return err
-				}
-				ui.Success("Removed %s", name)
-				return nil
+			}
+			if target == nil {
+				return fmt.Errorf("domain %q not found%s — see `brimble domain list`", name, teamSuffix())
+			}
+			prompt := fmt.Sprintf("Delete %s from your workspace?", name)
+			if target.ProjectID != "" {
+				prompt = fmt.Sprintf("Remove %s from %s?", name, cmp.Or(target.ProjectName, "its project"))
+			}
+			ok, err := confirmOrAbort(yes, prompt, true)
+			if err != nil || !ok {
+				return err
+			}
+			err = ui.WithSpinner("Removing "+name+"…", func() error {
+				return coreClient.DeleteDomain(ctx, target.ID, target.ProjectID, cfg.TeamID)
 			})
+			if err != nil {
+				return err
+			}
+			ui.Success("Removed %s", name)
+			return nil
 		},
 	}
 
@@ -241,28 +238,27 @@ func newDomainStatusCmd() *cobra.Command {
 		Short: "Check a domain's DNS setup",
 		Long:  "Check whether a domain's DNS points at Brimble, and show the records to create if it doesn't yet.",
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				name := normalizeDomain(args[0])
-				var data json.RawMessage
-				err := ui.WithSpinner("Checking "+name+"…", func() error {
-					var err error
-					data, err = coreClient.DomainStatus(ctx, name, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(data)
-				}
-				var st domainStatus
-				if err := json.Unmarshal(data, &st); err != nil {
-					return printResult(data)
-				}
-				printDomainStatus(name, st)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			name := normalizeDomain(args[0])
+			var data json.RawMessage
+			err := ui.WithSpinner("Checking "+name+"…", func() error {
+				var err error
+				data, err = coreClient.DomainStatus(ctx, name, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(data)
+			}
+			var st domainStatus
+			if err := json.Unmarshal(data, &st); err != nil {
+				return printResult(data)
+			}
+			printDomainStatus(name, st)
+			return nil
 		},
 	}
 }

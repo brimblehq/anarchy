@@ -20,10 +20,10 @@ func StaticPolicies(dedicated bool) ([]byte, error) {
 	}
 	items := make([]manifest, 0, len(policies)+2)
 	for _, p := range policies {
-		meta := p["metadata"].(map[string]interface{})
+		meta := p["metadata"].(map[string]any)
 		meta["name"] = meta["name"].(string) + StaticSuffix
 		if p["kind"] == "ValidatingAdmissionPolicyBinding" {
-			spec := p["spec"].(map[string]interface{})
+			spec := p["spec"].(map[string]any)
 			spec["policyName"] = spec["policyName"].(string) + StaticSuffix
 		}
 		items = append(items, p)

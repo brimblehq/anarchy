@@ -38,10 +38,10 @@ type Kubectl interface {
 type Worker struct {
 	Agent   Agent
 	Kubectl Kubectl
-	Logf    func(string, ...interface{})
+	Logf    func(string, ...any)
 	Now     func() time.Time
 }
-type manifest map[string]interface{}
+type manifest map[string]any
 
 func Protected(name string) bool {
 	return strings.HasPrefix(name, "brimble-") || strings.HasPrefix(name, "kube-") || name == "brimble"
@@ -93,7 +93,7 @@ func (w Worker) reconcile(ctx context.Context, task *nodepb.ClusterAccessTask) (
 	}
 	// Replace whole specs: SSA alone retains an attacker's unowned matchConditions/paramKind.
 	for _, p := range policies {
-		meta := p["metadata"].(map[string]interface{})
+		meta := p["metadata"].(map[string]any)
 		kind := p["kind"].(string)
 		name := meta["name"].(string)
 		patch, _ := json.Marshal([]manifest{{"op": "replace", "path": "/spec", "value": p["spec"]}})

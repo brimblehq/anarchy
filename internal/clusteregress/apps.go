@@ -122,7 +122,7 @@ func (a *appRuntime) credentials(ctx context.Context) error {
 		return err
 	}
 	if len(bytes.TrimSpace(token)) < 32 {
-		return errors.New("Kubernetes returned an invalid controller credential")
+		return errors.New("invalid controller credential from Kubernetes")
 	}
 	if err = egressnet.WritePrivateFile(StateDir+"/app-controller.token", bytes.TrimSpace(token)); err != nil {
 		return err
@@ -274,7 +274,7 @@ func (a *appRuntime) listen() error {
 	if running {
 		return err
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:9443")
+	listener, err := net.Listen("tcp", ciliumegress.LocalWebhookAddress)
 	if err != nil {
 		return err
 	}
@@ -415,25 +415,10 @@ func (a *appRuntime) Apply(ctx context.Context, c Config) (bool, error) {
 		}
 	}
 	if c.PublishAdmission {
-		registration, err := snapshot.AdmissionConfigurations("unused-loopback", ciliumegress.Namespace, []byte(c.WebhookCA))
+		registration, err := snapshot.LocalAdmissionConfigurations([]byte(c.WebhookCA))
 		if err != nil {
 			return true, err
 		}
-		var list map[string]any
-		if json.Unmarshal(registration, &list) != nil {
-			return true, errors.New("invalid admission registration")
-		}
-		for _, object := range list["items"].([]any) {
-			item := object.(map[string]any)
-			for _, entry := range item["webhooks"].([]any) {
-				webhook := entry.(map[string]any)
-				client := webhook["clientConfig"].(map[string]any)
-				service := client["service"].(map[string]any)
-				client["url"] = "https://127.0.0.1:9443" + service["path"].(string)
-				delete(client, "service")
-			}
-		}
-		registration, _ = json.Marshal(list)
 		if _, err = a.client.Run(ctx, registration, "apply", "--server-side", "--field-manager=brimble-egress", "-f", "-"); err != nil {
 			return true, err
 		}

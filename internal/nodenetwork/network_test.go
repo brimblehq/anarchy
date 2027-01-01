@@ -103,7 +103,7 @@ func (m *machine) Run(_ context.Context, input []byte, name string, args ...stri
 		m.up = slices.Contains(args, "up")
 	case name == "wg" && len(args) > 0 && args[0] == "syncconf":
 		m.peers = nil
-		for _, line := range strings.Split(string(input), "\n") {
+		for line := range strings.SplitSeq(string(input), "\n") {
 			if key, ok := strings.CutPrefix(line, "PublicKey = "); ok {
 				m.peers = append(m.peers, key)
 			}

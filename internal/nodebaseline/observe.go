@@ -16,30 +16,14 @@ func (e Engine) Observe(byo bool) Observation {
 	if byo {
 		o.Status = "BYOUnmanaged"
 	}
-	if b, err := os.ReadFile(e.path("/etc/os-release")); err == nil {
-		var id, v string
-		for _, line := range strings.Split(string(b), "\n") {
-			if strings.HasPrefix(line, "ID=") {
-				id = strings.Trim(strings.TrimPrefix(line, "ID="), "\"")
-			}
-			if strings.HasPrefix(line, "VERSION_ID=") {
-				v = strings.Trim(strings.TrimPrefix(line, "VERSION_ID="), "\"")
-			}
-		}
-		o.OS = id + "-" + v
+	if id, version, err := e.osRelease(); err == nil {
+		o.OS = id + "-" + version
 	}
 	if b, err := os.ReadFile(e.path("/proc/sys/kernel/osrelease")); err == nil {
 		o.Kernel = strings.TrimSpace(string(b))
 	}
-	if b, err := os.ReadFile(e.path("/run/cloud-init/instance-data.json")); err == nil {
-		var data struct {
-			V1 struct {
-				ID string `json:"instance_id"`
-			} `json:"v1"`
-		}
-		if json.Unmarshal(b, &data) == nil && len(data.V1.ID) <= 512 {
-			o.InstanceID = data.V1.ID
-		}
+	if instance, err := e.instanceID(); err == nil {
+		o.InstanceID = instance
 	}
 	_, err := os.Stat(e.path("/run/reboot-required"))
 	if err == nil || os.IsNotExist(err) {
@@ -62,7 +46,7 @@ func (e Engine) Observe(byo bool) Observation {
 	o.Version = r.Version
 	o.PatchPolicy = "BrimbleMaintenanceRequired"
 	o.Status = "Recorded"
-	_, _, instance, err := e.identity()
+	_, instance, err := e.identity()
 	if err != nil || r.InstanceID != instance {
 		o.Status = "Drift"
 		return o
@@ -115,7 +99,7 @@ func (e Engine) Diagnose(ctx context.Context, byo bool) map[string]any {
 	defer cancel()
 	ssh := map[string]string{}
 	if text, err := e.run(ctx, "/usr/sbin/sshd", "-T"); err == nil {
-		for _, line := range strings.Split(text, "\n") {
+		for line := range strings.SplitSeq(text, "\n") {
 			f := strings.Fields(line)
 			if len(f) == 2 {
 				switch f[0] {
@@ -127,7 +111,7 @@ func (e Engine) Diagnose(ctx context.Context, byo bool) map[string]any {
 	}
 	policy := "unknown"
 	if text, err := e.run(ctx, "apt-config", "dump"); err == nil {
-		for _, line := range strings.Split(text, "\n") {
+		for line := range strings.SplitSeq(text, "\n") {
 			if strings.HasPrefix(line, "APT::Periodic::Unattended-Upgrade ") {
 				if strings.Contains(line, "\"0\"") {
 					policy = "disabled"

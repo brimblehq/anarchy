@@ -125,7 +125,7 @@ func waitCiliumPods(ctx context.Context, k nodecomponents.Kubectl, data []byte, 
 			return err
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("Cilium does not run the current egress configuration yet, waiting for %s", waiting)
+			return fmt.Errorf("waiting for %s to apply the current Cilium egress configuration", waiting)
 		}
 		timer := time.NewTimer(ciliumRolloutPoll)
 		select {

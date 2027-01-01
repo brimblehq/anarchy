@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -27,29 +26,28 @@ The link is stored in .brimble/project.json; it holds IDs, not secrets.`,
 		Example: `  brimble link
   brimble link my-api --team acme`,
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				wd, err := os.Getwd()
-				if err != nil {
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			wd, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			if linked != nil && linkRoot == wd && !yes {
+				ok, err := confirmOrAbort(false, fmt.Sprintf("This directory is linked to %s. Link it to another project?", linked.ProjectName), false)
+				if err != nil || !ok {
 					return err
 				}
-				if linked != nil && linkRoot == wd && !yes {
-					ok, err := confirmOrAbort(false, fmt.Sprintf("This directory is linked to %s. Link it to another project?", linked.ProjectName), false)
-					if err != nil || !ok {
-						return err
-					}
-				}
+			}
 
-				// Ignore the existing link while choosing a new project.
-				previous := linked
-				linked = nil
-				ref, err := pickProject(ctx, argOr(args, 0))
-				if err != nil {
-					linked = previous
-					return err
-				}
-				return writeLink(wd, ref)
-			})
+			// Ignore the existing link while choosing a new project.
+			previous := linked
+			linked = nil
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				linked = previous
+				return err
+			}
+			return writeLink(wd, ref)
 		},
 	}
 
@@ -86,45 +84,44 @@ func newStatusCmd() *cobra.Command {
 		Use:   "status [project]",
 		Short: "Show a project's status and recent deployments",
 		Args:  cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				project, err := projectData(ctx, &ref)
-				if err != nil {
-					return err
-				}
-				var logs client.DeployLogList
-				err = ui.WithSpinner("Loading deployments…", func() error {
-					var err error
-					logs, err = coreClient.ListDeployLogs(ctx, ref.ID, url.Values{"limit": {"5"}}, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(statusView{Project: project, Deployments: logs.Logs})
-				}
-				if err := printProjectView(project); err != nil {
-					return err
-				}
-				ui.Muted("Recent deployments")
-				list := deployments(logs)
-				if len(list) == 0 {
-					ui.Muted("  None yet — run `brimble deploy`")
-				} else {
-					rows := make([][]string, 0, len(list))
-					for _, d := range list {
-						rows = append(rows, []string{shortID(d.ID), ui.Status(d.Status), truncate(d.Message, 48), formatAgo(d.CreatedAt)})
-					}
-					ui.Table([]string{"ID", "STATUS", "COMMIT", "CREATED"}, rows)
-				}
-				fmt.Fprintln(os.Stdout)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			project, err := projectData(ctx, &ref)
+			if err != nil {
+				return err
+			}
+			var logs client.DeployLogList
+			err = ui.WithSpinner("Loading deployments…", func() error {
+				var err error
+				logs, err = coreClient.ListDeployLogs(ctx, ref.ID, url.Values{"limit": {"5"}}, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(statusView{Project: project, Deployments: logs.Logs})
+			}
+			if err := printProjectView(project); err != nil {
+				return err
+			}
+			ui.Muted("Recent deployments")
+			list := deployments(logs)
+			if len(list) == 0 {
+				ui.Muted("  None yet — run `brimble deploy`")
+			} else {
+				rows := make([][]string, 0, len(list))
+				for _, d := range list {
+					rows = append(rows, []string{shortID(d.ID), ui.Status(d.Status), truncate(d.Message, 48), formatAgo(d.CreatedAt)})
+				}
+				ui.Table([]string{"ID", "STATUS", "COMMIT", "CREATED"}, rows)
+			}
+			fmt.Fprintln(os.Stdout)
+			return nil
 		},
 	}
 }
@@ -134,27 +131,26 @@ func newOpenCmd() *cobra.Command {
 		Use:   "open [project]",
 		Short: "Open a project's URL in your browser",
 		Args:  cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				project, err := projectData(ctx, &ref)
-				if err != nil {
-					return err
-				}
-				domain := project.Domain
-				if domain == "" {
-					return fmt.Errorf("%s has no public URL yet", ref.Display())
-				}
-				if err := openURL(domain); err != nil {
-					fmt.Fprintln(os.Stdout, domain)
-					return nil
-				}
-				ui.Info("Opened %s", domain)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			project, err := projectData(ctx, &ref)
+			if err != nil {
+				return err
+			}
+			domain := project.Domain
+			if domain == "" {
+				return fmt.Errorf("%s has no public URL yet", ref.Display())
+			}
+			if err := openURL(domain); err != nil {
+				fmt.Fprintln(os.Stdout, domain)
 				return nil
-			})
+			}
+			ui.Info("Opened %s", domain)
+			return nil
 		},
 	}
 }
