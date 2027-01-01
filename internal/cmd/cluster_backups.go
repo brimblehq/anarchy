@@ -20,6 +20,8 @@ const (
 )
 
 type clusterBackupFlags struct {
+	bucket        string
+	selectBucket  bool
 	schedule      string
 	timezone      string
 	endpoint      string
@@ -39,7 +41,7 @@ func newClusterBackupsCmd() *cobra.Command {
 		Long: `Manage a cluster's backup schedule, storage and retention.
 
 Brimble backs up every cluster's settings and secrets (not the data in its
-volumes) and keeps the backups, unless you choose your own S3-compatible bucket.`,
+volumes) and keeps the backups, unless you select a workspace bucket or supply an external S3-compatible bucket.`,
 	}
 	cmd.AddCommand(newClusterBackupsStatusCmd(), newClusterBackupsSetCmd())
 	return cmd
@@ -85,6 +87,10 @@ func newClusterBackupsSetCmd() *cobra.Command {
 five minutes between backups. The first schedule uses UTC unless you set
 --timezone. Later changes keep your timezone.
 
+Use --bucket with a bucket name or ID, or --select-bucket to choose from
+your workspace. Brimble handles the credentials. Use --brimble to return
+to platform-managed storage.
+
 Before switching to your bucket, Brimble writes, reads and deletes a small test file in
 your bucket, so the access key must be allowed to do all three.
 
@@ -92,10 +98,12 @@ Only new backups go to the new place; older ones stay where they are. Brimble
 never deletes finished backups from your bucket: set an expiry rule on it. If your bucket
 stops working, backups fail until it is fixed, and Kubernetes upgrades wait.
 
-The secret key is read from BRIMBLE_BUCKET_SECRET_ACCESS_KEY, or asked for in a
+For external buckets, the secret key is read from BRIMBLE_BUCKET_SECRET_ACCESS_KEY or asked for in a
 terminal. To replace the access keys, run the command again with the new ones.`,
 		Example: `  brimble cluster backups set my-cluster --schedule "0 2 * * *" --timezone Africa/Lagos
   brimble cluster backups set my-cluster --schedule default
+  brimble cluster backups set my-cluster --bucket production-backups
+  brimble cluster backups set my-cluster --select-bucket
   brimble cluster backups set my-cluster --endpoint https://s3.eu-west-1.amazonaws.com \
     --bucket-name my-cluster-backups --region eu-west-1 --access-key-id AKIA…
   brimble cluster backups set my-cluster --brimble
@@ -112,6 +120,9 @@ terminal. To replace the access keys, run the command again with the new ones.`,
 			if cmd.Flags().Changed("timezone") && strings.TrimSpace(flags.timezone) == "" {
 				return errors.New("pass a timezone such as Africa/Lagos to --timezone")
 			}
+			if cmd.Flags().Changed("bucket") && strings.TrimSpace(flags.bucket) == "" {
+				return errors.New("pass a bucket name or ID to --bucket")
+			}
 			request, err := flags.request(cmd.Flags().Changed("retention-days"))
 			if err != nil {
 				return err
@@ -120,12 +131,19 @@ terminal. To replace the access keys, run the command again with the new ones.`,
 			if err != nil {
 				return err
 			}
+			if flags.bucket != "" || flags.selectBucket {
+				request.Destination, err = pickBackupBucket(cmd.Context(), flags.bucket)
+				if err != nil {
+					return err
+				}
+			}
 			if request.Destination != nil {
 				prompt := fmt.Sprintf("Store this cluster's new backups in %s? Older backups stay where they are.", describeDestination(request.Destination.Type, *request.Destination))
 				ok, err := confirmOrAbort(flags.yes, prompt, false)
 				if err != nil || !ok {
 					return err
 				}
+				request.Destination.Name = ""
 			}
 			if err := flags.addSecretKey(request.Destination); err != nil {
 				return err
@@ -155,18 +173,20 @@ terminal. To replace the access keys, run the command again with the new ones.`,
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&flags.bucket, "bucket", "", "Brimble workspace bucket name or ID")
+	cmd.Flags().BoolVar(&flags.selectBucket, "select-bucket", false, "Choose a Brimble workspace bucket interactively")
 	cmd.Flags().StringVar(&flags.schedule, "schedule", "", "Backup cron expression or default to restore the platform interval")
 	cmd.Flags().StringVar(&flags.timezone, "timezone", "", "IANA timezone for the backup schedule, e.g. Africa/Lagos")
 	cmd.Flags().StringVar(&flags.endpoint, "endpoint", "", "S3 endpoint URL of your bucket (https)")
 	cmd.Flags().StringVar(&flags.bucketName, "bucket-name", "", "Your bucket's name")
 	cmd.Flags().StringVar(&flags.region, "region", "", "Your bucket's region")
 	cmd.Flags().StringVar(&flags.accessKeyID, "access-key-id", "", "Access key ID for your bucket")
-	cmd.Flags().BoolVar(&flags.brimble, "brimble", false, "Store backups with Brimble")
+	cmd.Flags().BoolVar(&flags.brimble, "brimble", false, "Restore Brimble-managed backup storage")
 	cmd.Flags().IntVar(&flags.retentionDays, "retention-days", 0, "Days Brimble keeps backups (0 for your plan's default)")
 	cmd.Flags().BoolVarP(&flags.yes, "yes", "y", false, "Skip confirmation")
 	cmd.MarkFlagsRequiredTogether("endpoint", "bucket-name", "access-key-id")
-	cmd.MarkFlagsMutuallyExclusive("endpoint", "brimble")
-	cmd.MarkFlagsMutuallyExclusive("endpoint", "retention-days")
+	cmd.MarkFlagsMutuallyExclusive("endpoint", "brimble", "bucket", "select-bucket")
+	cmd.MarkFlagsMutuallyExclusive("endpoint", "retention-days", "bucket", "select-bucket")
 	cmd.MarkFlagsMutuallyExclusive("region", "brimble")
 	return cmd
 }
@@ -203,7 +223,7 @@ func (f clusterBackupFlags) request(retentionChanged bool) (client.UpdateCluster
 			request.RetentionDays = json.RawMessage(strconv.Itoa(f.retentionDays))
 		}
 	}
-	if request.Destination == nil && request.RetentionDays == nil && request.Schedule == nil && request.Timezone == "" {
+	if f.bucket == "" && !f.selectBucket && request.Destination == nil && request.RetentionDays == nil && request.Schedule == nil && request.Timezone == "" {
 		return request, errors.New("choose a schedule, timezone, destination or retention period")
 	}
 	return request, nil

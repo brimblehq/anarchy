@@ -401,6 +401,13 @@ func pitrDestination(ctx context.Context, settings client.BackupSettings, bucket
 		return nil, fmt.Errorf("your plan doesn't include backing up to your own bucket, which point-in-time recovery needs")
 	}
 
+	return pickBackupBucket(ctx, bucket)
+}
+
+func pickBackupBucket(ctx context.Context, bucket string) (*client.BackupDestination, error) {
+	if bucket == "" && !ui.IsInteractive() {
+		return nil, fmt.Errorf("pass a Brimble bucket name or ID with --bucket")
+	}
 	var buckets []client.StorageBucket
 	err := ui.WithSpinner("Loading buckets…", func() error {
 		var err error
@@ -410,31 +417,40 @@ func pitrDestination(ctx context.Context, settings client.BackupSettings, bucket
 	if err != nil {
 		return nil, err
 	}
-	if bucket != "" {
-		for _, b := range buckets {
-			if b.ID == bucket || b.Name == bucket || b.BucketName == bucket {
-				return &client.BackupDestination{Type: "brimble", BucketID: b.ID, Name: b.Name}, nil
-			}
-		}
-		return nil, fmt.Errorf("bucket %q not found%s", bucket, teamSuffix())
-	}
-	if !ui.IsInteractive() {
-		return nil, fmt.Errorf("point-in-time recovery needs your own bucket — pass --bucket, or --endpoint for an external one")
-	}
-	if len(buckets) == 0 {
-		return nil, fmt.Errorf("point-in-time recovery needs your own bucket — create one in the dashboard, or pass --endpoint for an external one")
-	}
-	opts := make([]ui.Option, 0, len(buckets))
+	var choices []ui.Option
+	var matches []client.StorageBucket
 	for _, b := range buckets {
-		opts = append(opts, ui.Option{Label: b.Name, Value: b.ID})
+		if b.Status != "" && b.Status != "active" {
+			continue
+		}
+		if b.ID == bucket && bucket != "" {
+			return &client.BackupDestination{Type: "brimble", BucketID: b.ID, Name: b.Name}, nil
+		}
+		if bucket != "" && bucket != b.Name && bucket != b.BucketName {
+			continue
+		}
+		matches = append(matches, b)
+		choices = append(choices, ui.Option{Label: b.Name, Value: b.ID})
 	}
-	id, err := ui.Select("Archive to which bucket?", opts)
+	if bucket != "" {
+		if len(matches) == 0 {
+			return nil, fmt.Errorf("active bucket %q not found%s", bucket, teamSuffix())
+		}
+		if len(matches) > 1 {
+			return nil, fmt.Errorf("more than one bucket matches %q, pass a bucket ID", bucket)
+		}
+		return &client.BackupDestination{Type: "brimble", BucketID: matches[0].ID, Name: matches[0].Name}, nil
+	}
+	if len(choices) == 0 {
+		return nil, fmt.Errorf("no active Brimble buckets found%s", teamSuffix())
+	}
+	id, err := ui.Select("Back up to which bucket?", choices)
 	if err != nil {
 		return nil, err
 	}
-	for _, b := range buckets {
-		if b.ID == id {
-			return &client.BackupDestination{Type: "brimble", BucketID: b.ID, Name: b.Name}, nil
+	for _, choice := range choices {
+		if choice.Value == id {
+			return &client.BackupDestination{Type: "brimble", BucketID: id, Name: choice.Label}, nil
 		}
 	}
 	return nil, fmt.Errorf("bucket not found")
