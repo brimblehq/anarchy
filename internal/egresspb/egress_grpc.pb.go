@@ -27,8 +27,6 @@ const (
 // EgressControlClient is the client API for EgressControl service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
-//
-// Core authenticates with its service key.
 type EgressControlClient interface {
 	ListAssignments(ctx context.Context, in *ClusterEgressRequest, opts ...grpc.CallOption) (*EgressAssignments, error)
 	AllocateAssignment(ctx context.Context, in *AllocateEgressRequest, opts ...grpc.CallOption) (*EgressAssignment, error)
@@ -76,8 +74,6 @@ func (c *egressControlClient) ReleaseAssignment(ctx context.Context, in *Release
 // EgressControlServer is the server API for EgressControl service.
 // All implementations must embed UnimplementedEgressControlServer
 // for forward compatibility.
-//
-// Core authenticates with its service key.
 type EgressControlServer interface {
 	ListAssignments(context.Context, *ClusterEgressRequest) (*EgressAssignments, error)
 	AllocateAssignment(context.Context, *AllocateEgressRequest) (*EgressAssignment, error)
@@ -208,8 +204,6 @@ const (
 // EgressNodeClient is the client API for EgressNode service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
-//
-// Resolve node and cluster from the machine credential.
 type EgressNodeClient interface {
 	ReconcileWorker(ctx context.Context, in *EgressWorkerInventory, opts ...grpc.CallOption) (*EgressRuntimeSnapshot, error)
 	ReportWorkerApplied(ctx context.Context, in *EgressWorkerApplied, opts ...grpc.CallOption) (*EgressAppliedResponse, error)
@@ -246,8 +240,6 @@ func (c *egressNodeClient) ReportWorkerApplied(ctx context.Context, in *EgressWo
 // EgressNodeServer is the server API for EgressNode service.
 // All implementations must embed UnimplementedEgressNodeServer
 // for forward compatibility.
-//
-// Resolve node and cluster from the machine credential.
 type EgressNodeServer interface {
 	ReconcileWorker(context.Context, *EgressWorkerInventory) (*EgressRuntimeSnapshot, error)
 	ReportWorkerApplied(context.Context, *EgressWorkerApplied) (*EgressAppliedResponse, error)

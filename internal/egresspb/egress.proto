@@ -2,14 +2,12 @@ syntax = "proto3";
 package clusteregress;
 option go_package = "heracle/internal/grpc/egresspb;egresspb";
 
-// Core authenticates with its service key.
 service EgressControl {
   rpc ListAssignments (ClusterEgressRequest) returns (EgressAssignments) {}
   rpc AllocateAssignment (AllocateEgressRequest) returns (EgressAssignment) {}
   rpc ReleaseAssignment (ReleaseEgressRequest) returns (EgressAssignment) {}
 }
 
-// Resolve node and cluster from the machine credential.
 service EgressNode {
   rpc ReconcileWorker (EgressWorkerInventory) returns (EgressRuntimeSnapshot) {}
   rpc ReportWorkerApplied (EgressWorkerApplied) returns (EgressAppliedResponse) {}
