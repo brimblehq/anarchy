@@ -104,6 +104,7 @@ func RenderChart(chart Chart, config *Config, image *nodepb.Component, agent boo
 		values["extraEnvs"] = []any{secretEnv("BRIMBLE_METRICS_TOKEN", "metrics-token"), secretEnv("BRIMBLE_LOGS_TOKEN", "logs-token")}
 		values["ports"].(map[string]any)["otlp"] = map[string]bool{"enabled": false}
 		values["ports"].(map[string]any)["otlp-http"] = map[string]bool{"enabled": false}
+		values["service"] = map[string]bool{"enabled": false}
 		// Root on purpose: Kubernetes creates the hostPath buffer directory owned by root, and the agent reads pod logs
 		// that only root can read. Everything else is taken away: no capabilities, no escalation, read-only root.
 		values["securityContext"] = map[string]any{

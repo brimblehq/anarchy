@@ -147,7 +147,11 @@
                 "local-path-provisioner",
                 "start",
                 "--config",
-                "/etc/config/config.json"
+                "/etc/config/config.json",
+                "--configmap-name",
+                "brimble-local-path-config",
+                "--service-account-name",
+                "brimble-local-path-provisioner-service-account"
               ],
               "volumeMounts": [
                 {
