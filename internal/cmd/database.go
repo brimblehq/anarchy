@@ -69,26 +69,25 @@ func newDatabaseBackupsCmd() *cobra.Command {
 		Long: `List a database's backups and restores, newest first. Point-in-time
 restores show the time they restored to and the database they created.`,
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickDatabase(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				var h client.BackupHistory
-				err = ui.WithSpinner("Loading backups…", func() error {
-					var err error
-					h, err = coreClient.BackupHistory(ctx, ref.ID, page, limit, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(h)
-				}
-				return printBackupHistory(ref, h, restoredDatabaseNames(ctx, h))
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickDatabase(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			var h client.BackupHistory
+			err = ui.WithSpinner("Loading backups…", func() error {
+				var err error
+				h, err = coreClient.BackupHistory(ctx, ref.ID, page, limit, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(h)
+			}
+			return printBackupHistory(ref, h, restoredDatabaseNames(ctx, h))
 		},
 	}
 	cmd.Flags().IntVar(&page, "page", 1, "Page number")
@@ -212,26 +211,25 @@ func newPITRStatusCmd() *cobra.Command {
 		Use:   "status [database]",
 		Short: "Show whether point-in-time recovery is on, and the restore window",
 		Args:  cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickDatabase(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				s, err := loadPITRStatus(ctx, ref)
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(s)
-				}
-				var settings client.BackupSettings
-				if s.Enabled {
-					settings, _ = coreClient.BackupSettings(ctx, ref.ID, cfg.TeamID)
-				}
-				printPITRStatus(ref, s, settings.Destination)
-				return nil
-			})
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickDatabase(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			s, err := loadPITRStatus(ctx, ref)
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(s)
+			}
+			var settings client.BackupSettings
+			if s.Enabled {
+				settings, _ = coreClient.BackupSettings(ctx, ref.ID, cfg.TeamID)
+			}
+			printPITRStatus(ref, s, settings.Destination)
+			return nil
 		},
 	}
 }
@@ -308,63 +306,62 @@ BRIMBLE_BUCKET_SECRET_ACCESS_KEY, or asked for in a terminal.`,
   brimble db pitr enable my-db --endpoint https://s3.us-east-1.amazonaws.com \
     --bucket-name my-db-pitr --region us-east-1 --access-key-id AKIA…`,
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickDatabase(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				var settings client.BackupSettings
-				err = ui.WithSpinner("Loading backup settings…", func() error {
-					var err error
-					settings, err = coreClient.BackupSettings(ctx, ref.ID, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if !settings.PITRSupported {
-					return fmt.Errorf("%s's database engine doesn't support point-in-time recovery", ref.Display())
-				}
-
-				dest, err := pitrDestination(ctx, settings, bucket, endpoint, bucketName, region, accessKeyID)
-				if err != nil {
-					return err
-				}
-				if settings.PITREnabled && dest == nil {
-					ui.Success("Point-in-time recovery is already on for %s", ref.Display())
-					return nil
-				}
-
-				where := describeDestination(settings.Destination.Type, settings.Destination)
-				if dest != nil {
-					where = describeDestination(dest.Type, *dest)
-				}
-				prompt := fmt.Sprintf("Turn on point-in-time recovery for %s, archiving to %s? Scheduled backups stop while it's on.", ref.Display(), where)
-				ok, err := confirmOrAbort(yes, prompt, false)
-				if err != nil || !ok {
-					return err
-				}
-
-				on := true
-				if dest != nil {
-					dest.Name = "" // display only; Core takes the bucket ID
-				}
-				err = ui.WithSpinner("Turning on point-in-time recovery…", func() error {
-					var err error
-					settings, err = coreClient.UpdateBackupSettings(ctx, ref.ID, client.UpdateBackupSettingsRequest{PITREnabled: &on, Destination: dest}, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(settings)
-				}
-				ui.Success("Point-in-time recovery is on for %s", ref.Display())
-				ui.Hint("Restores are available once the first base backup finishes — check with `brimble db pitr status %s`", ref.Name)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickDatabase(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			var settings client.BackupSettings
+			err = ui.WithSpinner("Loading backup settings…", func() error {
+				var err error
+				settings, err = coreClient.BackupSettings(ctx, ref.ID, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if !settings.PITRSupported {
+				return fmt.Errorf("%s's database engine doesn't support point-in-time recovery", ref.Display())
+			}
+
+			dest, err := pitrDestination(ctx, settings, bucket, endpoint, bucketName, region, accessKeyID)
+			if err != nil {
+				return err
+			}
+			if settings.PITREnabled && dest == nil {
+				ui.Success("Point-in-time recovery is already on for %s", ref.Display())
+				return nil
+			}
+
+			where := describeDestination(settings.Destination.Type, settings.Destination)
+			if dest != nil {
+				where = describeDestination(dest.Type, *dest)
+			}
+			prompt := fmt.Sprintf("Turn on point-in-time recovery for %s, archiving to %s? Scheduled backups stop while it's on.", ref.Display(), where)
+			ok, err := confirmOrAbort(yes, prompt, false)
+			if err != nil || !ok {
+				return err
+			}
+
+			on := true
+			if dest != nil {
+				dest.Name = "" // display only; Core takes the bucket ID
+			}
+			err = ui.WithSpinner("Turning on point-in-time recovery…", func() error {
+				var err error
+				settings, err = coreClient.UpdateBackupSettings(ctx, ref.ID, client.UpdateBackupSettingsRequest{PITREnabled: &on, Destination: dest}, cfg.TeamID)
+				return err
+			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(settings)
+			}
+			ui.Success("Point-in-time recovery is on for %s", ref.Display())
+			ui.Hint("Restores are available once the first base backup finishes — check with `brimble db pitr status %s`", ref.Name)
+			return nil
 		},
 	}
 
@@ -464,33 +461,32 @@ func newPITRDisableCmd() *cobra.Command {
 		Long: `Turn off point-in-time recovery. Scheduled backups resume, and you can no
 longer restore to a point in time. Some databases restart to apply it.`,
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickDatabase(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				prompt := fmt.Sprintf("Turn off point-in-time recovery for %s? You won't be able to restore it to a point in time.", ref.Display())
-				ok, err := confirmOrAbort(yes, prompt, true)
-				if err != nil || !ok {
-					return err
-				}
-				off := false
-				var settings client.BackupSettings
-				err = ui.WithSpinner("Turning off point-in-time recovery…", func() error {
-					var err error
-					settings, err = coreClient.UpdateBackupSettings(ctx, ref.ID, client.UpdateBackupSettingsRequest{PITREnabled: &off}, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(settings)
-				}
-				ui.Success("Point-in-time recovery is off for %s; scheduled backups resume", ref.Display())
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickDatabase(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			prompt := fmt.Sprintf("Turn off point-in-time recovery for %s? You won't be able to restore it to a point in time.", ref.Display())
+			ok, err := confirmOrAbort(yes, prompt, true)
+			if err != nil || !ok {
+				return err
+			}
+			off := false
+			var settings client.BackupSettings
+			err = ui.WithSpinner("Turning off point-in-time recovery…", func() error {
+				var err error
+				settings, err = coreClient.UpdateBackupSettings(ctx, ref.ID, client.UpdateBackupSettingsRequest{PITREnabled: &off}, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(settings)
+			}
+			ui.Success("Point-in-time recovery is off for %s; scheduled backups resume", ref.Display())
+			return nil
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip confirmation")
@@ -514,69 +510,68 @@ ago ("15m", "2h", "1d"). See the restorable range with
 		Example: `  brimble db pitr restore my-db --to 15m
   brimble db pitr restore my-db --to "2026-10-25 06:30" --name my-db-before-migration`,
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickDatabase(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				s, err := loadPITRStatus(ctx, ref)
-				if err != nil {
-					return err
-				}
-				switch {
-				case !s.Supported:
-					return fmt.Errorf("%s's database engine doesn't support point-in-time recovery", ref.Display())
-				case !s.Enabled:
-					return fmt.Errorf("point-in-time recovery is off for %s — turn it on with `brimble db pitr enable %s`", ref.Display(), ref.Name)
-				case s.EarliestRestorableAt == "":
-					return fmt.Errorf("%s has nothing to restore yet — the first base backup hasn't finished", ref.Display())
-				}
-				earliest, _ := parseTime(s.EarliestRestorableAt)
-				latest, _ := parseTime(s.LatestRestorableAt)
-				window := formatInstant(s.EarliestRestorableAt) + " → " + formatInstant(s.LatestRestorableAt)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickDatabase(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			s, err := loadPITRStatus(ctx, ref)
+			if err != nil {
+				return err
+			}
+			switch {
+			case !s.Supported:
+				return fmt.Errorf("%s's database engine doesn't support point-in-time recovery", ref.Display())
+			case !s.Enabled:
+				return fmt.Errorf("point-in-time recovery is off for %s — turn it on with `brimble db pitr enable %s`", ref.Display(), ref.Name)
+			case s.EarliestRestorableAt == "":
+				return fmt.Errorf("%s has nothing to restore yet — the first base backup hasn't finished", ref.Display())
+			}
+			earliest, _ := parseTime(s.EarliestRestorableAt)
+			latest, _ := parseTime(s.LatestRestorableAt)
+			window := formatInstant(s.EarliestRestorableAt) + " → " + formatInstant(s.LatestRestorableAt)
 
-				if to == "" {
-					if !ui.IsInteractive() {
-						return fmt.Errorf("--to is required; you can restore to %s", window)
-					}
-					ui.Info("You can restore to %s", window)
-					if to, err = ui.Text("Restore to (UTC time, or how long ago like 15m)", "2026-10-25 06:30 or 15m", ""); err != nil {
-						return err
-					}
+			if to == "" {
+				if !ui.IsInteractive() {
+					return fmt.Errorf("--to is required; you can restore to %s", window)
 				}
-				target, err := parseRestoreTime(to, time.Now())
-				if err != nil {
+				ui.Info("You can restore to %s", window)
+				if to, err = ui.Text("Restore to (UTC time, or how long ago like 15m)", "2026-10-25 06:30 or 15m", ""); err != nil {
 					return err
 				}
-				if target.Before(earliest) || target.After(latest) {
-					return fmt.Errorf("%s is outside the restorable range %s", formatInstant(target.Format(time.RFC3339)), window)
-				}
+			}
+			target, err := parseRestoreTime(to, time.Now())
+			if err != nil {
+				return err
+			}
+			if target.Before(earliest) || target.After(latest) {
+				return fmt.Errorf("%s is outside the restorable range %s", formatInstant(target.Format(time.RFC3339)), window)
+			}
 
-				into := cmp.Or(name, ref.Name+"-restored")
-				prompt := fmt.Sprintf("Restore %s as it was at %s into a new database %s?", ref.Display(), formatInstant(target.Format(time.RFC3339)), into)
-				ok, err := confirmOrAbort(yes, prompt, false)
-				if err != nil || !ok {
-					return err
-				}
+			into := cmp.Or(name, ref.Name+"-restored")
+			prompt := fmt.Sprintf("Restore %s as it was at %s into a new database %s?", ref.Display(), formatInstant(target.Format(time.RFC3339)), into)
+			ok, err := confirmOrAbort(yes, prompt, false)
+			if err != nil || !ok {
+				return err
+			}
 
-				var result client.PITRRestoreResult
-				err = ui.WithSpinner("Starting the restore…", func() error {
-					var err error
-					result, err = coreClient.RestoreToPointInTime(ctx, ref.ID, target, name, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(result)
-				}
-				ui.Success("Restoring %s to %s into %s", ref.Display(), formatInstant(target.Format(time.RFC3339)), cmp.Or(result.Project.Name, into))
-				printKV("Database ID", result.Project.ID)
-				ui.Hint("Follow it with `brimble db backups %s`; the new database is ready when the restore shows completed", ref.Name)
-				return nil
+			var result client.PITRRestoreResult
+			err = ui.WithSpinner("Starting the restore…", func() error {
+				var err error
+				result, err = coreClient.RestoreToPointInTime(ctx, ref.ID, target, name, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(result)
+			}
+			ui.Success("Restoring %s to %s into %s", ref.Display(), formatInstant(target.Format(time.RFC3339)), cmp.Or(result.Project.Name, into))
+			printKV("Database ID", result.Project.ID)
+			ui.Hint("Follow it with `brimble db backups %s`; the new database is ready when the restore shows completed", ref.Name)
+			return nil
 		},
 	}
 

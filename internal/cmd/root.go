@@ -212,12 +212,6 @@ func jsonOutput() bool {
 	return cfg.Output == "json"
 }
 
-func run(fn func(ctx context.Context) error) {
-	if err := fn(context.Background()); err != nil {
-		exitWithError(err)
-	}
-}
-
 // Execute runs the CLI and returns the process exit code.
 func Execute() int {
 	restoreSignals()

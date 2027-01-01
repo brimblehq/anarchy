@@ -98,23 +98,22 @@ func newCIRunnerListCmd() *cobra.Command {
 		Aliases: []string{"ls"},
 		Short:   "List CI runners",
 		Args:    cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				var list client.CiRunnerList
-				err := ui.WithSpinner("Loading CI runners…", func() error {
-					var err error
-					list, err = coreClient.ListCiRunners(ctx, page, limit, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(list)
-				}
-				printCiRunnerList(list)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			var list client.CiRunnerList
+			err := ui.WithSpinner("Loading CI runners…", func() error {
+				var err error
+				list, err = coreClient.ListCiRunners(ctx, page, limit, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(list)
+			}
+			printCiRunnerList(list)
+			return nil
 		},
 	}
 	cmd.Flags().IntVar(&page, "page", 1, "Page number")
@@ -171,91 +170,90 @@ runners always use long-lived sandboxes.`,
   brimble ci create --provider circleci --resource-class acme/brimble --name circle
   cat token.txt | brimble ci create --provider circleci --resource-class acme/brimble --name circle --token-stdin -y`,
 		Args: cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				chosen, err := pickRunnerProvider(provider, resourceClass)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			chosen, err := pickRunnerProvider(provider, resourceClass)
+			if err != nil {
+				return err
+			}
+			if chosen == providerCircleCI {
+				return createCircleCiRunner(ctx, name, resourceClass, tokenStdin, yes)
+			}
+
+			acct, err := resolveGitAccount(ctx, account)
+			if err != nil {
+				return err
+			}
+
+			if name == "" && ui.IsInteractive() {
+				name, err = ui.Text("Runner name", "runs GitHub Actions jobs", acct.Username+"-runner")
 				if err != nil {
 					return err
 				}
-				if chosen == providerCircleCI {
-					return createCircleCiRunner(ctx, name, resourceClass, tokenStdin, yes)
-				}
+			}
+			name = strings.TrimSpace(name)
+			if name == "" {
+				return fmt.Errorf("--name is required")
+			}
 
-				acct, err := resolveGitAccount(ctx, account)
+			if mode == "" {
+				if ui.IsInteractive() {
+					mode, err = ui.Select("Runner mode", []ui.Option{
+						{Label: "Per-job sandbox — a fresh sandbox runs each job", Value: "per_job"},
+						{Label: "Reuse sandboxes — attach persistent sandboxes as self-hosted runners", Value: "reuse"},
+					})
+					if err != nil {
+						return err
+					}
+				} else {
+					mode = "per_job"
+				}
+			}
+			if mode != "per_job" && mode != "reuse" {
+				return fmt.Errorf("--mode must be per_job or reuse")
+			}
+
+			if mode == "per_job" {
+				region, err = resolveSandboxRegion(ctx, region)
 				if err != nil {
 					return err
 				}
-
-				if name == "" && ui.IsInteractive() {
-					name, err = ui.Text("Runner name", "runs GitHub Actions jobs", acct.Username+"-runner")
+				if size == "" {
+					size, err = pickSandboxSize(ctx, region)
 					if err != nil {
 						return err
 					}
 				}
-				name = strings.TrimSpace(name)
-				if name == "" {
-					return fmt.Errorf("--name is required")
-				}
+			}
 
-				if mode == "" {
-					if ui.IsInteractive() {
-						mode, err = ui.Select("Runner mode", []ui.Option{
-							{Label: "Per-job sandbox — a fresh sandbox runs each job", Value: "per_job"},
-							{Label: "Reuse sandboxes — attach persistent sandboxes as self-hosted runners", Value: "reuse"},
-						})
-						if err != nil {
-							return err
-						}
-					} else {
-						mode = "per_job"
-					}
-				}
-				if mode != "per_job" && mode != "reuse" {
-					return fmt.Errorf("--mode must be per_job or reuse")
-				}
+			prompt := fmt.Sprintf("Create CI runner %q for the %s GitHub organization (%s mode)?", name, acct.Username, runnerMode(mode))
+			ok, err := confirmOrAbort(yes, prompt, false)
+			if err != nil || !ok {
+				return err
+			}
 
-				if mode == "per_job" {
-					region, err = resolveSandboxRegion(ctx, region)
-					if err != nil {
-						return err
-					}
-					if size == "" {
-						size, err = pickSandboxSize(ctx, region)
-						if err != nil {
-							return err
-						}
-					}
-				}
-
-				prompt := fmt.Sprintf("Create CI runner %q for the %s GitHub organization (%s mode)?", name, acct.Username, runnerMode(mode))
-				ok, err := confirmOrAbort(yes, prompt, false)
-				if err != nil || !ok {
-					return err
-				}
-
-				var runner client.CiRunner
-				err = ui.WithSpinner("Creating CI runner…", func() error {
-					var err error
-					runner, err = coreClient.CreateCiRunner(ctx, client.CreateCiRunnerRequest{
-						Name:           name,
-						InstallationID: acct.InstallationID,
-						Mode:           mode,
-						Size:           size,
-						Region:         region,
-						MaxConcurrency: maxConcurrency,
-					}, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(runner)
-				}
-				ui.Success("Created CI runner %s", runner.Name)
-				printCiRunnerDetail(runner)
-				return nil
+			var runner client.CiRunner
+			err = ui.WithSpinner("Creating CI runner…", func() error {
+				var err error
+				runner, err = coreClient.CreateCiRunner(ctx, client.CreateCiRunnerRequest{
+					Name:           name,
+					InstallationID: acct.InstallationID,
+					Mode:           mode,
+					Size:           size,
+					Region:         region,
+					MaxConcurrency: maxConcurrency,
+				}, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(runner)
+			}
+			ui.Success("Created CI runner %s", runner.Name)
+			printCiRunnerDetail(runner)
+			return nil
 		},
 	}
 
@@ -368,18 +366,17 @@ func newCIRunnerGetCmd() *cobra.Command {
 		Short:             "Show a CI runner's details",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeRunnerArg,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				runner, err := pickCiRunner(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(runner)
-				}
-				printCiRunnerDetail(runner)
-				return nil
-			})
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			runner, err := pickCiRunner(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(runner)
+			}
+			printCiRunnerDetail(runner)
+			return nil
 		},
 	}
 }
@@ -399,39 +396,38 @@ For a CircleCI runner, --token-stdin replaces the resource class token and
 restarts the runner in its attached sandboxes.`,
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeRunnerArg,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				runner, err := pickCiRunner(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			runner, err := pickCiRunner(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
 
-				var body client.UpdateCiRunnerRequest
-				if tokenStdin {
-					body.Token, err = readRunnerToken(true)
-				} else {
-					body, err = buildUpdateRequest(ctx, runner, name, mode, size, region, maxConcurrency, enable, disable)
-				}
-				if err != nil {
-					return err
-				}
+			var body client.UpdateCiRunnerRequest
+			if tokenStdin {
+				body.Token, err = readRunnerToken(true)
+			} else {
+				body, err = buildUpdateRequest(ctx, runner, name, mode, size, region, maxConcurrency, enable, disable)
+			}
+			if err != nil {
+				return err
+			}
 
-				var updated client.CiRunner
-				err = ui.WithSpinner("Updating CI runner…", func() error {
-					var err error
-					updated, err = coreClient.UpdateCiRunner(ctx, runner.ID, body, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(updated)
-				}
-				ui.Success("Updated CI runner %s", updated.Name)
-				printCiRunnerDetail(updated)
-				return nil
+			var updated client.CiRunner
+			err = ui.WithSpinner("Updating CI runner…", func() error {
+				var err error
+				updated, err = coreClient.UpdateCiRunner(ctx, runner.ID, body, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(updated)
+			}
+			ui.Success("Updated CI runner %s", updated.Name)
+			printCiRunnerDetail(updated)
+			return nil
 		},
 	}
 
@@ -543,26 +539,25 @@ func newCIRunnerDeleteCmd() *cobra.Command {
 		Short:             "Delete a CI runner",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeRunnerArg,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				runner, err := pickCiRunner(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				prompt := fmt.Sprintf("Delete CI runner %s? Attached sandboxes will be detached.", runner.Name)
-				ok, err := confirmOrAbort(yes, prompt, true)
-				if err != nil || !ok {
-					return err
-				}
-				err = ui.WithSpinner("Deleting CI runner…", func() error {
-					return coreClient.DeleteCiRunner(ctx, runner.ID, cfg.TeamID)
-				})
-				if err != nil {
-					return err
-				}
-				ui.Success("Deleted CI runner %s", runner.Name)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			runner, err := pickCiRunner(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			prompt := fmt.Sprintf("Delete CI runner %s? Attached sandboxes will be detached.", runner.Name)
+			ok, err := confirmOrAbort(yes, prompt, true)
+			if err != nil || !ok {
+				return err
+			}
+			err = ui.WithSpinner("Deleting CI runner…", func() error {
+				return coreClient.DeleteCiRunner(ctx, runner.ID, cfg.TeamID)
 			})
+			if err != nil {
+				return err
+			}
+			ui.Success("Deleted CI runner %s", runner.Name)
+			return nil
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip confirmation")
@@ -576,27 +571,26 @@ func newCIRunnerJobsCmd() *cobra.Command {
 		Short:             "List a CI runner's job history",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeRunnerArg,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				runner, err := pickCiRunner(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				var list client.CiRunnerJobList
-				err = ui.WithSpinner("Loading jobs…", func() error {
-					var err error
-					list, err = coreClient.ListCiRunnerJobs(ctx, runner.ID, page, limit, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(list)
-				}
-				printCiRunnerJobs(runner, list)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			runner, err := pickCiRunner(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			var list client.CiRunnerJobList
+			err = ui.WithSpinner("Loading jobs…", func() error {
+				var err error
+				list, err = coreClient.ListCiRunnerJobs(ctx, runner.ID, page, limit, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(list)
+			}
+			printCiRunnerJobs(runner, list)
+			return nil
 		},
 	}
 	cmd.Flags().IntVar(&page, "page", 1, "Page number")
@@ -642,39 +636,38 @@ func newCIRunnerLogsCmd() *cobra.Command {
 pick a job from the list.`,
 		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeRunnerArg,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				runner, err := pickCiRunner(ctx, args[0])
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			runner, err := pickCiRunner(ctx, args[0])
+			if err != nil {
+				return err
+			}
+
+			jobID := argOr(args, 1)
+			if jobID == "" {
+				jobID, err = pickCiRunnerJob(ctx, runner)
 				if err != nil {
 					return err
 				}
+			}
 
-				jobID := argOr(args, 1)
-				if jobID == "" {
-					jobID, err = pickCiRunnerJob(ctx, runner)
-					if err != nil {
-						return err
-					}
-				}
-
-				var logs client.CiRunnerJobLogs
-				err = ui.WithSpinner("Loading job logs…", func() error {
-					var err error
-					logs, err = coreClient.GetCiRunnerJobLogs(ctx, runner.ID, jobID, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(logs)
-				}
-				fmt.Fprint(os.Stdout, logs.Logs)
-				if logs.Truncated {
-					ui.Muted("  … logs truncated")
-				}
-				return nil
+			var logs client.CiRunnerJobLogs
+			err = ui.WithSpinner("Loading job logs…", func() error {
+				var err error
+				logs, err = coreClient.GetCiRunnerJobLogs(ctx, runner.ID, jobID, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(logs)
+			}
+			fmt.Fprint(os.Stdout, logs.Logs)
+			if logs.Truncated {
+				ui.Muted("  … logs truncated")
+			}
+			return nil
 		},
 	}
 	return cmd
@@ -732,38 +725,37 @@ func newCIRunnerSandboxListCmd() *cobra.Command {
 		Short:             "List a runner's attached sandboxes",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeRunnerArg,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				runner, err := pickCiRunner(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				var sandboxes []client.CiRunnerSandbox
-				err = ui.WithSpinner("Loading sandboxes…", func() error {
-					var err error
-					sandboxes, err = coreClient.ListCiRunnerSandboxes(ctx, runner.ID, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(sandboxes)
-				}
-				ui.Title(runner.Name + " · sandboxes")
-				if len(sandboxes) == 0 {
-					ui.Muted("  No sandboxes attached — attach one with `brimble ci sandbox attach %s`", runner.Name)
-					fmt.Fprintln(os.Stdout)
-					return nil
-				}
-				rows := make([][]string, 0, len(sandboxes))
-				for _, s := range sandboxes {
-					rows = append(rows, []string{shortID(s.ID), s.RunnerName, ciSandboxStatus(s.Status), formatAgo(s.CreatedAt)})
-				}
-				ui.Table([]string{"ID", "RUNNER", "STATUS", "ATTACHED"}, rows)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			runner, err := pickCiRunner(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			var sandboxes []client.CiRunnerSandbox
+			err = ui.WithSpinner("Loading sandboxes…", func() error {
+				var err error
+				sandboxes, err = coreClient.ListCiRunnerSandboxes(ctx, runner.ID, cfg.TeamID)
+				return err
+			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(sandboxes)
+			}
+			ui.Title(runner.Name + " · sandboxes")
+			if len(sandboxes) == 0 {
+				ui.Muted("  No sandboxes attached — attach one with `brimble ci sandbox attach %s`", runner.Name)
 				fmt.Fprintln(os.Stdout)
 				return nil
-			})
+			}
+			rows := make([][]string, 0, len(sandboxes))
+			for _, s := range sandboxes {
+				rows = append(rows, []string{shortID(s.ID), s.RunnerName, ciSandboxStatus(s.Status), formatAgo(s.CreatedAt)})
+			}
+			ui.Table([]string{"ID", "RUNNER", "STATUS", "ATTACHED"}, rows)
+			fmt.Fprintln(os.Stdout)
+			return nil
 		},
 	}
 }
@@ -780,72 +772,71 @@ func newCIRunnerSandboxAttachCmd() *cobra.Command {
 runner. Attach an existing ready sandbox, or create a fresh one.`,
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeRunnerArg,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				runner, err := pickCiRunner(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			runner, err := pickCiRunner(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
 
-				if !createNew && sandboxArg == "" && ui.IsInteractive() {
-					kind, err := ui.Select("Attach", []ui.Option{
-						{Label: "An existing sandbox", Value: "existing"},
-						{Label: "A new sandbox", Value: "new"},
-					})
-					if err != nil {
-						return err
-					}
-					createNew = kind == "new"
-				}
-
-				var body client.AttachCiRunnerSandboxRequest
-				if createNew {
-					region, err = resolveSandboxRegion(ctx, region)
-					if err != nil {
-						return err
-					}
-					if size == "" {
-						size, err = pickSandboxSize(ctx, region)
-						if err != nil {
-							return err
-						}
-					}
-					body.Sandbox = &client.NewCiRunnerSandboxInput{Size: size, Region: region}
-				} else {
-					if sandboxArg == "" && !ui.IsInteractive() {
-						return fmt.Errorf("--sandbox or --new is required in non-interactive mode")
-					}
-					sb, err := pickSandbox(ctx, sandboxArg)
-					if err != nil {
-						return err
-					}
-					body.SandboxID = sb.ID
-				}
-
-				prompt := fmt.Sprintf("Attach a sandbox to CI runner %s?", runner.Name)
-				ok, err := confirmOrAbort(yes, prompt, false)
-				if err != nil || !ok {
-					return err
-				}
-
-				var attached client.CiRunnerSandbox
-				err = ui.WithSpinner("Attaching sandbox…", func() error {
-					var err error
-					attached, err = coreClient.AttachCiRunnerSandbox(ctx, runner.ID, body, cfg.TeamID)
-					if err != nil {
-						return err
-					}
-					return waitForAttach(ctx, runner.ID, attached.SandboxID)
+			if !createNew && sandboxArg == "" && ui.IsInteractive() {
+				kind, err := ui.Select("Attach", []ui.Option{
+					{Label: "An existing sandbox", Value: "existing"},
+					{Label: "A new sandbox", Value: "new"},
 				})
 				if err != nil {
 					return err
 				}
-				if jsonOutput() {
-					return printResult(attached)
+				createNew = kind == "new"
+			}
+
+			var body client.AttachCiRunnerSandboxRequest
+			if createNew {
+				region, err = resolveSandboxRegion(ctx, region)
+				if err != nil {
+					return err
 				}
-				ui.Success("Attached sandbox to CI runner %s", runner.Name)
-				return nil
+				if size == "" {
+					size, err = pickSandboxSize(ctx, region)
+					if err != nil {
+						return err
+					}
+				}
+				body.Sandbox = &client.NewCiRunnerSandboxInput{Size: size, Region: region}
+			} else {
+				if sandboxArg == "" && !ui.IsInteractive() {
+					return fmt.Errorf("--sandbox or --new is required in non-interactive mode")
+				}
+				sb, err := pickSandbox(ctx, sandboxArg)
+				if err != nil {
+					return err
+				}
+				body.SandboxID = sb.ID
+			}
+
+			prompt := fmt.Sprintf("Attach a sandbox to CI runner %s?", runner.Name)
+			ok, err := confirmOrAbort(yes, prompt, false)
+			if err != nil || !ok {
+				return err
+			}
+
+			var attached client.CiRunnerSandbox
+			err = ui.WithSpinner("Attaching sandbox…", func() error {
+				var err error
+				attached, err = coreClient.AttachCiRunnerSandbox(ctx, runner.ID, body, cfg.TeamID)
+				if err != nil {
+					return err
+				}
+				return waitForAttach(ctx, runner.ID, attached.SandboxID)
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(attached)
+			}
+			ui.Success("Attached sandbox to CI runner %s", runner.Name)
+			return nil
 		},
 	}
 
@@ -867,30 +858,29 @@ func newCIRunnerSandboxDetachCmd() *cobra.Command {
 		Short:             "Detach a sandbox from a runner",
 		Args:              cobra.MaximumNArgs(2),
 		ValidArgsFunction: completeRunnerArg,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				runner, err := pickCiRunner(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				sandboxID, err := pickAttachedSandbox(ctx, runner, argOr(args, 1))
-				if err != nil {
-					return err
-				}
-				prompt := fmt.Sprintf("Detach this sandbox from CI runner %s?", runner.Name)
-				ok, err := confirmOrAbort(yes, prompt, true)
-				if err != nil || !ok {
-					return err
-				}
-				err = ui.WithSpinner("Detaching sandbox…", func() error {
-					return coreClient.DetachCiRunnerSandbox(ctx, runner.ID, sandboxID, cfg.TeamID)
-				})
-				if err != nil {
-					return err
-				}
-				ui.Success("Detached sandbox from CI runner %s", runner.Name)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			runner, err := pickCiRunner(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			sandboxID, err := pickAttachedSandbox(ctx, runner, argOr(args, 1))
+			if err != nil {
+				return err
+			}
+			prompt := fmt.Sprintf("Detach this sandbox from CI runner %s?", runner.Name)
+			ok, err := confirmOrAbort(yes, prompt, true)
+			if err != nil || !ok {
+				return err
+			}
+			err = ui.WithSpinner("Detaching sandbox…", func() error {
+				return coreClient.DetachCiRunnerSandbox(ctx, runner.ID, sandboxID, cfg.TeamID)
 			})
+			if err != nil {
+				return err
+			}
+			ui.Success("Detached sandbox from CI runner %s", runner.Name)
+			return nil
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip confirmation")

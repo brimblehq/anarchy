@@ -58,31 +58,30 @@ func newEnvListCmd() *cobra.Command {
 		Aliases: []string{"ls"},
 		Short:   "List environment variables",
 		Args:    cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				scope, err := envScope(environment)
-				if err != nil {
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			scope, err := envScope(environment)
+			if err != nil {
+				return err
+			}
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			envs, err := loadEnvEntries(ctx, ref, scope)
+			if err != nil {
+				return err
+			}
+			if reveal {
+				if err := decryptEntries(ctx, envs); err != nil {
 					return err
 				}
-				ref, err := pickProject(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				envs, err := loadEnvEntries(ctx, ref, scope)
-				if err != nil {
-					return err
-				}
-				if reveal {
-					if err := decryptEntries(ctx, envs); err != nil {
-						return err
-					}
-				}
-				if jsonOutput() {
-					return printResult(envJSON(envs, reveal))
-				}
-				printEnvList(ref.Display(), envs, reveal)
-				return nil
-			})
+			}
+			if jsonOutput() {
+				return printResult(envJSON(envs, reveal))
+			}
+			printEnvList(ref.Display(), envs, reveal)
+			return nil
 		},
 	}
 
@@ -104,77 +103,76 @@ hidden input, which keeps secrets out of your shell history.`,
 		Example: `  brimble env set API_URL=https://api.example.com DEBUG=false
   brimble env set my-api STRIPE_KEY        # prompts for the value
   brimble env set -e preview FEATURE_X=on`,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				scope, err := envScope(environment)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			scope, err := envScope(environment)
+			if err != nil {
+				return err
+			}
+
+			projectArg, pairs := splitProjectAndPairs(args)
+			if name != "" {
+				if cmd.Flags().Changed("value") {
+					pairs = append(pairs, name+"="+value)
+				} else {
+					pairs = append(pairs, name)
+				}
+			}
+
+			var vars []client.EnvVar
+			if file != "" {
+				vars, err = readDotenv(file)
 				if err != nil {
 					return err
 				}
-
-				projectArg, pairs := splitProjectAndPairs(args)
-				if name != "" {
-					if cmd.Flags().Changed("value") {
-						pairs = append(pairs, name+"="+value)
-					} else {
-						pairs = append(pairs, name)
-					}
-				}
-
-				var vars []client.EnvVar
-				if file != "" {
-					vars, err = readDotenv(file)
-					if err != nil {
-						return err
-					}
-				}
-				// Bare KEY arguments get their value from a hidden prompt.
-				var prompt []int
-				for _, p := range pairs {
-					v, hasValue, err := parsePair(p)
-					if err != nil {
-						return err
-					}
-					if !hasValue {
-						prompt = append(prompt, len(vars))
-					}
-					vars = append(vars, v)
-				}
-				if len(vars) == 0 {
-					if !ui.IsInteractive() {
-						return fmt.Errorf("pass KEY=VALUE pairs to set")
-					}
-					key, err := ui.Text("Variable name", "API_URL", "")
-					if err != nil {
-						return err
-					}
-					prompt = append(prompt, 0)
-					vars = append(vars, client.EnvVar{Name: strings.TrimSpace(key)})
-				}
-				for _, v := range vars {
-					if !validEnvName(v.Name) {
-						return fmt.Errorf("%q is not a valid variable name (letters, digits and _; must not start with a digit)", v.Name)
-					}
-				}
-				for _, i := range prompt {
-					if !ui.IsInteractive() {
-						return fmt.Errorf("no value for %s — pass %s=VALUE", vars[i].Name, vars[i].Name)
-					}
-					vars[i].Value, err = ui.Password("Value for "+vars[i].Name, "")
-					if err != nil {
-						return err
-					}
-				}
-
-				ref, err := pickProject(ctx, projectArg)
+			}
+			// Bare KEY arguments get their value from a hidden prompt.
+			var prompt []int
+			for _, p := range pairs {
+				v, hasValue, err := parsePair(p)
 				if err != nil {
 					return err
 				}
-				created, updated, err := upsertEnvVars(ctx, ref, scope, vars)
+				if !hasValue {
+					prompt = append(prompt, len(vars))
+				}
+				vars = append(vars, v)
+			}
+			if len(vars) == 0 {
+				if !ui.IsInteractive() {
+					return fmt.Errorf("pass KEY=VALUE pairs to set")
+				}
+				key, err := ui.Text("Variable name", "API_URL", "")
 				if err != nil {
 					return err
 				}
-				return reportEnvChanges(ref, created, updated)
-			})
+				prompt = append(prompt, 0)
+				vars = append(vars, client.EnvVar{Name: strings.TrimSpace(key)})
+			}
+			for _, v := range vars {
+				if !validEnvName(v.Name) {
+					return fmt.Errorf("%q is not a valid variable name (letters, digits and _; must not start with a digit)", v.Name)
+				}
+			}
+			for _, i := range prompt {
+				if !ui.IsInteractive() {
+					return fmt.Errorf("no value for %s — pass %s=VALUE", vars[i].Name, vars[i].Name)
+				}
+				vars[i].Value, err = ui.Password("Value for "+vars[i].Name, "")
+				if err != nil {
+					return err
+				}
+			}
+
+			ref, err := pickProject(ctx, projectArg)
+			if err != nil {
+				return err
+			}
+			created, updated, err := upsertEnvVars(ctx, ref, scope, vars)
+			if err != nil {
+				return err
+			}
+			return reportEnvChanges(ref, created, updated)
 		},
 	}
 
@@ -199,53 +197,52 @@ In a linked directory, every argument is a variable name. Otherwise the first
 argument is the project. With no names you pick from a list.`,
 		Example: `  brimble env delete OLD_TOKEN
   brimble env delete my-api OLD_TOKEN LEGACY_URL -y`,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				scope, err := envScope(environment)
-				if err != nil {
-					return err
-				}
-				projectArg, names := "", args
-				if linked == nil && len(args) > 0 {
-					projectArg, names = args[0], args[1:]
-				}
-				ref, err := pickProject(ctx, projectArg)
-				if err != nil {
-					return err
-				}
-				envs, err := loadEnvEntries(ctx, ref, scope)
-				if err != nil {
-					return err
-				}
-				envs = ownEntries(envs)
-				if len(envs) == 0 {
-					return fmt.Errorf("%s has no environment variables", ref.Display())
-				}
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			scope, err := envScope(environment)
+			if err != nil {
+				return err
+			}
+			projectArg, names := "", args
+			if linked == nil && len(args) > 0 {
+				projectArg, names = args[0], args[1:]
+			}
+			ref, err := pickProject(ctx, projectArg)
+			if err != nil {
+				return err
+			}
+			envs, err := loadEnvEntries(ctx, ref, scope)
+			if err != nil {
+				return err
+			}
+			envs = ownEntries(envs)
+			if len(envs) == 0 {
+				return fmt.Errorf("%s has no environment variables", ref.Display())
+			}
 
-				targets, err := pickEnvEntries(envs, names)
+			targets, err := pickEnvEntries(envs, names)
+			if err != nil {
+				return err
+			}
+			labels := make([]string, len(targets))
+			for i, t := range targets {
+				labels[i] = t.Name
+			}
+			ok, err := confirmOrAbort(yes, fmt.Sprintf("Delete %s from %s?", strings.Join(labels, ", "), ref.Display()), true)
+			if err != nil || !ok {
+				return err
+			}
+			for _, t := range targets {
+				err = ui.WithSpinner("Deleting "+t.Name+"…", func() error {
+					return coreClient.DeleteEnvVar(ctx, ref.ID, t.ID, cfg.TeamID)
+				})
 				if err != nil {
-					return err
+					return fmt.Errorf("delete %s: %w", t.Name, err)
 				}
-				labels := make([]string, len(targets))
-				for i, t := range targets {
-					labels[i] = t.Name
-				}
-				ok, err := confirmOrAbort(yes, fmt.Sprintf("Delete %s from %s?", strings.Join(labels, ", "), ref.Display()), true)
-				if err != nil || !ok {
-					return err
-				}
-				for _, t := range targets {
-					err = ui.WithSpinner("Deleting "+t.Name+"…", func() error {
-						return coreClient.DeleteEnvVar(ctx, ref.ID, t.ID, cfg.TeamID)
-					})
-					if err != nil {
-						return fmt.Errorf("delete %s: %w", t.Name, err)
-					}
-					ui.Success("Deleted %s", t.Name)
-				}
-				ui.Hint("Run `brimble deploy` to apply the change")
-				return nil
-			})
+				ui.Success("Deleted %s", t.Name)
+			}
+			ui.Hint("Run `brimble deploy` to apply the change")
+			return nil
 		},
 	}
 
@@ -265,49 +262,48 @@ func newEnvPullCmd() *cobra.Command {
   brimble env pull my-api -f .env.production
   brimble env pull -f -        # print to stdout`,
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				scope, err := envScope(environment)
-				if err != nil {
-					return err
-				}
-				ref, err := pickProject(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				envs, err := loadEnvEntries(ctx, ref, scope)
-				if err != nil {
-					return err
-				}
-				if scope == "" {
-					envs = productionEntries(envs)
-				}
-				if err := decryptEntries(ctx, envs); err != nil {
-					return err
-				}
-				vars := make([]client.EnvVar, 0, len(envs))
-				for _, e := range envs {
-					vars = append(vars, client.EnvVar{Name: e.Name, Value: e.Value})
-				}
-				content := formatDotenv(vars)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			scope, err := envScope(environment)
+			if err != nil {
+				return err
+			}
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			envs, err := loadEnvEntries(ctx, ref, scope)
+			if err != nil {
+				return err
+			}
+			if scope == "" {
+				envs = productionEntries(envs)
+			}
+			if err := decryptEntries(ctx, envs); err != nil {
+				return err
+			}
+			vars := make([]client.EnvVar, 0, len(envs))
+			for _, e := range envs {
+				vars = append(vars, client.EnvVar{Name: e.Name, Value: e.Value})
+			}
+			content := formatDotenv(vars)
 
-				if file == "-" {
-					_, err := os.Stdout.WriteString(content)
+			if file == "-" {
+				_, err := os.Stdout.WriteString(content)
+				return err
+			}
+			if _, err := os.Stat(file); err == nil {
+				ok, err := confirmOrAbort(yes, fmt.Sprintf("Overwrite %s?", file), true)
+				if err != nil || !ok {
 					return err
 				}
-				if _, err := os.Stat(file); err == nil {
-					ok, err := confirmOrAbort(yes, fmt.Sprintf("Overwrite %s?", file), true)
-					if err != nil || !ok {
-						return err
-					}
-				}
-				if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
-					return err
-				}
-				ui.Success("Wrote %d variables from %s to %s", len(vars), ref.Display(), file)
-				ui.Hint("Keep %s out of version control", file)
-				return nil
-			})
+			}
+			if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+				return err
+			}
+			ui.Success("Wrote %d variables from %s to %s", len(vars), ref.Display(), file)
+			ui.Hint("Keep %s out of version control", file)
+			return nil
 		},
 	}
 
@@ -327,33 +323,32 @@ func newEnvPushCmd() *cobra.Command {
 		Long:    "Create or update every variable in a .env file. Variables not in the file are left alone.",
 		Example: "  brimble env push -f .env.production",
 		Args:    cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				scope, err := envScope(environment)
-				if err != nil {
-					return err
-				}
-				vars, err := readDotenv(file)
-				if err != nil {
-					return err
-				}
-				if len(vars) == 0 {
-					return fmt.Errorf("%s has no variables", file)
-				}
-				ref, err := pickProject(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				ok, err := confirmOrAbort(yes, fmt.Sprintf("Upload %d variables from %s to %s?", len(vars), file, ref.Display()), false)
-				if err != nil || !ok {
-					return err
-				}
-				created, updated, err := upsertEnvVars(ctx, ref, scope, vars)
-				if err != nil {
-					return err
-				}
-				return reportEnvChanges(ref, created, updated)
-			})
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			scope, err := envScope(environment)
+			if err != nil {
+				return err
+			}
+			vars, err := readDotenv(file)
+			if err != nil {
+				return err
+			}
+			if len(vars) == 0 {
+				return fmt.Errorf("%s has no variables", file)
+			}
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			ok, err := confirmOrAbort(yes, fmt.Sprintf("Upload %d variables from %s to %s?", len(vars), file, ref.Display()), false)
+			if err != nil || !ok {
+				return err
+			}
+			created, updated, err := upsertEnvVars(ctx, ref, scope, vars)
+			if err != nil {
+				return err
+			}
+			return reportEnvChanges(ref, created, updated)
 		},
 	}
 

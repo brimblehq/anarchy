@@ -55,46 +55,45 @@ Environment variable values are left out, so nothing secret is written.`,
   brimble config pull my-api -f apps/api/brimble.toml
   brimble config pull -f -          # print to stdout`,
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				var content string
-				err = ui.WithSpinner("Generating brimble.toml…", func() error {
-					content, err = coreClient.ExportConfig(ctx, ref.ID, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if file == "-" {
-					_, err := os.Stdout.WriteString(content)
-					return err
-				}
-				if file == "" {
-					file = defaultConfigPath()
-				}
-				if _, err := os.Stat(file); err == nil {
-					ok, err := confirmOrAbort(yes, fmt.Sprintf("Overwrite %s?", file), true)
-					if err != nil || !ok {
-						return err
-					}
-				}
-				if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
-					return err
-				}
-				ui.Success("Wrote %s from %s's current settings", file, ref.Display())
-				// Catch a generated file that wouldn't pass on push.
-				if issues, err := coreClient.ValidateConfig(ctx, content, cfg.TeamID); err == nil && len(issues) > 0 {
-					ui.Warn("%s", configIssuesError(file, issues))
-					ui.Hint("Fix these lines before you commit, or the deploy will fail. Check again with `brimble config validate`.")
-					return nil
-				}
-				ui.Hint("Commit it and push. Edit it to change the project; env var values were left out.")
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			var content string
+			err = ui.WithSpinner("Generating brimble.toml…", func() error {
+				content, err = coreClient.ExportConfig(ctx, ref.ID, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if file == "-" {
+				_, err := os.Stdout.WriteString(content)
+				return err
+			}
+			if file == "" {
+				file = defaultConfigPath()
+			}
+			if _, err := os.Stat(file); err == nil {
+				ok, err := confirmOrAbort(yes, fmt.Sprintf("Overwrite %s?", file), true)
+				if err != nil || !ok {
+					return err
+				}
+			}
+			if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+				return err
+			}
+			ui.Success("Wrote %s from %s's current settings", file, ref.Display())
+			// Catch a generated file that wouldn't pass on push.
+			if issues, err := coreClient.ValidateConfig(ctx, content, cfg.TeamID); err == nil && len(issues) > 0 {
+				ui.Warn("%s", configIssuesError(file, issues))
+				ui.Hint("Fix these lines before you commit, or the deploy will fail. Check again with `brimble config validate`.")
+				return nil
+			}
+			ui.Hint("Commit it and push. Edit it to change the project; env var values were left out.")
+			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "Where to write (default: brimble.toml in the linked folder, - for stdout)")
@@ -108,29 +107,28 @@ func newConfigValidateCmd() *cobra.Command {
 		Short: "Check a brimble.toml for errors",
 		Long:  "Check a brimble.toml for syntax errors, unknown fields and out-of-range values. Exits non-zero when it's invalid.",
 		Args:  cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				path, content, err := readConfigFile(argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				var issues []client.ConfigIssue
-				err = ui.WithSpinner("Validating "+path+"…", func() error {
-					issues, err = coreClient.ValidateConfig(ctx, content, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(map[string]any{"file": path, "valid": len(issues) == 0, "errors": issues})
-				}
-				if len(issues) > 0 {
-					return configIssuesError(path, issues)
-				}
-				ui.Success("%s is valid", path)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			path, content, err := readConfigFile(argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			var issues []client.ConfigIssue
+			err = ui.WithSpinner("Validating "+path+"…", func() error {
+				issues, err = coreClient.ValidateConfig(ctx, content, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(map[string]any{"file": path, "valid": len(issues) == 0, "errors": issues})
+			}
+			if len(issues) > 0 {
+				return configIssuesError(path, issues)
+			}
+			ui.Success("%s is valid", path)
+			return nil
 		},
 	}
 }
@@ -155,55 +153,54 @@ or an image.`,
   brimble config plan my-api -f apps/api/brimble.toml
   brimble config plan -f brimble.toml --environment production`,
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				path, content, err := readConfigFile(file)
-				if err != nil {
-					return err
-				}
-				target, err := pickConfigTarget(ctx, argOr(args, 0), environment)
-				if err != nil {
-					return err
-				}
-				var plan client.ConfigPlan
-				err = ui.WithSpinner("Planning "+path+" against "+target.Label+"…", func() error {
-					plan, err = coreClient.PlanConfig(ctx, target.Anchor, content, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(plan)
-				}
-				if len(plan.Errors) > 0 {
-					return configIssuesError(path, plan.Errors)
-				}
-				printConfigPlan(target.Label, plan)
-				if !planHasChanges(plan) {
-					ui.Success("%s matches %s — nothing to change", path, target.Label)
-					return nil
-				}
-				if planBlocked(plan) {
-					return fmt.Errorf("the plan has blocked changes — fix them in %s first", path)
-				}
-				ok, err := confirmOrAbort(yes, "Apply these changes now?", false)
-				if err != nil {
-					return err
-				}
-				if !ok || (!yes && !ui.IsInteractive()) {
-					ui.Hint("Nothing changed. Commit %s and push to apply it with your next deploy.", path)
-					return nil
-				}
-				if err := decideConfigPlan(ctx, target, plan, "approve"); err != nil {
-					return err
-				}
-				if target.Anchor.EnvironmentID != "" {
-					return waitForConfigApply(ctx, target, plan.ID)
-				}
-				ui.Hint("Commit %s so your next push keeps these settings.", path)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			path, content, err := readConfigFile(file)
+			if err != nil {
+				return err
+			}
+			target, err := pickConfigTarget(ctx, argOr(args, 0), environment)
+			if err != nil {
+				return err
+			}
+			var plan client.ConfigPlan
+			err = ui.WithSpinner("Planning "+path+" against "+target.Label+"…", func() error {
+				plan, err = coreClient.PlanConfig(ctx, target.Anchor, content, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(plan)
+			}
+			if len(plan.Errors) > 0 {
+				return configIssuesError(path, plan.Errors)
+			}
+			printConfigPlan(target.Label, plan)
+			if !planHasChanges(plan) {
+				ui.Success("%s matches %s — nothing to change", path, target.Label)
+				return nil
+			}
+			if planBlocked(plan) {
+				return fmt.Errorf("the plan has blocked changes — fix them in %s first", path)
+			}
+			ok, err := confirmOrAbort(yes, "Apply these changes now?", false)
+			if err != nil {
+				return err
+			}
+			if !ok || (!yes && !ui.IsInteractive()) {
+				ui.Hint("Nothing changed. Commit %s and push to apply it with your next deploy.", path)
+				return nil
+			}
+			if err := decideConfigPlan(ctx, target, plan, "approve"); err != nil {
+				return err
+			}
+			if target.Anchor.EnvironmentID != "" {
+				return waitForConfigApply(ctx, target, plan.ID)
+			}
+			ui.Hint("Commit %s so your next push keeps these settings.", path)
+			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "brimble.toml to plan (default: brimble.toml in the linked folder)")
@@ -218,29 +215,28 @@ func newConfigShowCmd() *cobra.Command {
 		Use:   "show [project]",
 		Short: "Show the project's latest brimble.toml plan",
 		Args:  cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				target, err := pickConfigTarget(ctx, argOr(args, 0), environment)
-				if err != nil {
-					return err
-				}
-				plan, err := latestConfigPlan(ctx, target)
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(plan)
-				}
-				if plan == nil {
-					ui.Muted("%s has no brimble.toml plans yet — push a commit with brimble.toml, or run `brimble config plan`", target.Label)
-					return nil
-				}
-				printConfigPlan(target.Label, *plan)
-				if plan.Status == "awaiting_approval" {
-					ui.Hint("Approve with `brimble config approve %s`, or reject with `brimble config reject %s`", target.Arg, target.Arg)
-				}
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			target, err := pickConfigTarget(ctx, argOr(args, 0), environment)
+			if err != nil {
+				return err
+			}
+			plan, err := latestConfigPlan(ctx, target)
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(plan)
+			}
+			if plan == nil {
+				ui.Muted("%s has no brimble.toml plans yet — push a commit with brimble.toml, or run `brimble config plan`", target.Label)
 				return nil
-			})
+			}
+			printConfigPlan(target.Label, *plan)
+			if plan.Status == "awaiting_approval" {
+				ui.Hint("Approve with `brimble config approve %s`, or reject with `brimble config reject %s`", target.Arg, target.Arg)
+			}
+			return nil
 		},
 	}
 	addConfigEnvironmentFlag(cmd, &environment)
@@ -262,40 +258,39 @@ func newConfigDecideCmd(decision string) *cobra.Command {
 A deploy that needs approval resumes after you approve, and is cancelled
 when you reject.`,
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				target, err := pickConfigTarget(ctx, argOr(args, 0), environment)
-				if err != nil {
-					return err
-				}
-				plan, err := latestConfigPlan(ctx, target)
-				if err != nil {
-					return err
-				}
-				if plan == nil || plan.Status != "awaiting_approval" {
-					ui.Muted("%s has no brimble.toml changes waiting for approval", target.Label)
-					return nil
-				}
-				printConfigPlan(target.Label, *plan)
-				verb := map[string]string{"approve": "Approve and apply these changes?", "reject": "Reject these changes?"}[decision]
-				if plan.Log != "" && decision == "reject" {
-					verb = "Reject these changes? The waiting deploy will be cancelled."
-				}
-				ok, err := confirmOrAbort(yes, verb, decision == "reject")
-				if err != nil || !ok {
-					return err
-				}
-				if err := decideConfigPlan(ctx, target, *plan, decision); err != nil {
-					return err
-				}
-				if decision == "approve" && target.Anchor.EnvironmentID != "" {
-					return waitForConfigApply(ctx, target, plan.ID)
-				}
-				if decision == "approve" && plan.Log != "" {
-					return followDeploy(ctx, target.Project, plan.Log, true, false)
-				}
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			target, err := pickConfigTarget(ctx, argOr(args, 0), environment)
+			if err != nil {
+				return err
+			}
+			plan, err := latestConfigPlan(ctx, target)
+			if err != nil {
+				return err
+			}
+			if plan == nil || plan.Status != "awaiting_approval" {
+				ui.Muted("%s has no brimble.toml changes waiting for approval", target.Label)
 				return nil
-			})
+			}
+			printConfigPlan(target.Label, *plan)
+			verb := map[string]string{"approve": "Approve and apply these changes?", "reject": "Reject these changes?"}[decision]
+			if plan.Log != "" && decision == "reject" {
+				verb = "Reject these changes? The waiting deploy will be cancelled."
+			}
+			ok, err := confirmOrAbort(yes, verb, decision == "reject")
+			if err != nil || !ok {
+				return err
+			}
+			if err := decideConfigPlan(ctx, target, *plan, decision); err != nil {
+				return err
+			}
+			if decision == "approve" && target.Anchor.EnvironmentID != "" {
+				return waitForConfigApply(ctx, target, plan.ID)
+			}
+			if decision == "approve" && plan.Log != "" {
+				return followDeploy(ctx, target.Project, plan.Log, true, false)
+			}
+			return nil
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip confirmation")

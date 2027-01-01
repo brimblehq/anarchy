@@ -43,8 +43,9 @@ Supported: ` + strings.Join(agents.IDs(), ", "),
   brimble mcp --all --auth api-key # every detected agent, no prompts
   brimble mcp status
   brimble mcp disconnect cursor`,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error { return runMCPConnect(ctx, args, f) })
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			return runMCPConnect(ctx, args, f)
 		},
 	}
 	addMCPConnectFlags(cmd, &f)
@@ -52,8 +53,9 @@ Supported: ` + strings.Join(agents.IDs(), ", "),
 	connect := &cobra.Command{
 		Use:   "connect [agent...]",
 		Short: "Connect Brimble to coding agents (same as `brimble mcp`)",
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error { return runMCPConnect(ctx, args, f) })
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			return runMCPConnect(ctx, args, f)
 		},
 	}
 	addMCPConnectFlags(connect, &f)

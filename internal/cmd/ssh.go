@@ -41,17 +41,16 @@ To disconnect, press Ctrl+D, type "exit", or press ~. at the start of a line.`,
 			}
 			return completeProjectNames(cmd, args, toComplete)
 		},
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				if !ui.IsInteractive() {
-					return fmt.Errorf("an interactive terminal is required — run `brimble ssh` from a real terminal")
-				}
-				target, err := resolveTerminalTarget(ctx, argOr(args, 0), sandbox)
-				if err != nil {
-					return err
-				}
-				return startTerminal(ctx, target, cwd)
-			})
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			if !ui.IsInteractive() {
+				return fmt.Errorf("an interactive terminal is required — run `brimble ssh` from a real terminal")
+			}
+			target, err := resolveTerminalTarget(ctx, argOr(args, 0), sandbox)
+			if err != nil {
+				return err
+			}
+			return startTerminal(ctx, target, cwd)
 		},
 	}
 
