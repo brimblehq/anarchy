@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -150,7 +151,7 @@ hidden input, which keeps secrets out of your shell history.`,
 				vars = append(vars, client.EnvVar{Name: strings.TrimSpace(key)})
 			}
 			for _, v := range vars {
-				if !validEnvName(v.Name) {
+				if !envName.MatchString(v.Name) {
 					return fmt.Errorf("%q is not a valid variable name (letters, digits and _; must not start with a digit)", v.Name)
 				}
 			}
@@ -615,17 +616,7 @@ func parsePair(p string) (v client.EnvVar, hasValue bool, err error) {
 	return client.EnvVar{Name: name, Value: value}, hasValue, nil
 }
 
-func validEnvName(s string) bool {
-	if s == "" || (s[0] >= '0' && s[0] <= '9') {
-		return false
-	}
-	for _, r := range s {
-		if !(r == '_' || r == '.' || r == '-' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
-			return false
-		}
-	}
-	return true
-}
+var envName = regexp.MustCompile(`^[a-zA-Z_.-][a-zA-Z0-9_.-]*$`)
 
 // readDotenv parses KEY=VALUE lines, ignoring blanks, comments and "export ".
 // Double-quoted values support \n, \t, \" and \\ escapes; single quotes are literal.

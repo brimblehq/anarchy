@@ -202,29 +202,36 @@ func startTerminal(ctx context.Context, target terminalTarget, cwd string) error
 		return err
 	}
 
-	// Dial the PTY before entering raw mode so connection errors render
-	// against a normal terminal.
 	var conn *client.TerminalConn
+	defer func() {
+		if err := coreClient.CloseTerminalSession(context.WithoutCancel(ctx), target.resource, target.id, sess.SessionID, cfg.TeamID); err != nil {
+			ui.Warn("could not close terminal session: %v", err)
+		}
+		if conn != nil {
+			_ = conn.Close()
+		}
+	}()
+
+	// Dial before entering raw mode so connection errors render normally.
 	err = ui.WithSpinner("Connecting…", func() error {
 		var err error
 		conn, err = coreClient.OpenTerminal(ctx, target.resource, target.id, sess.SessionID, 80, 24)
 		return err
 	})
 	if err != nil {
-		_ = coreClient.CloseTerminalSession(context.Background(), target.resource, target.id, sess.SessionID, cfg.TeamID)
 		return err
 	}
-	defer conn.Close()
-	defer func() {
-		_ = coreClient.CloseTerminalSession(context.Background(), target.resource, target.id, sess.SessionID, cfg.TeamID)
-	}()
 
 	fd := int(os.Stdin.Fd())
 	oldState, err := term.MakeRaw(fd)
 	if err != nil {
 		return fmt.Errorf("enable raw terminal mode: %w", err)
 	}
-	defer term.Restore(fd, oldState)
+	defer func() {
+		if err := term.Restore(fd, oldState); err != nil {
+			ui.Warn("could not restore terminal: %v", err)
+		}
+	}()
 
 	cols, rows, _ := term.GetSize(fd)
 	if cols <= 0 {
