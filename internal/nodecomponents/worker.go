@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/nodebackoff"
+	"github.com/brimblehq/anarchy/internal/nodeinstall"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"github.com/brimblehq/anarchy/internal/nodetelemetry"
 	"google.golang.org/grpc"
@@ -337,7 +338,7 @@ func (w Worker) ownedFor(ctx context.Context, plan *nodepb.InstallPlan, timeout 
 			}
 		}
 	})
-	err := work(workCtx)
+	err := work(nodeinstall.WithAssignmentDownloads(workCtx))
 	cancel()
 	wg.Wait()
 	return err
