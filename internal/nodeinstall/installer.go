@@ -123,6 +123,7 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 	}
 	options := i.Options
 	options.JoinURL = plan.GetJoinUrl()
+	options.MirrorEnabled = !plan.GetBringYourOwn() && plan.GetDownloadMirror() != ""
 	preflight, err := Preflight(ctx, i.Probe, options)
 	if err != nil {
 		return nil, err
@@ -316,7 +317,6 @@ func (i Installer) startupFiles() []string {
 	if i.Options.Role == Worker {
 		files = []string{ConfigPath, unitPath(Worker)}
 	}
-	// Listed only where it exists, so nodes without a mirror keep the hash they already saved and aren't restarted.
 	if _, err := os.Stat(i.Files.Path(RegistriesPath)); err == nil {
 		files = append(files, RegistriesPath)
 	}

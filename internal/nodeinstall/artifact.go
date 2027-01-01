@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sync/atomic"
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
@@ -23,13 +24,18 @@ var validHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // mirrorLimit keeps a stuck mirror from using up the time the whole install has.
 const mirrorLimit = 3 * time.Minute
 
+type mirrorTimeoutKey struct{}
+
+// WithAssignmentDownloads shares a mirror timeout across all downloaders working on one assignment.
+func WithAssignmentDownloads(ctx context.Context) context.Context {
+	return context.WithValue(ctx, mirrorTimeoutKey{}, new(atomic.Bool))
+}
+
 type Fetcher struct {
 	Client     *http.Client
 	RetryDelay time.Duration
-	// Mirror is the base address of the region's copy of the pinned files. Empty means the original addresses only.
-	Mirror string
-	// Logf gets one line per download: where the file came from, its size and how long it took. It may be nil.
-	Logf func(format string, args ...any)
+	Mirror     string
+	Logf       func(format string, args ...any)
 }
 
 func (f Fetcher) WithMirror(mirror string) Fetcher {
@@ -40,9 +46,14 @@ func (f Fetcher) WithMirror(mirror string) Fetcher {
 // MirrorFileURL is where a mirror keeps a pinned file: files are named by their checksum.
 func MirrorFileURL(mirror, sha256 string) string { return mirror + "/files/" + sha256 }
 
-type temporaryDownload struct{ detail string }
+type temporaryDownload struct {
+	detail  string
+	timeout bool
+}
 
 func (e temporaryDownload) Error() string { return e.detail }
+
+func (e temporaryDownload) Timeout() bool { return e.timeout }
 
 func validArtifact(artifact *nodepb.Artifact) bool {
 	if artifact == nil || !validHash.MatchString(artifact.GetSha256()) {
@@ -53,13 +64,16 @@ func validArtifact(artifact *nodepb.Artifact) bool {
 }
 
 // Fetch only replaces its destination after a bounded HTTPS download passes its release checksum.
-// It tries the mirror once. Whatever goes wrong there, the original address is still tried as usual.
 func (f Fetcher) Fetch(ctx context.Context, artifact *nodepb.Artifact, dest string, limit int64) error {
-	if f.Mirror != "" && validArtifact(artifact) {
+	timedOut, _ := ctx.Value(mirrorTimeoutKey{}).(*atomic.Bool)
+	if f.Mirror != "" && (timedOut == nil || !timedOut.Load()) && validArtifact(artifact) {
 		mirrored := &nodepb.Artifact{Url: MirrorFileURL(f.Mirror, artifact.GetSha256()), Sha256: artifact.GetSha256()}
 		mirrorCtx, cancel := context.WithTimeout(ctx, mirrorLimit)
 		started := time.Now()
 		size, err := f.fetch(mirrorCtx, mirrored, dest, limit)
+		if timedOut != nil && err != nil && (errors.Is(mirrorCtx.Err(), context.DeadlineExceeded) || os.IsTimeout(err)) {
+			timedOut.Store(true)
+		}
 		cancel()
 		if err == nil {
 			f.logDownload(artifact, "the regional copy", size, time.Since(started))
@@ -171,13 +185,13 @@ func (f Fetcher) fetch(ctx context.Context, artifact *nodepb.Artifact, dest stri
 			return 0, ctx.Err()
 		}
 		// url.Error includes the full URL, which may contain a signed download query.
-		return 0, temporaryDownload{"artifact HTTPS request failed"}
+		return 0, temporaryDownload{detail: "artifact HTTPS request failed", timeout: os.IsTimeout(err)}
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		_ = file.Close()
 		if response.StatusCode == 429 || response.StatusCode >= 500 {
-			return 0, temporaryDownload{fmt.Sprintf("artifact host returned HTTP %d", response.StatusCode)}
+			return 0, temporaryDownload{detail: fmt.Sprintf("artifact host returned HTTP %d", response.StatusCode)}
 		}
 		return 0, fmt.Errorf("artifact host returned HTTP %d", response.StatusCode)
 	}
@@ -185,7 +199,7 @@ func (f Fetcher) fetch(ctx context.Context, artifact *nodepb.Artifact, dest stri
 	count, copyErr := io.Copy(io.MultiWriter(file, hash), io.LimitReader(response.Body, limit+1))
 	if copyErr != nil {
 		_ = file.Close()
-		return 0, temporaryDownload{"artifact response was interrupted"}
+		return 0, temporaryDownload{detail: "artifact response was interrupted", timeout: os.IsTimeout(copyErr)}
 	}
 	if count > limit || hex.EncodeToString(hash.Sum(nil)) != artifact.GetSha256() {
 		_ = file.Close()

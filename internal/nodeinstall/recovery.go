@@ -37,6 +37,7 @@ func (i Installer) CacheRecovery(ctx context.Context, p *nodepb.InstallPlan) err
 			limit int64
 		}{p.GetEtcdArchive(), 256 << 20})
 	}
+	ctx = WithAssignmentDownloads(ctx)
 	fetcher := i.Fetcher.WithMirror(p.GetDownloadMirror())
 	for _, artifact := range artifacts {
 		if err := fetcher.Fetch(ctx, artifact.a, i.Files.Path("/var/lib/rancher/brimble/cache/"+artifact.a.GetSha256()), artifact.limit); err != nil {

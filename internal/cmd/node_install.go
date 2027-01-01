@@ -103,6 +103,7 @@ func newNodeInstallCmd() *cobra.Command {
 			options := nodeinstall.Options{
 				ServiceAddress:        address,
 				RequireInstanceData:   !byo,
+				MirrorEnabled:         !byo && os.Getenv("BRIMBLE_DOWNLOAD_MIRROR_ENABLED") == "1",
 				RequireVirtualization: dedicated,
 				ClockWait:             nodeinstall.DefaultClockWait,
 			}
