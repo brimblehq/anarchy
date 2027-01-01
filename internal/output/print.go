@@ -58,7 +58,9 @@ func printMap(w io.Writer, m map[string]any) error {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	keys := sortedKeys(m)
 	for _, k := range keys {
-		fmt.Fprintf(tw, "%s\t%s\n", keyStyle.Render(k), formatCell(m[k]))
+		if _, err := fmt.Fprintf(tw, "%s\t%s\n", keyStyle.Render(k), formatCell(m[k])); err != nil {
+			return err
+		}
 	}
 	return tw.Flush()
 }
@@ -88,13 +90,17 @@ func printSlice(w io.Writer, items []any) error {
 	for i, c := range cols {
 		headers[i] = headerStyle.Render(c)
 	}
-	fmt.Fprintln(tw, strings.Join(headers, "\t"))
+	if _, err := fmt.Fprintln(tw, strings.Join(headers, "\t")); err != nil {
+		return err
+	}
 	for _, m := range rows {
 		cells := make([]string, len(cols))
 		for i, col := range cols {
 			cells[i] = formatCell(m[col])
 		}
-		fmt.Fprintln(tw, strings.Join(cells, "\t"))
+		if _, err := fmt.Fprintln(tw, strings.Join(cells, "\t")); err != nil {
+			return err
+		}
 	}
 	return tw.Flush()
 }
