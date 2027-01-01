@@ -90,15 +90,15 @@ func TestCustomerCreationStampedAndGuardFirst(t *testing.T) {
 	if _, err := a.evaluate(r, false); err != nil {
 		t.Fatal("validator rejected webhook stamping under customer identity", err)
 	}
-	_, _, spec, labels, err := podFields(r.Object)
+	pod, labels, err := decodePod(r.Object)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if labels[AssignmentLabel] != "payments" {
 		t.Fatal(labels)
 	}
-	init := spec["initContainers"].([]any)
-	if len(init) != 2 || init[0].(map[string]any)["name"] != GuardName || init[1].(map[string]any)["name"] != "customer-init" {
+	init := pod.Spec.InitContainers
+	if len(init) != 2 || init[0]["name"] != GuardName || init[1]["name"] != "customer-init" {
 		t.Fatal("guard did not precede customer init", init)
 	}
 }
@@ -291,5 +291,40 @@ func TestAdmissionRegistrationScopesClassificationBeforeStamping(t *testing.T) {
 	}
 	if m["failurePolicy"] != "Fail" {
 		t.Fatal("selected admission fails open")
+	}
+}
+
+func TestLocalAdmissionTargets(t *testing.T) {
+	data, err := fixture().LocalAdmissionConfigurations([]byte("test-ca"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		Items []struct {
+			Webhooks []struct {
+				ClientConfig struct {
+					URL      string
+					Service  json.RawMessage
+					CABundle []byte
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Items) != 2 {
+		t.Fatal("missing local webhook configurations")
+	}
+	for i, path := range []string{"/mutate", "/validate"} {
+		if len(list.Items[i].Webhooks) == 0 {
+			t.Fatal("missing webhook", path)
+		}
+		for _, webhook := range list.Items[i].Webhooks {
+			client := webhook.ClientConfig
+			if client.URL != "https://127.0.0.1:9443"+path || client.Service != nil || string(client.CABundle) != "test-ca" {
+				t.Fatalf("wrong webhook destination for %s", path)
+			}
+		}
 	}
 }

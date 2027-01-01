@@ -469,7 +469,7 @@ func (m Manager) Apply(ctx context.Context, c Config, route bool) error {
 	}
 	// Also reconcile an empty desired set: otherwise withdrawing the last
 	// assignment leaves the pod-CIDR rule routing into a retired tunnel.
-	if err = m.sourceRules(ctx, c, previous, route); err != nil {
+	if err = m.sourceRules(ctx, c, previous); err != nil {
 		return err
 	}
 	rules := []byte(c.Rules(exists, route))
@@ -526,7 +526,7 @@ func (m Manager) removeAddresses(ctx context.Context, owned, live []string) erro
 // Cilium performs a route lookup from the egress source before transmitting.
 // Exact source rules are required in addition to netfilter marks; otherwise its
 // BPF forwarding can choose the WAN before the host mark is ever set.
-func (m Manager) sourceRules(ctx context.Context, c Config, previous *state, route bool) error {
+func (m Manager) sourceRules(ctx context.Context, c Config, previous *state) error {
 	data, err := m.Commands.Run(ctx, nil, "ip", "-4", "-j", "rule", "show")
 	if err != nil {
 		return err

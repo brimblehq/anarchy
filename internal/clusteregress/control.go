@@ -306,7 +306,7 @@ func (m Manager) Clear(ctx context.Context) error {
 	empty := previous.Config
 	empty.Default = nil
 	empty.Aliases = nil
-	if err = m.sourceRules(ctx, empty, previous, false); err != nil {
+	if err = m.sourceRules(ctx, empty, previous); err != nil {
 		return err
 	}
 	data, err := m.Commands.Run(ctx, nil, "ip", "-d", "-j", "link", "show")

@@ -132,34 +132,44 @@ func (a Admission) currentSnapshot() (Snapshot, error) {
 	return a.Cache.Get()
 }
 
-func podFields(data []byte) (map[string]any, map[string]any, map[string]any, map[string]string, error) {
-	var pod map[string]any
+type admissionPod struct {
+	Metadata *struct {
+		Namespace string         `json:"namespace"`
+		Labels    map[string]any `json:"labels"`
+	} `json:"metadata"`
+	Spec *struct {
+		HostNetwork         bool            `json:"hostNetwork"`
+		Containers          []containerName `json:"containers"`
+		EphemeralContainers []containerName `json:"ephemeralContainers"`
+		// The patch must preserve every field on customer init containers.
+		InitContainers []map[string]any `json:"initContainers"`
+	} `json:"spec"`
+}
+
+type containerName struct {
+	Name string `json:"name"`
+}
+
+func decodePod(data []byte) (admissionPod, map[string]string, error) {
+	var pod admissionPod
 	if json.Unmarshal(data, &pod) != nil {
-		return nil, nil, nil, nil, errors.New("invalid pod")
+		return pod, nil, errors.New("invalid pod")
 	}
-	meta, ok := pod["metadata"].(map[string]any)
-	if !ok {
-		return nil, nil, nil, nil, errors.New("pod metadata required")
+	if pod.Metadata == nil {
+		return pod, nil, errors.New("pod metadata required")
 	}
-	spec, ok := pod["spec"].(map[string]any)
-	if !ok {
-		return nil, nil, nil, nil, errors.New("pod spec required")
+	if pod.Spec == nil {
+		return pod, nil, errors.New("pod spec required")
 	}
-	labels := map[string]string{}
-	if raw, present := meta["labels"]; present && raw != nil {
-		m, ok := raw.(map[string]any)
+	labels := make(map[string]string, len(pod.Metadata.Labels))
+	for k, v := range pod.Metadata.Labels {
+		label, ok := v.(string)
 		if !ok {
-			return nil, nil, nil, nil, errors.New("invalid pod labels")
+			return pod, nil, errors.New("invalid pod label value")
 		}
-		for k, v := range m {
-			s, ok := v.(string)
-			if !ok {
-				return nil, nil, nil, nil, errors.New("invalid pod label value")
-			}
-			labels[k] = s
-		}
+		labels[k] = label
 	}
-	return pod, meta, spec, labels, nil
+	return pod, labels, nil
 }
 
 func (a Admission) evaluate(r AdmissionRequest, mutate bool) (*admissionResponse, error) {
@@ -216,16 +226,18 @@ func (a Admission) evaluate(r AdmissionRequest, mutate bool) (*admissionResponse
 	if err != nil {
 		return nil, err
 	}
-	_, meta, spec, labels, err := podFields(r.Object)
+	pod, labels, err := decodePod(r.Object)
 	if err != nil {
 		return nil, err
 	}
-	if ns, ok := meta["namespace"].(string); ok && ns != "" && ns != r.Namespace {
+	if ns := pod.Metadata.Namespace; ns != "" && ns != r.Namespace {
 		return nil, errors.New("pod namespace differs from admission request")
 	}
-	oldID := ""
+	var previous admissionPod
+	var oldID string
 	if r.Operation == "UPDATE" {
-		_, _, _, old, err := podFields(r.OldObject)
+		var old map[string]string
+		previous, old, err = decodePod(r.OldObject)
 		if err != nil {
 			return nil, err
 		}
@@ -259,52 +271,46 @@ func (a Admission) evaluate(r AdmissionRequest, mutate bool) (*admissionResponse
 	if selected.State == "draining" && r.Operation == "CREATE" {
 		return nil, errors.New("application egress is being withdrawn; retry after the transition")
 	}
-	if host, _ := spec["hostNetwork"].(bool); host {
+	if pod.Spec.HostNetwork {
 		return nil, errors.New("application dedicated egress does not support hostNetwork pods")
 	}
-	guard := snapshot.Guard(*selected)
+	init := pod.Spec.InitContainers
 	if r.Operation == "UPDATE" {
-		_, _, oldSpec, _, err := podFields(r.OldObject)
-		if err != nil {
-			return nil, err
-		}
-		oldInit, _ := oldSpec["initContainers"].([]any)
-		newInit, _ := spec["initContainers"].([]any)
-		if len(oldInit) == 0 || len(newInit) == 0 {
+		oldInit := previous.Spec.InitContainers
+		if len(oldInit) == 0 || len(init) == 0 {
 			return nil, errors.New("protected pod is missing its startup guard")
 		}
-		oldGuard, _ := json.Marshal(oldInit[0])
-		newGuard, _ := json.Marshal(newInit[0])
-		if !bytes.Equal(oldGuard, newGuard) {
+		if !sameGuard(oldInit[0], init[0]) {
 			return nil, errors.New("the existing application startup guard cannot be edited")
 		}
 		return response, nil
 	}
-	init, _ := spec["initContainers"].([]any)
+	guard := snapshot.Guard(*selected)
 	if !mutate {
 		if labels[AssignmentLabel] != selected.ID || len(init) == 0 {
 			return nil, errors.New("protected application is missing its assignment label or startup guard")
 		}
-		expected, _ := json.Marshal(guard)
-		actual, _ := json.Marshal(init[0])
-		if !bytes.Equal(expected, actual) {
+		if !sameGuard(guard, init[0]) {
 			return nil, errors.New("application egress guard must run first with the pinned configuration")
 		}
 		return response, nil
 	}
-	for _, field := range []string{"containers", "initContainers", "ephemeralContainers"} {
-		entries, _ := spec[field].([]any)
-		for _, entry := range entries {
-			container, _ := entry.(map[string]any)
-			if container["name"] == GuardName {
+	for _, entries := range [][]containerName{pod.Spec.Containers, pod.Spec.EphemeralContainers} {
+		for _, container := range entries {
+			if container.Name == GuardName {
 				return nil, errors.New("reserved startup guard name already exists")
 			}
+		}
+	}
+	for _, container := range init {
+		if container["name"] == GuardName {
+			return nil, errors.New("reserved startup guard name already exists")
 		}
 	}
 	labels[AssignmentLabel] = selected.ID
 	patch := []patchOperation{
 		{Op: "add", Path: "/metadata/labels", Value: labels},
-		{Op: "add", Path: "/spec/initContainers", Value: append([]any{guard}, init...)},
+		{Op: "add", Path: "/spec/initContainers", Value: append([]map[string]any{guard}, init...)},
 	}
 	encoded, err := json.Marshal(patch)
 	if err != nil {
@@ -335,4 +341,13 @@ func (a Admission) Handler(mutate bool) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(admissionReview{APIVersion: "admission.k8s.io/v1", Kind: "AdmissionReview", Response: response})
 	}
+}
+
+func sameGuard(a, b map[string]any) bool {
+	expected, err := json.Marshal(a)
+	if err != nil {
+		return false
+	}
+	actual, err := json.Marshal(b)
+	return err == nil && bytes.Equal(expected, actual)
 }
