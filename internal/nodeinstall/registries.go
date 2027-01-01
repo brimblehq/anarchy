@@ -25,7 +25,14 @@ const registryRecordPath = "/var/lib/rancher/brimble/registry-mirror.json"
 
 type registryRecord struct {
 	FileHash string            `json:"file_hash,omitempty"`
-	Added    map[string]string `json:"added"`
+	Added    map[string]string `json:"added,omitempty"`
+	Pending  *registryChange   `json:"pending,omitempty"`
+}
+
+type registryChange struct {
+	Before string         `json:"before"`
+	After  string         `json:"after"`
+	Next   registryRecord `json:"next"`
 }
 
 type registryMirror struct {
@@ -66,7 +73,21 @@ func (i Installer) writeRegistries(plan *nodepb.InstallPlan) (bool, error) {
 	if err != nil && !missing {
 		return false, err
 	}
-	owned := !missing && previous.FileHash == fmt.Sprintf("%x", sha256.Sum256(data))
+	current := ""
+	if !missing {
+		current = fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	if change := previous.Pending; change != nil {
+		switch current {
+		case change.After:
+			previous = change.Next
+		case change.Before:
+			previous.Pending = nil
+		default:
+			return false, errors.New("registries.yaml changed during an interrupted mirror update; check the registry settings before retrying")
+		}
+	}
+	owned := !missing && previous.FileHash == current
 	if mirror == "" && (missing || owned) {
 		if owned {
 			if err := os.Remove(path); err != nil {
@@ -86,13 +107,12 @@ func (i Installer) writeRegistries(plan *nodepb.InstallPlan) (bool, error) {
 			return false, errors.New("expected a single registries.yaml document")
 		}
 	}
-	added := config.updateMirrors(previous.Added, mirror)
-	next := registryRecord{Added: added}
+	next := registryRecord{Added: config.updateMirrors(previous.Added, mirror)}
 	var encoded []byte
 	if missing || owned {
 		encoded, err = json.MarshalIndent(config, "", "  ")
 		next.FileHash = fmt.Sprintf("%x", sha256.Sum256(encoded))
-	} else if len(added) == 0 && len(previous.Added) == 0 {
+	} else if len(next.Added) == 0 && len(previous.Added) == 0 && saved == nil {
 		return false, nil
 	} else {
 		encoded, err = yaml.Marshal(config)
@@ -100,19 +120,29 @@ func (i Installer) writeRegistries(plan *nodepb.InstallPlan) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if !bytes.Equal(data, encoded) {
+		previous.Pending = &registryChange{Before: current, After: fmt.Sprintf("%x", sha256.Sum256(encoded)), Next: next}
+		if err := i.saveRegistryRecord(previous); err != nil {
+			return false, err
+		}
+	}
 	changed, err := i.Files.Write(RegistriesPath, encoded, 0o600)
 	if err != nil {
 		return false, err
 	}
-	if len(added) == 0 {
+	if len(next.Added) == 0 {
 		return changed, os.Remove(record)
 	}
-	saved, err = json.Marshal(next)
+	return changed, i.saveRegistryRecord(next)
+}
+
+func (i Installer) saveRegistryRecord(record registryRecord) error {
+	data, err := json.Marshal(record)
 	if err != nil {
-		return changed, err
+		return err
 	}
-	_, err = i.Files.Write(registryRecordPath, saved, 0o600)
-	return changed, err
+	_, err = i.Files.Write(registryRecordPath, data, 0o600)
+	return err
 }
 
 func (c *registriesConfig) updateMirrors(previous map[string]string, mirror string) map[string]string {
