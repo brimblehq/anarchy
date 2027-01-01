@@ -20,7 +20,6 @@ func (LocalProbe) Run(ctx context.Context, name string, args ...string) (string,
 	return string(data), err
 }
 
-// Dial tries three times, so one lost connection doesn't fail the machine.
 func (LocalProbe) Dial(ctx context.Context, address string) error {
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	for attempt := 1; ; attempt++ {
