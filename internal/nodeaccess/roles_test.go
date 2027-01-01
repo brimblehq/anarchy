@@ -98,8 +98,8 @@ func TestEveryLevelGetsItsClusterRole(t *testing.T) {
 		if item["kind"] != "ClusterRoleBinding" {
 			continue
 		}
-		name := item["metadata"].(map[string]interface{})["name"].(string)
-		if got := item["roleRef"].(map[string]interface{})["name"]; got != want[name] {
+		name := item["metadata"].(map[string]any)["name"].(string)
+		if got := item["roleRef"].(map[string]any)["name"]; got != want[name] {
 			t.Errorf("%s is bound to %v, want %s", name, got, want[name])
 		}
 		delete(want, name)

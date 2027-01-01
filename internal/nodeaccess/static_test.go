@@ -12,7 +12,7 @@ import (
 type staticObject struct {
 	Kind     string
 	Metadata struct{ Name string }
-	Spec     map[string]interface{}
+	Spec     map[string]any
 }
 
 func renderStatic(t *testing.T, dedicated bool) []staticObject {
@@ -82,7 +82,7 @@ func TestStaticPoliciesKeepTheSameRulesAsTheFallback(t *testing.T) {
 		static[item.Kind+"/"+strings.TrimSuffix(item.Metadata.Name, StaticSuffix)] = item
 	}
 	for _, p := range fallback {
-		name := p["metadata"].(map[string]interface{})["name"].(string)
+		name := p["metadata"].(map[string]any)["name"].(string)
 		if strings.HasSuffix(name, StaticSuffix) {
 			t.Fatal("rendering static copies renamed the fallback policies")
 		}
@@ -90,7 +90,7 @@ func TestStaticPoliciesKeepTheSameRulesAsTheFallback(t *testing.T) {
 		if !ok {
 			t.Fatalf("fallback %s has no static copy", name)
 		}
-		want := p["spec"].(map[string]interface{})
+		want := p["spec"].(map[string]any)
 		if p["kind"] == "ValidatingAdmissionPolicyBinding" {
 			want["policyName"] = want["policyName"].(string) + StaticSuffix
 		}
@@ -107,8 +107,8 @@ func TestRefusalsSayWhatToChange(t *testing.T) {
 		if item.Kind != "ValidatingAdmissionPolicy" {
 			continue
 		}
-		for _, v := range item.Spec["validations"].([]interface{}) {
-			message, _ := v.(map[string]interface{})["message"].(string)
+		for _, v := range item.Spec["validations"].([]any) {
+			message, _ := v.(map[string]any)["message"].(string)
 			if len(message) < 40 || strings.Contains(message, "denied this request") {
 				t.Errorf("%s: %q doesn't say what to change", item.Metadata.Name, message)
 			}
@@ -127,8 +127,8 @@ func TestLoadBalancerSettingsBrimbleIgnoresAreRefused(t *testing.T) {
 		if item.Kind != "ValidatingAdmissionPolicy" {
 			continue
 		}
-		for _, v := range item.Spec["validations"].([]interface{}) {
-			refused += v.(map[string]interface{})["expression"].(string) + "\n"
+		for _, v := range item.Spec["validations"].([]any) {
+			refused += v.(map[string]any)["expression"].(string) + "\n"
 		}
 	}
 	for _, field := range []string{"object.spec.loadBalancerIP == ''", "object.spec.sessionAffinity != 'ClientIP'", "object.spec.externalTrafficPolicy != 'Local'"} {
@@ -159,12 +159,12 @@ func TestNetworkGuardrailsCannotBeRemovedByCustomers(t *testing.T) {
 		var guard manifest
 		bound := false
 		for _, p := range policies {
-			name := p["metadata"].(map[string]interface{})["name"]
+			name := p["metadata"].(map[string]any)["name"]
 			if name != "brimble-network-guardrails" {
 				continue
 			}
 			if p["kind"] == "ValidatingAdmissionPolicyBinding" {
-				bound = p["spec"].(map[string]interface{})["policyName"] == "brimble-network-guardrails"
+				bound = p["spec"].(map[string]any)["policyName"] == "brimble-network-guardrails"
 			} else {
 				guard = p
 			}
@@ -172,7 +172,7 @@ func TestNetworkGuardrailsCannotBeRemovedByCustomers(t *testing.T) {
 		if guard == nil || !bound {
 			t.Fatalf("dedicated=%v: the network rules guard and its binding must be in the common set", dedicated)
 		}
-		if condition := guard["spec"].(map[string]interface{})["matchConditions"].([]interface{})[0].(map[string]interface{}); condition["expression"] != customerIdentity {
+		if condition := guard["spec"].(map[string]any)["matchConditions"].([]any)[0].(map[string]any); condition["expression"] != customerIdentity {
 			t.Fatal("the guard must match every customer identity")
 		}
 		raw, _ := json.Marshal(guard["spec"])
@@ -205,7 +205,7 @@ func TestStaticPoliciesLimitWhatCustomerWebhooksCanReach(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range fallback {
-		name := p["metadata"].(map[string]interface{})["name"].(string)
+		name := p["metadata"].(map[string]any)["name"].(string)
 		if name == "brimble-webhook-scope" || name == "brimble-admission-policy-scope" {
 			t.Fatalf("%s must be static only: an API-created policy is never run on admission objects", name)
 		}

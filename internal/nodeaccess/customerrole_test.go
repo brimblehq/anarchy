@@ -91,7 +91,7 @@ func TestWideRoleNeedsEveryControlPlaneProtected(t *testing.T) {
 			}
 			found := false
 			for _, item := range k.applied {
-				if item["kind"] == "ClusterRole" && item["metadata"].(map[string]interface{})["name"] == adminRole {
+				if item["kind"] == "ClusterRole" && item["metadata"].(map[string]any)["name"] == adminRole {
 					found = true
 					rules, _ := json.Marshal(item["rules"])
 					if strings.Contains(string(rules), `"*"`) != c.want {

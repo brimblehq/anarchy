@@ -60,7 +60,7 @@ func (k *fakeKubectl) Run(_ context.Context, input []byte, args ...string) ([]by
 	}
 	if args[0] == "create" && args[1] == "token" {
 		k.tokenCalls++
-		return json.Marshal(map[string]interface{}{"status": map[string]interface{}{"token": strings.Repeat("s", 64), "expirationTimestamp": k.tokenExpiry}})
+		return json.Marshal(map[string]any{"status": map[string]any{"token": strings.Repeat("s", 64), "expirationTimestamp": k.tokenExpiry}})
 	}
 	return nil, fmt.Errorf("unexpected command")
 }
@@ -90,13 +90,13 @@ func TestIssuanceIsNamespaceScopedAndNeverBindsAdministratorGlobally(t *testing.
 	for _, item := range k.applied {
 		kind := item["kind"].(string)
 		if kind == "RoleBinding" {
-			meta := item["metadata"].(map[string]interface{})
+			meta := item["metadata"].(map[string]any)
 			if Protected(meta["namespace"].(string)) {
 				t.Fatal("customer binding in a protected namespace")
 			}
 			scoped++
 		}
-		if kind == "ClusterRoleBinding" && item["roleRef"].(map[string]interface{})["name"] != "brimble-customer-access" {
+		if kind == "ClusterRoleBinding" && item["roleRef"].(map[string]any)["name"] != "brimble-customer-access" {
 			t.Fatal("globally privileged member")
 		}
 	}
@@ -160,7 +160,7 @@ func TestPoliciesProtectSharedCRDsBuiltInRolesAndExternalIPs(t *testing.T) {
 				continue
 			}
 			raw, _ := json.Marshal(p)
-			expressions[p["metadata"].(map[string]interface{})["name"].(string)] = string(raw)
+			expressions[p["metadata"].(map[string]any)["name"].(string)] = string(raw)
 		}
 		crds := expressions["brimble-managed-crds"]
 		for _, group := range []string{"cilium.io", "helm.cattle.io", "k3s.cattle.io", "snapshot.storage.k8s.io", ".brimble.app", "app.kubernetes.io/managed-by", "oldObject", "DELETE"} {
@@ -190,11 +190,11 @@ func TestHostIsolationCoversControllerPodsAndDebugContainers(t *testing.T) {
 		}
 		found := false
 		for _, policy := range policies {
-			if policy["kind"] != "ValidatingAdmissionPolicy" || policy["metadata"].(map[string]interface{})["name"] != "brimble-worker-host-access" {
+			if policy["kind"] != "ValidatingAdmissionPolicy" || policy["metadata"].(map[string]any)["name"] != "brimble-worker-host-access" {
 				continue
 			}
 			found = true
-			spec := policy["spec"].(map[string]interface{})
+			spec := policy["spec"].(map[string]any)
 			if spec["failurePolicy"] != "Fail" {
 				t.Fatal("host policy must fail closed")
 			}

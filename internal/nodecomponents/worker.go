@@ -146,41 +146,39 @@ func (w Worker) Run(ctx context.Context) (result error) {
 				if !accepted {
 					continue
 				}
-				if maintenance {
+				switch {
+				case maintenance:
 					if w.MaintainWorkers == nil {
 						workErr = fmt.Errorf("worker maintenance executor is unavailable")
 					} else {
 						workErr = w.owned(ctx, plan, func(ctx context.Context) error { return w.MaintainWorkers(ctx, plan) })
 					}
-				} else if patching {
+				case patching:
 					workErr = w.ownedFor(ctx, plan, w.jobTimeoutFor(plan), func(ctx context.Context) error { return job(ctx, plan) })
-				} else if plan.GetPhase() == "install" {
+				case plan.GetPhase() == "install":
 					health, workErr = w.install(ctx, plan)
-				} else {
+				default:
 					observed, workErr = w.apply(ctx, plan)
 				}
 			} else if !maintenance && !patching {
 				observed, workErr = w.Components.Observe(ctx, plan)
 			}
 			state, detail := "succeeded", "every requested component is ready"
-			if workErr != nil {
-				state, detail = "failed", "component installation or observation failed"
-			}
-			if plan.GetPhase() == "install" {
+			switch {
+			case workErr != nil:
+				state, detail = "failed", "installation failed: "+workErr.Error()
+			case plan.GetPhase() == "install":
 				detail = "assigned k3s node is ready"
-				if health == nil || !health.GetReady() || health.GetK3SVersion() != plan.GetK3SVersion() {
+				if !health.GetReady() || health.GetK3SVersion() != plan.GetK3SVersion() {
 					state, detail = "failed", "assigned node version and readiness have not been verified"
 				}
-			} else if patching {
+			case patching:
 				detail = plan.GetPhase() + " finished"
 				if plan.GetPhase() == "os-patch" {
 					detail = "OS patch " + plan.GetOsPatch().GetPatchId() + " installed"
 				}
-			} else if !maintenance && !allReady(plan, observed) {
+			case !maintenance && !allReady(plan, observed):
 				state, detail = "failed", "a managed component is missing, unpinned or not ready"
-			}
-			if workErr != nil {
-				detail = "installation failed: " + workErr.Error()
 			}
 			// The independent sampler is the sole periodic health writer; a late assignment result cannot refresh old health.
 			var reportedHealth *nodepb.Health
@@ -320,9 +318,7 @@ func (w Worker) ownedFor(ctx context.Context, plan *nodepb.InstallPlan, timeout 
 		interval = 15 * time.Second
 	}
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -340,7 +336,7 @@ func (w Worker) ownedFor(ctx context.Context, plan *nodepb.InstallPlan, timeout 
 				}
 			}
 		}
-	}()
+	})
 	err := work(workCtx)
 	cancel()
 	wg.Wait()

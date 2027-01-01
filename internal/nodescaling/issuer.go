@@ -84,6 +84,9 @@ func (m Manager) render(ctx context.Context, plan *nodepb.InstallPlan) (rendered
 	if err := validate(plan); err != nil {
 		return rendered{}, err
 	}
+	if m.Kubectl == nil {
+		return rendered{}, fmt.Errorf("scaling kubectl is required")
+	}
 	cfg := m.Config
 	if cfg == nil && m.Issuer != nil {
 		for _, component := range plan.GetComponents() {

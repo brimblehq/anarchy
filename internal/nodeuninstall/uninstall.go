@@ -128,13 +128,11 @@ func (r Remover) Uninstall(ctx context.Context) error {
 }
 
 // run is for steps whose failure only means there was nothing to do (a service that isn't installed).
-func (r Remover) run(ctx context.Context, name string, args ...string) []byte {
+func (r Remover) run(ctx context.Context, name string, args ...string) {
 	r.Logf("%s %s", name, strings.Join(args, " "))
-	if r.DryRun {
-		return nil
+	if !r.DryRun {
+		_, _ = r.Commands.Run(ctx, nil, name, args...)
 	}
-	out, _ := r.Commands.Run(ctx, nil, name, args...)
-	return out
 }
 
 func (r Remover) remove(path string) error {

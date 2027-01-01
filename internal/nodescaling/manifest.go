@@ -13,22 +13,26 @@ import (
 	"github.com/brimblehq/anarchy/internal/nodepb"
 )
 
-const Namespace = "brimble-system"
-const Autoscaler = "cluster-autoscaler"
-const Headroom = "headroom-pause"
-const controllerName = "brimble-cluster-autoscaler"
-const policyName = "brimble-scaling-policy"
-const credentialsName = "brimble-autoscaler-credentials"
-const priorityName = "brimble-headroom"
-const controllerPriorityName = "brimble-scaling-controller"
-const maxHeadroomPods = 1000
+const (
+	Namespace              = "brimble-system"
+	Autoscaler             = "cluster-autoscaler"
+	Headroom               = "headroom-pause"
+	controllerName         = "brimble-cluster-autoscaler"
+	policyName             = "brimble-scaling-policy"
+	credentialsName        = "brimble-autoscaler-credentials"
+	priorityName           = "brimble-headroom"
+	controllerPriorityName = "brimble-scaling-controller"
+	maxHeadroomPods        = 1000
+)
 
 var imagePin = regexp.MustCompile(`^[a-zA-Z0-9./:_-]+:[a-zA-Z0-9._-]+@sha256:[a-f0-9]{64}$`)
 var poolName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 var kubernetesVersion = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.[0-9]+$`)
 
 type rendered struct {
-	Items []map[string]any
+	deployments map[string]bool
+	manifest    []byte
+	items       []map[string]any
 }
 
 func Supports(name string) bool { return name == Autoscaler || name == Headroom }
@@ -45,11 +49,8 @@ func validate(plan *nodepb.InstallPlan) error {
 		}
 		seen[name] = true
 		if name == Autoscaler {
-			release, version := kubernetesVersion.FindStringSubmatch(
-				plan.GetKubernetesVersion(),
-			), kubernetesVersion.FindStringSubmatch(
-				strings.TrimPrefix(component.GetVersion(), "v"),
-			)
+			release := kubernetesVersion.FindStringSubmatch(plan.GetKubernetesVersion())
+			version := kubernetesVersion.FindStringSubmatch(strings.TrimPrefix(component.GetVersion(), "v"))
 			if len(release) == 0 || len(version) == 0 || release[1] != version[1] || release[2] != version[2] || !imagePin.MatchString(component.GetImage()) ||
 				!strings.Contains(component.GetImage(), ":v"+strings.TrimPrefix(component.GetVersion(), "v")+"@sha256:") {
 				return fmt.Errorf("autoscaler requires a digest-pinned image/version matching the Kubernetes minor")
@@ -80,6 +81,7 @@ func validate(plan *nodepb.InstallPlan) error {
 func labels(name string) map[string]string {
 	return map[string]string{"app.kubernetes.io/name": name, "app.kubernetes.io/managed-by": "brimble", "app.kubernetes.io/part-of": "brimble-scaling"}
 }
+
 func object(kind, api, name string, body map[string]any) map[string]any {
 	metadata := map[string]any{"name": name, "labels": labels(name)}
 	if kind != "Namespace" && kind != "ClusterRole" && kind != "ClusterRoleBinding" && kind != "PriorityClass" {
@@ -93,9 +95,6 @@ func object(kind, api, name string, body map[string]any) map[string]any {
 }
 
 func render(plan *nodepb.InstallPlan, config *Config) (rendered, error) {
-	if err := validate(plan); err != nil {
-		return rendered{}, err
-	}
 	items := []map[string]any{
 		{
 			"apiVersion": "v1",
@@ -136,13 +135,42 @@ func render(plan *nodepb.InstallPlan, config *Config) (rendered, error) {
 					cpu = integerQuantity(int64(pool.GetHeadroomCpuMillis()/1000), 1000, []string{"", "k", "M"})
 				}
 				memory := integerQuantity(int64(pool.GetHeadroomMemoryMib()), 1024, []string{"Mi", "Gi", "Ti", "Pi"})
-				spec := map[string]any{"automountServiceAccountToken": false, "priorityClassName": priorityName, "terminationGracePeriodSeconds": 0, "nodeSelector": map[string]string{"brimble.app/pool": pool.GetName(), "brimble.app/role": "worker"}, "securityContext": podSecurity(), "containers": []any{map[string]any{"name": "reserve", "image": component.GetImage(), "imagePullPolicy": "IfNotPresent", "resources": map[string]any{"requests": map[string]string{"cpu": cpu, "memory": memory}}, "securityContext": containerSecurity()}}}
+				spec := map[string]any{
+					"automountServiceAccountToken":  false,
+					"priorityClassName":             priorityName,
+					"terminationGracePeriodSeconds": 0,
+					"nodeSelector":                  map[string]string{"brimble.app/pool": pool.GetName(), "brimble.app/role": "worker"},
+					"securityContext":               podSecurity(),
+					"containers": []any{map[string]any{
+						"name":            "reserve",
+						"image":           component.GetImage(),
+						"imagePullPolicy": "IfNotPresent",
+						"resources":       map[string]any{"requests": map[string]string{"cpu": cpu, "memory": memory}},
+						"securityContext": containerSecurity(),
+					}},
+				}
 				items = append(items, deployment(name, int(pool.GetHeadroomPods()), spec, nil))
 			}
 		}
 	}
 	items = append(items, object("ConfigMap", "v1", policyName, map[string]any{"data": policy}))
-	return rendered{Items: items}, nil
+	manifest, err := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "List", "items": items})
+	if err != nil {
+		return rendered{}, err
+	}
+	// Normalize numbers and nested maps once, before polling Kubernetes.
+	expected, err := readList(manifest)
+	if err != nil {
+		return rendered{}, err
+	}
+	deployments := make(map[string]bool)
+	for _, item := range expected {
+		if item["kind"] == "Deployment" {
+			metadata := objectMap(item["metadata"])
+			deployments[text(metadata["namespace"])+"/"+text(metadata["name"])] = true
+		}
+	}
+	return rendered{manifest: manifest, items: expected, deployments: deployments}, nil
 }
 
 // Inputs are integer millicores/MiB; render their canonical units without a quantity-parser dependency.
@@ -173,9 +201,11 @@ func podSecurity() map[string]any {
 		"seccompProfile": map[string]string{"type": "RuntimeDefault"},
 	}
 }
+
 func containerSecurity() map[string]any {
 	return map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []string{"ALL"}}}
 }
+
 func deployment(name string, replicas int, spec map[string]any, annotations map[string]string) map[string]any {
 	selector := map[string]string{"app.kubernetes.io/name": name}
 	metadata := map[string]any{"labels": labels(name)}
