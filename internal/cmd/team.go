@@ -35,22 +35,21 @@ func newTeamListCmd() *cobra.Command {
 		Aliases: []string{"ls"},
 		Short:   "List your teams",
 		Args:    cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				var teams []client.Team
-				err := ui.WithSpinner("Loading teams…", func() error {
-					var err error
-					teams, err = coreClient.ListTeams(ctx)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(teams)
-				}
-				return printTeamList(teams)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			var teams []client.Team
+			err := ui.WithSpinner("Loading teams…", func() error {
+				var err error
+				teams, err = coreClient.ListTeams(ctx)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(teams)
+			}
+			return printTeamList(teams)
 		},
 	}
 }
@@ -66,46 +65,45 @@ BRIMBLE_TEAM_ID override everything for a single command.`,
 		Example: `  brimble team switch acme
   brimble team switch personal`,
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				arg := argOr(args, 0)
-				if arg == "" && ui.IsInteractive() {
-					teams, err := loadTeams(ctx)
-					if err != nil {
-						return err
-					}
-					opts := []ui.Option{{Label: "Personal workspace", Value: personalWorkspace}}
-					for _, t := range teams {
-						label := t.Name
-						if t.ID == cfg.TeamID {
-							label += ui.Dim("  (current)")
-						}
-						opts = append(opts, ui.Option{Label: label, Value: t.ID})
-					}
-					if arg, err = ui.Select("Switch to", opts); err != nil {
-						return err
-					}
-				}
-				if arg == "" {
-					return fmt.Errorf("pass a team name, or \"personal\"")
-				}
-				if arg == personalWorkspace || strings.EqualFold(arg, "personal") {
-					if err := config.SaveTeam(cfg.ConfigPath, "", ""); err != nil {
-						return err
-					}
-					ui.Success("Switched to your personal workspace")
-					return nil
-				}
-				t, err := pickTeam(ctx, arg)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			arg := argOr(args, 0)
+			if arg == "" && ui.IsInteractive() {
+				teams, err := loadTeams(ctx)
 				if err != nil {
 					return err
 				}
-				if err := config.SaveTeam(cfg.ConfigPath, t.ID, t.Name); err != nil {
+				opts := []ui.Option{{Label: "Personal workspace", Value: personalWorkspace}}
+				for _, t := range teams {
+					label := t.Name
+					if t.ID == cfg.TeamID {
+						label += ui.Dim("  (current)")
+					}
+					opts = append(opts, ui.Option{Label: label, Value: t.ID})
+				}
+				if arg, err = ui.Select("Switch to", opts); err != nil {
 					return err
 				}
-				ui.Success("Switched to %s", t.Name)
+			}
+			if arg == "" {
+				return fmt.Errorf("pass a team name, or \"personal\"")
+			}
+			if arg == personalWorkspace || strings.EqualFold(arg, "personal") {
+				if err := config.SaveTeam(cfg.ConfigPath, "", ""); err != nil {
+					return err
+				}
+				ui.Success("Switched to your personal workspace")
 				return nil
-			})
+			}
+			t, err := pickTeam(ctx, arg)
+			if err != nil {
+				return err
+			}
+			if err := config.SaveTeam(cfg.ConfigPath, t.ID, t.Name); err != nil {
+				return err
+			}
+			ui.Success("Switched to %s", t.Name)
+			return nil
 		},
 	}
 	return cmd
@@ -116,26 +114,25 @@ func newTeamGetCmd() *cobra.Command {
 		Use:   "get [team]",
 		Short: "Show a team",
 		Args:  cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				t, err := pickTeam(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				var team client.Team
-				err = ui.WithSpinner("Loading team…", func() error {
-					var err error
-					team, err = coreClient.GetTeam(ctx, cmp.Or(t.Slug, t.Name))
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(team)
-				}
-				return printTeamView(team)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			t, err := pickTeam(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			var team client.Team
+			err = ui.WithSpinner("Loading team…", func() error {
+				var err error
+				team, err = coreClient.GetTeam(ctx, cmp.Or(t.Slug, t.Name))
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(team)
+			}
+			return printTeamView(team)
 		},
 	}
 }
@@ -145,22 +142,21 @@ func newTeamMembersCmd() *cobra.Command {
 		Use:   "members [team]",
 		Short: "List a team's members",
 		Args:  cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				t, err := pickTeam(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				members, err := loadMembers(ctx, t)
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(members)
-				}
-				printTeamMembers(t.Name, members)
-				return nil
-			})
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			t, err := pickTeam(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			members, err := loadMembers(ctx, t)
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(members)
+			}
+			printTeamMembers(t.Name, members)
+			return nil
 		},
 	}
 }
@@ -172,27 +168,26 @@ func newTeamInviteCmd() *cobra.Command {
 		Short:   "Invite people to a team",
 		Example: "  brimble team invite ada@example.com grace@example.com --role MEMBER",
 		Args:    cobra.MinimumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				role = strings.ToUpper(role)
-				switch role {
-				case "ADMINISTRATOR", "MEMBER", "VIEWER":
-				default:
-					return fmt.Errorf("--role must be ADMINISTRATOR, MEMBER or VIEWER")
-				}
-				t, err := pickTeam(ctx, team)
-				if err != nil {
-					return err
-				}
-				err = ui.WithSpinner("Sending invitations…", func() error {
-					return coreClient.InviteMembers(ctx, t.ID, args, role)
-				})
-				if err != nil {
-					return err
-				}
-				ui.Success("Invited %s to %s as %s", strings.Join(args, ", "), t.Name, strings.ToLower(role))
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			role = strings.ToUpper(role)
+			switch role {
+			case "ADMINISTRATOR", "MEMBER", "VIEWER":
+			default:
+				return fmt.Errorf("--role must be ADMINISTRATOR, MEMBER or VIEWER")
+			}
+			t, err := pickTeam(ctx, team)
+			if err != nil {
+				return err
+			}
+			err = ui.WithSpinner("Sending invitations…", func() error {
+				return coreClient.InviteMembers(ctx, t.ID, args, role)
 			})
+			if err != nil {
+				return err
+			}
+			ui.Success("Invited %s to %s as %s", strings.Join(args, ", "), t.Name, strings.ToLower(role))
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&team, "to", "", "Team to invite to (default: current team)")
@@ -207,38 +202,37 @@ func newTeamRemoveCmd() *cobra.Command {
 		Use:   "remove <email>",
 		Short: "Remove a member from a team",
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				t, err := pickTeam(ctx, team)
-				if err != nil {
-					return err
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			t, err := pickTeam(ctx, team)
+			if err != nil {
+				return err
+			}
+			members, err := loadMembers(ctx, t)
+			if err != nil {
+				return err
+			}
+			var target *client.TeamMember
+			for i := range members {
+				if strings.EqualFold(members[i].Email, args[0]) || members[i].Username == args[0] || members[i].ID == args[0] {
+					target = &members[i]
 				}
-				members, err := loadMembers(ctx, t)
-				if err != nil {
-					return err
-				}
-				var target *client.TeamMember
-				for i := range members {
-					if strings.EqualFold(members[i].Email, args[0]) || members[i].Username == args[0] || members[i].ID == args[0] {
-						target = &members[i]
-					}
-				}
-				if target == nil {
-					return fmt.Errorf("%s is not a member of %s", args[0], t.Name)
-				}
-				ok, err := confirmOrAbort(yes, fmt.Sprintf("Remove %s from %s?", target.Email, t.Name), true)
-				if err != nil || !ok {
-					return err
-				}
-				err = ui.WithSpinner("Removing…", func() error {
-					return coreClient.RemoveMember(ctx, t.ID, target.ID)
-				})
-				if err != nil {
-					return err
-				}
-				ui.Success("Removed %s from %s", target.Email, t.Name)
-				return nil
+			}
+			if target == nil {
+				return fmt.Errorf("%s is not a member of %s", args[0], t.Name)
+			}
+			ok, err := confirmOrAbort(yes, fmt.Sprintf("Remove %s from %s?", target.Email, t.Name), true)
+			if err != nil || !ok {
+				return err
+			}
+			err = ui.WithSpinner("Removing…", func() error {
+				return coreClient.RemoveMember(ctx, t.ID, target.ID)
 			})
+			if err != nil {
+				return err
+			}
+			ui.Success("Removed %s from %s", target.Email, t.Name)
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&team, "from", "", "Team to remove from (default: current team)")

@@ -46,44 +46,43 @@ to use in CI. Ctrl+C stops following; the deployment keeps running.`,
   brimble deploy my-site --dir ./dist
   brimble deploy --restart`,
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, created, err := resolveDeployTarget(ctx, argOr(args, 0))
-				if err != nil || created {
-					return err
-				}
-				project, err := projectData(ctx, &ref)
-				if err != nil {
-					return err
-				}
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, created, err := resolveDeployTarget(ctx, argOr(args, 0))
+			if err != nil || created {
+				return err
+			}
+			project, err := projectData(ctx, &ref)
+			if err != nil {
+				return err
+			}
 
-				var logID string
-				if dir != "" || project.Repo == nil {
-					if restart {
-						return fmt.Errorf("--restart is not supported for static upload projects")
-					}
-					if dir == "" {
-						dir = "."
-					}
-					if project.Repo != nil {
-						return fmt.Errorf("%s deploys from %s — --dir is only for static upload projects", ref.Display(), project.Repo.Label())
-					}
-					logID, err = uploadDrop(ctx, client.DropOpts{ProjectID: ref.ID, TeamID: cfg.TeamID}, dir, ref.Display())
-				} else {
-					var body json.RawMessage
-					if restart {
-						body, err = json.Marshal(client.RedeployRequest{StartOnly: true})
-						if err != nil {
-							return err
-						}
-					}
-					logID, err = redeploy(ctx, ref, body, restart)
+			var logID string
+			if dir != "" || project.Repo == nil {
+				if restart {
+					return fmt.Errorf("--restart is not supported for static upload projects")
 				}
-				if err != nil {
-					return err
+				if dir == "" {
+					dir = "."
 				}
-				return afterDeployStarted(ctx, ref, logID, detach, !noLogs)
-			})
+				if project.Repo != nil {
+					return fmt.Errorf("%s deploys from %s — --dir is only for static upload projects", ref.Display(), project.Repo.Label())
+				}
+				logID, err = uploadDrop(ctx, client.DropOpts{ProjectID: ref.ID, TeamID: cfg.TeamID}, dir, ref.Display())
+			} else {
+				var body json.RawMessage
+				if restart {
+					body, err = json.Marshal(client.RedeployRequest{StartOnly: true})
+					if err != nil {
+						return err
+					}
+				}
+				logID, err = redeploy(ctx, ref, body, restart)
+			}
+			if err != nil {
+				return err
+			}
+			return afterDeployStarted(ctx, ref, logID, detach, !noLogs)
 		},
 	}
 

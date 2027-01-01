@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -23,40 +22,39 @@ func newMetaCmd() *cobra.Command {
 	cmd.AddCommand(&cobra.Command{
 		Use:   "regions",
 		Short: "List regions",
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				var catalog client.RegionCatalog
-				err := ui.WithSpinner("Loading regions…", func() error {
-					var err error
-					catalog, err = coreClient.GetRegions(ctx)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(catalog)
-				}
-				var rows [][]string
-				for _, r := range catalog.Regions() {
-					status := ui.Green("available")
-					switch {
-					case !r.Enabled || !r.Available:
-						status = ui.Dim("unavailable")
-					case r.Eligible != nil && !*r.Eligible:
-						status = ui.Yellow("not in your plan")
-					}
-					name := r.Name
-					if r.Default {
-						name += ui.Dim(" (default)")
-					}
-					rows = append(rows, []string{name, r.Type, r.Country, r.Provider, status, r.ID})
-				}
-				fmt.Fprintln(os.Stdout)
-				ui.Table([]string{"REGION", "FOR", "COUNTRY", "PROVIDER", "STATUS", "ID"}, rows)
-				fmt.Fprintln(os.Stdout)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			var catalog client.RegionCatalog
+			err := ui.WithSpinner("Loading regions…", func() error {
+				var err error
+				catalog, err = coreClient.GetRegions(ctx)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(catalog)
+			}
+			var rows [][]string
+			for _, r := range catalog.Regions() {
+				status := ui.Green("available")
+				switch {
+				case !r.Enabled || !r.Available:
+					status = ui.Dim("unavailable")
+				case r.Eligible != nil && !*r.Eligible:
+					status = ui.Yellow("not in your plan")
+				}
+				name := r.Name
+				if r.Default {
+					name += ui.Dim(" (default)")
+				}
+				rows = append(rows, []string{name, r.Type, r.Country, r.Provider, status, r.ID})
+			}
+			fmt.Fprintln(os.Stdout)
+			ui.Table([]string{"REGION", "FOR", "COUNTRY", "PROVIDER", "STATUS", "ID"}, rows)
+			fmt.Fprintln(os.Stdout)
+			return nil
 		},
 	})
 
@@ -64,27 +62,26 @@ func newMetaCmd() *cobra.Command {
 	plans := &cobra.Command{
 		Use:   "plans",
 		Short: "List plans and prices",
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				var data json.RawMessage
-				err := ui.WithSpinner("Loading plans…", func() error {
-					var err error
-					data, err = coreClient.GetPlans(ctx)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(data)
-				}
-				var byKey map[string]planInfo
-				if err := json.Unmarshal(data, &byKey); err != nil {
-					return printResult(data)
-				}
-				printPlans(byKey, features)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			var data json.RawMessage
+			err := ui.WithSpinner("Loading plans…", func() error {
+				var err error
+				data, err = coreClient.GetPlans(ctx)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(data)
+			}
+			var byKey map[string]planInfo
+			if err := json.Unmarshal(data, &byKey); err != nil {
+				return printResult(data)
+			}
+			printPlans(byKey, features)
+			return nil
 		},
 	}
 	plans.Flags().BoolVar(&features, "features", false, "List what each plan includes")
@@ -93,31 +90,30 @@ func newMetaCmd() *cobra.Command {
 	cmd.AddCommand(&cobra.Command{
 		Use:   "frameworks",
 		Short: "List frameworks",
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				var frameworks []client.Framework
-				err := ui.WithSpinner("Loading frameworks…", func() error {
-					var err error
-					frameworks, err = coreClient.GetFrameworks(ctx)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(frameworkSlugs(frameworks))
-				}
-				rows := make([][]string, 0, len(frameworks))
-				for _, f := range frameworks {
-					if f.Slug != "" {
-						rows = append(rows, []string{cmp.Or(f.Name, f.Slug), f.Slug, f.Type})
-					}
-				}
-				fmt.Fprintln(os.Stdout)
-				ui.Table([]string{"FRAMEWORK", "SLUG", "TYPE"}, rows)
-				fmt.Fprintln(os.Stdout)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			var frameworks []client.Framework
+			err := ui.WithSpinner("Loading frameworks…", func() error {
+				var err error
+				frameworks, err = coreClient.GetFrameworks(ctx)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(frameworkSlugs(frameworks))
+			}
+			rows := make([][]string, 0, len(frameworks))
+			for _, f := range frameworks {
+				if f.Slug != "" {
+					rows = append(rows, []string{cmp.Or(f.Name, f.Slug), f.Slug, f.Type})
+				}
+			}
+			fmt.Fprintln(os.Stdout)
+			ui.Table([]string{"FRAMEWORK", "SLUG", "TYPE"}, rows)
+			fmt.Fprintln(os.Stdout)
+			return nil
 		},
 	})
 

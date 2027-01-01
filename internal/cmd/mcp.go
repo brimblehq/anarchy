@@ -43,8 +43,9 @@ Supported: ` + strings.Join(agents.IDs(), ", "),
   brimble mcp --all --auth api-key # every detected agent, no prompts
   brimble mcp status
   brimble mcp disconnect cursor`,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error { return runMCPConnect(ctx, args, f) })
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			return runMCPConnect(ctx, args, f)
 		},
 	}
 	addMCPConnectFlags(cmd, &f)
@@ -52,8 +53,9 @@ Supported: ` + strings.Join(agents.IDs(), ", "),
 	connect := &cobra.Command{
 		Use:   "connect [agent...]",
 		Short: "Connect Brimble to coding agents (same as `brimble mcp`)",
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error { return runMCPConnect(ctx, args, f) })
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			return runMCPConnect(ctx, args, f)
 		},
 	}
 	addMCPConnectFlags(connect, &f)
@@ -133,7 +135,7 @@ func runMCPConnect(ctx context.Context, args []string, f mcpFlags) error {
 			o.Status, o.Message = "manual", t.Instructions(opts.URL)
 			if !jsonOutput() {
 				ui.Info("%s — finish in the app:", t.Name)
-				for _, line := range strings.Split(o.Message, "\n") {
+				for line := range strings.SplitSeq(o.Message, "\n") {
 					ui.Hint("%s", line)
 				}
 			}
@@ -170,7 +172,7 @@ func runMCPConnect(ctx context.Context, args []string, f mcpFlags) error {
 					where = "its MCP config"
 				}
 				ui.Hint("Add this to %s yourself:", tildePath(env, where))
-				for _, line := range strings.Split(t.Snippet(agentOpts), "\n") {
+				for line := range strings.SplitSeq(t.Snippet(agentOpts), "\n") {
 					ui.Hint("  %s", line)
 				}
 			}

@@ -96,33 +96,32 @@ func newVolumeListCmd() *cobra.Command {
 		Aliases: []string{"ls"},
 		Short:   "List volumes",
 		Args:    cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				volumes, err := loadVolumes(ctx)
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(volumes)
-				}
-				ui.Title("Volumes" + teamSuffix())
-				if len(volumes) == 0 {
-					ui.Muted("  No volumes yet")
-					fmt.Fprintln(os.Stdout)
-					return nil
-				}
-				rows := make([][]string, 0, len(volumes))
-				for _, v := range volumes {
-					region := ""
-					if v.Region != nil {
-						region = v.Region.Name
-					}
-					rows = append(rows, []string{v.Name, v.Type, fmt.Sprintf("%d GB", v.Size), region, volumeAttachment(v), formatAgo(v.CreatedAt)})
-				}
-				ui.Table([]string{"NAME", "TYPE", "SIZE", "REGION", "ATTACHED", "CREATED"}, rows)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			volumes, err := loadVolumes(ctx)
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(volumes)
+			}
+			ui.Title("Volumes" + teamSuffix())
+			if len(volumes) == 0 {
+				ui.Muted("  No volumes yet")
 				fmt.Fprintln(os.Stdout)
 				return nil
-			})
+			}
+			rows := make([][]string, 0, len(volumes))
+			for _, v := range volumes {
+				region := ""
+				if v.Region != nil {
+					region = v.Region.Name
+				}
+				rows = append(rows, []string{v.Name, v.Type, fmt.Sprintf("%d GB", v.Size), region, volumeAttachment(v), formatAgo(v.CreatedAt)})
+			}
+			ui.Table([]string{"NAME", "TYPE", "SIZE", "REGION", "ATTACHED", "CREATED"}, rows)
+			fmt.Fprintln(os.Stdout)
+			return nil
 		},
 	}
 }
@@ -183,41 +182,40 @@ func newVolumeSnapshotsCmd() *cobra.Command {
 		Use:   "snapshots <volume>",
 		Short: "List a volume's snapshots and its daily schedule",
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				volume, err := findVolume(ctx, args[0])
-				if err != nil {
-					return err
-				}
-				list, err := loadVolumeSnapshots(ctx, volume)
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(list)
-				}
-				ui.Title(volume.Name + " · snapshots")
-				printVolumeSchedule(list.Schedule)
-				printKV("Billable storage", formatBytes(float64(list.BillableSizeBytes)))
-				fmt.Fprintln(os.Stdout)
-				if len(list.Data) == 0 {
-					ui.Muted("  No snapshots yet")
-					fmt.Fprintln(os.Stdout)
-					return nil
-				}
-				rows := make([][]string, 0, len(list.Data))
-				for _, s := range list.Data {
-					rows = append(rows, []string{s.Name, s.Source, snapshotStatus(s.Status), snapshotBillableSize(s), snapshotExpiry(s), formatAgo(s.CreatedAt)})
-				}
-				ui.Table([]string{"NAME", "SOURCE", "STATUS", "BILLABLE", "EXPIRES", "CREATED"}, rows)
-				for _, s := range list.Data {
-					if s.FailureReason != "" {
-						ui.Muted("  %s failed: %s", s.Name, truncate(s.FailureReason, 120))
-					}
-				}
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			volume, err := findVolume(ctx, args[0])
+			if err != nil {
+				return err
+			}
+			list, err := loadVolumeSnapshots(ctx, volume)
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(list)
+			}
+			ui.Title(volume.Name + " · snapshots")
+			printVolumeSchedule(list.Schedule)
+			printKV("Billable storage", formatBytes(float64(list.BillableSizeBytes)))
+			fmt.Fprintln(os.Stdout)
+			if len(list.Data) == 0 {
+				ui.Muted("  No snapshots yet")
 				fmt.Fprintln(os.Stdout)
 				return nil
-			})
+			}
+			rows := make([][]string, 0, len(list.Data))
+			for _, s := range list.Data {
+				rows = append(rows, []string{s.Name, s.Source, snapshotStatus(s.Status), snapshotBillableSize(s), snapshotExpiry(s), formatAgo(s.CreatedAt)})
+			}
+			ui.Table([]string{"NAME", "SOURCE", "STATUS", "BILLABLE", "EXPIRES", "CREATED"}, rows)
+			for _, s := range list.Data {
+				if s.FailureReason != "" {
+					ui.Muted("  %s failed: %s", s.Name, truncate(s.FailureReason, 120))
+				}
+			}
+			fmt.Fprintln(os.Stdout)
+			return nil
 		},
 	}
 }
@@ -245,31 +243,30 @@ func newVolumeSnapshotCreateCmd() *cobra.Command {
 		Long: `Take a snapshot of a volume as it is right now. If an app is writing to the
 volume, the snapshot can hold unfinished writes. It is not a database backup.`,
 		Args: cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				volume, err := findVolume(ctx, args[0])
-				if err != nil {
-					return err
-				}
-				if name == "" {
-					name = defaultSnapshotName(time.Now())
-				}
-				var snapshot client.VolumeSnapshot
-				err = ui.WithSpinner("Starting snapshot…", func() error {
-					var err error
-					snapshot, err = coreClient.CreateVolumeSnapshot(ctx, volume.ID, name, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(snapshot)
-				}
-				ui.Success("Snapshot %s of %s started", snapshot.Name, volume.Name)
-				ui.Hint("brimble volume snapshots %s", volume.Name)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			volume, err := findVolume(ctx, args[0])
+			if err != nil {
+				return err
+			}
+			if name == "" {
+				name = defaultSnapshotName(time.Now())
+			}
+			var snapshot client.VolumeSnapshot
+			err = ui.WithSpinner("Starting snapshot…", func() error {
+				var err error
+				snapshot, err = coreClient.CreateVolumeSnapshot(ctx, volume.ID, name, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(snapshot)
+			}
+			ui.Success("Snapshot %s of %s started", snapshot.Name, volume.Name)
+			ui.Hint("brimble volume snapshots %s", volume.Name)
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "Snapshot name: lowercase letters, numbers and hyphens, up to 40 characters")
@@ -282,29 +279,28 @@ func newVolumeSnapshotDeleteCmd() *cobra.Command {
 		Use:   "delete <volume> <snapshot>",
 		Short: "Permanently delete a snapshot",
 		Args:  cobra.ExactArgs(2),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				volume, err := findVolume(ctx, args[0])
-				if err != nil {
-					return err
-				}
-				snapshot, err := findVolumeSnapshot(ctx, volume, args[1])
-				if err != nil {
-					return err
-				}
-				ok, err := confirmOrAbort(yes, fmt.Sprintf("Delete snapshot %s of %s? This cannot be undone.", snapshot.Name, volume.Name), true)
-				if err != nil || !ok {
-					return err
-				}
-				err = ui.WithSpinner("Deleting snapshot…", func() error {
-					return coreClient.DeleteVolumeSnapshot(ctx, volume.ID, snapshot.ID, cfg.TeamID)
-				})
-				if err != nil {
-					return err
-				}
-				ui.Success("Snapshot %s deleted", snapshot.Name)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			volume, err := findVolume(ctx, args[0])
+			if err != nil {
+				return err
+			}
+			snapshot, err := findVolumeSnapshot(ctx, volume, args[1])
+			if err != nil {
+				return err
+			}
+			ok, err := confirmOrAbort(yes, fmt.Sprintf("Delete snapshot %s of %s? This cannot be undone.", snapshot.Name, volume.Name), true)
+			if err != nil || !ok {
+				return err
+			}
+			err = ui.WithSpinner("Deleting snapshot…", func() error {
+				return coreClient.DeleteVolumeSnapshot(ctx, volume.ID, snapshot.ID, cfg.TeamID)
 			})
+			if err != nil {
+				return err
+			}
+			ui.Success("Snapshot %s deleted", snapshot.Name)
+			return nil
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip the confirmation prompt")
@@ -334,35 +330,34 @@ func newVolumeSnapshotExpireCmd() *cobra.Command {
 		Long: `Set or clear the date a snapshot is deleted on its own. A scheduled snapshot
 changed here is no longer managed by the volume's daily schedule.`,
 		Args: cobra.ExactArgs(2),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				expiresAt, err := snapshotExpiryFromFlags(days, never, time.Now())
-				if err != nil {
-					return err
-				}
-				volume, err := findVolume(ctx, args[0])
-				if err != nil {
-					return err
-				}
-				snapshot, err := findVolumeSnapshot(ctx, volume, args[1])
-				if err != nil {
-					return err
-				}
-				var updated client.VolumeSnapshot
-				err = ui.WithSpinner("Saving expiry…", func() error {
-					var err error
-					updated, err = coreClient.SetVolumeSnapshotExpiry(ctx, volume.ID, snapshot.ID, expiresAt, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(updated)
-				}
-				ui.Success("Snapshot %s expires: %s", updated.Name, snapshotExpiry(updated))
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			expiresAt, err := snapshotExpiryFromFlags(days, never, time.Now())
+			if err != nil {
+				return err
+			}
+			volume, err := findVolume(ctx, args[0])
+			if err != nil {
+				return err
+			}
+			snapshot, err := findVolumeSnapshot(ctx, volume, args[1])
+			if err != nil {
+				return err
+			}
+			var updated client.VolumeSnapshot
+			err = ui.WithSpinner("Saving expiry…", func() error {
+				var err error
+				updated, err = coreClient.SetVolumeSnapshotExpiry(ctx, volume.ID, snapshot.ID, expiresAt, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(updated)
+			}
+			ui.Success("Snapshot %s expires: %s", updated.Name, snapshotExpiry(updated))
+			return nil
 		},
 	}
 	cmd.Flags().IntVar(&days, "in-days", 0, "Delete the snapshot this many days from now")
@@ -386,24 +381,23 @@ func newVolumeScheduleShowCmd() *cobra.Command {
 		Use:   "show <volume>",
 		Short: "Show a volume's daily snapshot schedule",
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				volume, err := findVolume(ctx, args[0])
-				if err != nil {
-					return err
-				}
-				list, err := loadVolumeSnapshots(ctx, volume)
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(list.Schedule)
-				}
-				ui.Title(volume.Name + " · snapshot schedule")
-				printVolumeSchedule(list.Schedule)
-				fmt.Fprintln(os.Stdout)
-				return nil
-			})
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			volume, err := findVolume(ctx, args[0])
+			if err != nil {
+				return err
+			}
+			list, err := loadVolumeSnapshots(ctx, volume)
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(list.Schedule)
+			}
+			ui.Title(volume.Name + " · snapshot schedule")
+			printVolumeSchedule(list.Schedule)
+			fmt.Fprintln(os.Stdout)
+			return nil
 		},
 	}
 }
@@ -459,21 +453,20 @@ Each scheduled snapshot is deleted --keep-days after it was taken. Lowering
 --keep-days re-dates the scheduled snapshots the volume already has, so some
 can be deleted within the hour. Snapshots you took yourself are never touched.`,
 		Args: cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				input, err := scheduleInputFromFlags(cmd, hour, keep)
-				if err != nil {
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			input, err := scheduleInputFromFlags(cmd, hour, keep)
+			if err != nil {
+				return err
+			}
+			if input.RetentionDays != nil {
+				prompt := fmt.Sprintf("Keep scheduled snapshots of %s for %s? Scheduled snapshots older than that are deleted within the hour.", args[0], daysLabel(keep))
+				ok, err := confirmOrAbort(yes, prompt, true)
+				if err != nil || !ok {
 					return err
 				}
-				if input.RetentionDays != nil {
-					prompt := fmt.Sprintf("Keep scheduled snapshots of %s for %s? Scheduled snapshots older than that are deleted within the hour.", args[0], daysLabel(keep))
-					ok, err := confirmOrAbort(yes, prompt, true)
-					if err != nil || !ok {
-						return err
-					}
-				}
-				return saveVolumeSchedule(ctx, args[0], input)
-			})
+			}
+			return saveVolumeSchedule(ctx, args[0], input)
 		},
 	}
 	cmd.Flags().IntVar(&hour, "hour", 0, "Hour of the day, in UTC, the snapshot is taken (0-23)")
@@ -488,10 +481,9 @@ func newVolumeScheduleOffCmd() *cobra.Command {
 		Short: "Turn off a volume's daily snapshot",
 		Long:  `Turn off a volume's daily snapshot. Scheduled snapshots it already took are kept until they expire.`,
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				return saveVolumeSchedule(ctx, args[0], client.VolumeSnapshotScheduleInput{Enabled: false})
-			})
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			return saveVolumeSchedule(ctx, args[0], client.VolumeSnapshotScheduleInput{Enabled: false})
 		},
 	}
 }

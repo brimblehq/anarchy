@@ -1,0 +1,582 @@
+syntax = "proto3";
+
+package clusternode;
+
+option go_package = "heracle/internal/grpc/nodepb;nodepb";
+
+message CustomerAuditEvent {
+  string audit_id = 1;
+  int64 occurred_at_unix_nano = 2;
+  string username = 3;
+  string verb = 4;
+  string namespace = 5;
+  string resource = 6;
+  string name = 7;
+  string api_group = 8;
+  string subresource = 9;
+  uint32 status_code = 10;
+  bool impersonated = 11;
+  string user_agent = 12;
+}
+message ReportCustomerAuditRequest { repeated CustomerAuditEvent events = 1; }
+message ReportCustomerAuditResponse {}
+service NodeAgent {
+  rpc ReportCustomerAudit (ReportCustomerAuditRequest) returns (ReportCustomerAuditResponse) {}
+  rpc GetClusterAccessTask (GetClusterAccessTaskRequest) returns (ClusterAccessTask) {}
+  rpc ReportClusterAccessTask (ClusterAccessReport) returns (ClusterAccessReceipt) {}
+  // Enroll uses a join token. Repeating the same WireGuard key rotates the machine token.
+  rpc Enroll (EnrollRequest) returns (EnrollResponse) {}
+  rpc Register (RegisterRequest) returns (RegisterResponse) {}
+  rpc GetAssignment (GetAssignmentRequest) returns (Assignment) {}
+  rpc Report (ReportRequest) returns (ReportResponse) {}
+  rpc GetSnapshotTask (GetSnapshotTaskRequest) returns (SnapshotTask) {}
+  rpc ReportSnapshot (ReportSnapshotRequest) returns (ReportSnapshotResponse) {}
+  rpc GetEtcdMaintenanceTask (GetEtcdMaintenanceTaskRequest) returns (EtcdMaintenanceTask) {}
+  rpc ReportEtcdMaintenance (ReportEtcdMaintenanceRequest) returns (ReportEtcdMaintenanceResponse) {}
+  rpc GetNetwork (GetNetworkRequest) returns (NetworkConfig) {}
+  rpc ReportLoadBalancerServices (LoadBalancerServiceSnapshot) returns (LoadBalancerServiceReceipt) {}
+  rpc GetAutoscalerPlan (AutoscalerPlanRequest) returns (InstallPlan) {}
+  // Only the designated managed control plane may enroll. The key never leaves the cluster.
+  rpc IssueAutoscalerCertificate (AutoscalerCSR) returns (AutoscalerCertificate) {}
+  rpc IssueNodeLoadBalancerCertificate (NodeLoadBalancerCertificateRequest) returns (LoadBalancerCertificate) {}
+  rpc IssueEdgeLoadBalancerCertificate (EdgeLoadBalancerCertificateRequest) returns (LoadBalancerCertificate) {}
+  rpc ListEdgeClusters (EdgeClustersRequest) returns (EdgeClusterList) {}
+  // Rotating the key preserves the address. Nodes initiate the tunnel to the edge.
+  rpc GetEdgeNetwork (EdgeNetworkRequest) returns (NetworkConfig) {}
+  rpc GetLoadBalancerAddresses (LoadBalancerAddressRequest) returns (LoadBalancerAddressList) {}
+}
+
+message GetClusterAccessTaskRequest { bool scoped_roles = 1; }
+message ClusterAccessLease {
+  string access_level = 3;
+  string service_account = 1;
+  int64 expires_at_unix = 2;
+}
+message ClusterAccessTask {
+  bool enabled = 1;
+  bool dedicated_control_planes = 2;
+  string task_id = 3;
+  string claim = 4;
+  string service_account = 5;
+  int64 expires_at_unix = 6;
+  repeated ClusterAccessLease leases = 7;
+  string policy_claim = 8;
+  bool customer_operators = 9;
+}
+message ClusterAccessReport {
+  string task_id = 1;
+  string claim = 2;
+  // Require TLS and seal the token at rest.
+  string token = 3;
+  int64 expires_at_unix = 4;
+  string policy_claim = 5;
+  string error_code = 6;
+  bool customer_operators = 7;
+}
+message ClusterAccessReceipt { bool accepted = 1; }
+
+message AutoscalerPlanRequest {
+  // Repeat the last applied protection ID on every poll or the confirmation expires.
+  string protected_removal_request_id = 1;
+  // All workers outside removable_nodes must be protected before any removal.
+  repeated string protected_nodes = 2;
+}
+// Remove the previous protection annotations when the plan omits this message.
+message ScaleDownProtection {
+  string removal_request_id = 1;
+  // Apply scale-down-disabled to every worker outside this list.
+  // A removable node that holds a claimed volume on its own disk gets it too.
+  repeated string removable_nodes = 2;
+  // Keep deletion taints while a drain is in progress.
+  bool clear_deletion_taints = 3;
+}
+message AutoscalerCSR { bytes csr_der = 1; }
+message AutoscalerCertificate {
+  string cluster_id = 1;
+  string address = 2;
+  bytes ca_pem = 3;
+  bytes certificate_pem = 4;
+}
+
+message NodeLoadBalancerCertificateRequest {
+  string csr_pem = 1;
+}
+
+message EdgeLoadBalancerCertificateRequest {
+  string cluster_id = 1;
+  string machine_id = 2;
+  string csr_pem = 3;
+}
+
+message EdgeClustersRequest {
+  string machine_id = 1;
+}
+
+message EdgeClusterList {
+  repeated string cluster_ids = 1;
+}
+
+message EdgeNetworkRequest {
+  string cluster_id = 1;
+  string machine_id = 2;
+  // Use a separate WireGuard key per cluster.
+  string wireguard_public_key = 3;
+  int32 listen_port = 4;
+}
+
+message LoadBalancerCertificate {
+  string certificate_pem = 1;
+  string authority_pem = 2;
+  int64 renew_at_unix = 3;
+  int64 expires_at_unix = 4;
+}
+
+message LoadBalancerServiceSnapshot {
+  string resource_version = 1;
+  repeated LoadBalancerService services = 2;
+}
+
+message LoadBalancerService {
+  string namespace = 1;
+  string name = 2;
+  string uid = 3;
+  int64 generation = 4;
+  string external_traffic_policy = 5;
+  repeated LoadBalancerServicePort ports = 6;
+  // Unix seconds. Older services keep their routes when the port budget is exhausted.
+  int64 created_unix = 7;
+  // The only client addresses the customer lets in (spec.loadBalancerSourceRanges), as CIDRs. Empty lets everyone in.
+  repeated string source_ranges = 8;
+  // Echo this hash to avoid applying a status to newer settings.
+  string spec_hash = 9;
+}
+
+message LoadBalancerServicePort {
+  string name = 1;
+  string protocol = 2;
+  int32 port = 3;
+  int32 node_port = 4;
+}
+
+message LoadBalancerServiceReceipt {
+  string resource_version = 1;
+}
+
+message LoadBalancerAddressRequest {
+}
+
+message LoadBalancerAddressList {
+  repeated LoadBalancerServiceAddress addresses = 1;
+  repeated LoadBalancerServiceState states = 2;
+}
+
+message LoadBalancerServiceAddress {
+  string uid = 1;
+  string ip = 2;
+}
+
+message LoadBalancerServiceState {
+  string uid = 1;
+  string spec_hash = 2;
+  string state = 3;
+  string reason = 4;
+  string message = 5;
+}
+
+message EnrollRequest {
+  string node_name = 1;
+  string wireguard_public_key = 2;
+  string wireguard_endpoint = 3;
+}
+
+message EnrollResponse {
+  // Store the machine token in a 0600 file.
+  string machine_token = 1;
+  string machine_id = 2;
+  string cluster_id = 3;
+  string role = 4;
+  string pool = 5;
+}
+
+message GetNetworkRequest {
+  repeated string capabilities = 1;
+}
+
+message NetworkConfig {
+  reserved 1;
+  reserved "enabled";
+  string address = 2;
+  int32 listen_port = 3;
+  int32 mtu = 4;
+  repeated WireGuardPeer peers = 5;
+  // The only ports peers may open on this node through the WireGuard interface. Drop everything else arriving on it.
+  repeated PortRange allowed_ports = 6;
+  // Only these sources may reach TCP 10443. An empty list denies all traffic.
+  repeated string load_balancer_sources = 7;
+  // Match peer rules before allowed_ports and drop all other traffic from that source.
+  repeated PeerRule peer_rules = 8;
+}
+
+message PeerRule {
+  string source = 1;
+  repeated PortRange ports = 2;
+}
+
+message PortRange {
+  string protocol = 1;
+  int32 first = 2;
+  int32 last = 3;
+}
+
+message WireGuardPeer {
+  string public_key = 1;
+  string endpoint = 2;
+  repeated string allowed_ips = 3;
+}
+
+message GetSnapshotTaskRequest {
+  bool public_upload_supported = 1;
+}
+
+message SnapshotTask {
+  string snapshot_id = 1;
+  // Never log this pre-signed URL.
+  string upload_url = 2;
+  string recipient = 3;
+  int64 max_bytes = 4;
+  // Only trusted platform destinations may use the platform network. Missing means public only.
+  bool platform_storage = 5;
+}
+
+message ReportSnapshotRequest {
+  string snapshot_id = 1;
+  string status = 2;
+  string detail = 3;
+  int64 size_bytes = 4;
+  string sha256 = 5;
+  string k3s_version = 6;
+  // The server token fingerprint prevents restoring another cluster's snapshot.
+  string token_fingerprint = 7;
+}
+
+message GetEtcdMaintenanceTaskRequest {}
+
+message EtcdMaintenanceTask {
+  string task_id = 1;
+  bool allow_leader = 2;
+  int64 timeout_seconds = 3;
+}
+
+message ReportEtcdMaintenanceRequest {
+  string task_id = 1;
+  string status = 2;
+  string detail = 3;
+  int64 db_size_before_bytes = 4;
+  int64 db_size_after_bytes = 5;
+}
+
+message ReportEtcdMaintenanceResponse {
+  bool accepted = 1;
+}
+
+message ReportSnapshotResponse {
+  // Discard the result if the task has expired or been reassigned.
+  bool accepted = 1;
+}
+
+message Preflight {
+  bool passed = 1;
+  repeated string failures = 2;
+}
+
+message RegisterRequest {
+  bool pool_management_supported = 7;
+  bool byo_detach_supported = 9;
+  string node_name = 1;
+  string arch = 2;
+  string cli_version = 3;
+  Preflight preflight = 4;
+  string wireguard_public_key = 5;
+  // Only BYO machines supply an endpoint. Core provides the address for managed machines.
+  string wireguard_endpoint = 6;
+  bool rotate_token = 8;
+}
+
+message RegisterResponse {
+  string cluster_id = 1;
+  string machine_id = 2;
+  repeated string warnings = 3;
+  // Replace the first-boot token on disk. Its Register access expires on first use of this token.
+  string machine_token = 4;
+}
+
+message GetAssignmentRequest {}
+
+message Artifact {
+  string url = 1;
+  string sha256 = 2;
+}
+
+message Component {
+  string name = 1;
+  string version = 2;
+  Artifact chart = 3;
+  string image = 4;
+  bool bundled = 5;
+}
+
+message NodePool {
+  string name = 1;
+  int32 min = 2;
+  int32 max = 3;
+  int32 headroom_pods = 4;
+  int32 headroom_cpu_millis = 5;
+  int32 headroom_memory_mib = 6;
+}
+
+message NodeTaint { string key = 1; string value = 2; string effect = 3; }
+message WorkerAction {
+  bool finalize_removal = 9;
+  string node_name = 1;
+  string provider_id = 2;
+  string pool = 3;
+  bool remove = 4;
+  map<string, string> labels = 5;
+  repeated NodeTaint taints = 6;
+  repeated string previous_label_keys = 7;
+  repeated NodeTaint previous_taints = 8;
+  // Undo this operation's own cordon when a blocked drain is cancelled.
+  bool rollback_cordon = 10;
+  bool force_eviction = 11;
+  int64 force_eviction_before_unix = 12;
+  // Only for a confirmed dead machine during pool removal.
+  bool lost = 13;
+  // Recheck etcd quorum before removing the dead member.
+  bool control_plane = 14;
+  string node_ip = 15;
+  // Only a lost BYO machine can be removed with local data loss.
+  bool abandon_local_data = 16;
+}
+
+message NodeResources {
+  int32 kube_cpu_millis = 1;
+  int32 kube_memory_mib = 2;
+  int32 system_cpu_millis = 3;
+  int32 system_memory_mib = 4;
+  int32 eviction_memory_mib = 5;
+  string allocatable_cpu = 6;
+  string allocatable_memory = 7;
+  int32 floor_cpu_millis = 8;
+  int32 floor_memory_mib = 9;
+  int32 capacity_cpu_millis = 10;
+  int32 capacity_memory_mib = 11;
+}
+
+message InstallPlan {
+  int32 reserved_cpu_millis = 42;
+  int32 reserved_memory_mib = 43;
+  repeated WorkerAction worker_actions = 35;
+  repeated NodeTaint taints = 36;
+  // Echo assignment_id in every Report for this plan.
+  string assignment_id = 1;
+  string phase = 2;
+  string role = 3;
+  int32 attempt = 4;
+  string cluster_id = 5;
+  string node_name = 6;
+  string kubernetes_version = 7;
+  string k3s_version = 8;
+  Artifact k3s_binary = 9;
+  Artifact k3s_airgap_images = 10;
+  string cilium_version = 11;
+  Artifact cilium_chart = 12;
+  string etcd_version = 13;
+  Artifact etcd_archive = 14;
+  repeated Component components = 15;
+  repeated NodePool node_pools = 16;
+  string join_url = 17;
+  // Store the join token in a 0600 file and keep it out of logs and command lines.
+  string join_token = 18;
+  repeated string tls_sans = 19;
+  string node_ip = 20;
+  map<string, string> labels = 21;
+  bool dedicated_control_plane = 22;
+  int32 control_planes = 23;
+  // Use the full provider ID from Core.
+  string provider_id = 24;
+  string pod_cidr = 25;
+  string service_cidr = 26;
+  uint32 cilium_mtu = 27;
+  // Only the assigned components server may receive these secrets over TLS.
+  TelemetryConfig telemetry = 28;
+  repeated string remove_components = 29;
+  int64 telemetry_revision = 30;
+  bool bring_your_own = 31;
+  // Only the assigned control plane may receive these credentials.
+  StorageConfig storage = 32;
+  bool managed_storage = 33;
+  // Never send the server join token to workers.
+  string agent_join_token = 34;
+  OSPatch os_patch = 40;
+  AgentUpdate agent_update = 41;
+  ScaleDownProtection scale_down_protection = 37;
+}
+
+message OSPatch {
+  string patch_id = 1;
+  string ubuntu_snapshot = 2;
+  // Wait for the package lock without killing the other process.
+  int32 package_lock_wait_seconds = 3;
+}
+
+message AgentUpdate {
+  string version = 1;
+  // Pinned by its SHA-256 from the release process, never from a checksum file next to the download.
+  Artifact archive = 2;
+  bool rollback = 3;
+}
+
+message TelemetryConfig {
+  string tenant = 1;
+  string metrics_endpoint = 2;
+  string logs_endpoint = 3;
+  string metrics_token = 4;
+  string logs_token = 5;
+}
+
+message Assignment {
+  enum Action {
+    ACTION_UNSPECIFIED = 0;
+    WAIT = 1;
+    RUN = 2;
+    RELEASED = 3;
+  }
+  Action action = 1;
+  int32 retry_after_seconds = 2;
+  InstallPlan plan = 3;
+}
+
+message EtcdMember {
+  string name = 1;
+  bool learner = 2;
+  bool healthy = 3;
+}
+
+message Health {
+  string autoscaler_status = 24;
+  NodeResources resources = 23;
+  string k3s_version = 1;
+  bool ready = 2;
+  repeated EtcdMember etcd_members = 3;
+  string ca_certificate = 4;
+  repeated WireGuardPeerStatus wireguard_peers = 5;
+  HostHealth host = 6;
+  bool readiness_unknown = 7;
+  bool agent_token_configured = 8;
+  EtcdStorage etcd_storage = 9;
+  repeated PeerRuleDrops peer_rule_drops = 10;
+  bool peer_rule_drops_unknown = 11;
+  bool wireguard_peers_unknown = 12;
+  string agent_version = 20;
+  // Only assign phases the agent advertises.
+  repeated string capabilities = 21;
+  repeated DeprecatedAPIUse deprecated_apis = 22;
+}
+
+message DeprecatedAPIUse {
+  string group = 1;
+  string version = 2;
+  string resource = 3;
+  string subresource = 4;
+  string removed_release = 5;
+}
+
+message EtcdStorage {
+  string member_id = 1;
+  bool leader = 2;
+  int64 db_size_bytes = 3;
+  int64 db_size_in_use_bytes = 4;
+  int64 quota_bytes = 5;
+}
+
+message HostHealth {
+  NodeOSHealth node_os = 6;
+  optional uint64 memory_total_bytes = 1;
+  optional uint64 memory_available_bytes = 2;
+  repeated FilesystemHealth filesystems = 3;
+  optional bool clock_synchronized = 4;
+  string k3s_service_state = 5;
+}
+
+message FilesystemHealth {
+  string path = 1;
+  optional uint64 total_bytes = 2;
+  optional uint64 available_bytes = 3;
+  optional uint64 total_inodes = 4;
+  optional uint64 available_inodes = 5;
+}
+
+message PeerRuleDrops {
+  string source = 1;
+  int64 packets = 2;
+}
+
+message WireGuardPeerStatus {
+  string public_key = 1;
+  int64 latest_handshake = 2;
+  string endpoint = 3;
+  int64 received_bytes = 4;
+  int64 sent_bytes = 5;
+  // Only an echo reply proves two-way traffic. Older agents report byte counts alone.
+  bool probed = 6;
+  bool replied = 7;
+}
+
+message ReportRequest {
+  int64 telemetry_revision = 6;
+  string assignment_id = 1;
+  string status = 2;
+  string detail = 3;
+  Health health = 4;
+  // Observed results for this assignment's components. Never claim batch success for only a subset.
+  repeated ComponentStatus components = 5;
+}
+
+message ComponentStatus {
+  bool removed = 6;
+  string name = 1;
+  string version = 2;
+  string image = 3;
+  bool ready = 4;
+  string detail = 5;
+}
+
+message ReportResponse {
+  // Stop and request a new assignment if the current one is rejected.
+  bool accepted = 1;
+}
+
+message StorageConfig {
+  string driver = 1;
+  string storage_class = 2;
+  map<string, string> secret_data = 3;
+  map<string, string> parameters = 4;
+  // Use a broker token without cloud API permissions.
+  map<string, string> node_secret_data = 5;
+  bool snapshots_enabled = 6;
+  bool resize_enabled = 7;
+}
+
+message NodeOSHealth {
+ string baseline_version = 1;
+ string status = 2;
+ string os_release = 3;
+ string kernel = 4;
+ string arch = 5;
+ string instance_id = 6;
+ optional bool reboot_required = 7;
+ string patch_policy = 8;
+ string applied_patch_id = 9;
+ // Drain before restarting k3s or containerd.
+ optional bool runtime_restart_required = 10;
+}

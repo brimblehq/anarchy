@@ -26,12 +26,12 @@ func completionClient() *client.Core {
 
 // completeNames fetches completion candidates; a missing key or any error
 // yields no completions (and disables file fallback).
-func completeNames(fetch func(ctx context.Context, c *client.Core) ([]string, error)) ([]string, cobra.ShellCompDirective) {
+func completeNames(ctx context.Context, fetch func(ctx context.Context, c *client.Core) ([]string, error)) ([]string, cobra.ShellCompDirective) {
 	c := completionClient()
 	if c == nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	names, err := fetch(context.Background(), c)
+	names, err := fetch(ctx, c)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
@@ -45,7 +45,7 @@ func completeRunnerArg(cmd *cobra.Command, args []string, toComplete string) ([]
 	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	return completeNames(func(ctx context.Context, c *client.Core) ([]string, error) {
+	return completeNames(cmd.Context(), func(ctx context.Context, c *client.Core) ([]string, error) {
 		list, err := c.ListCiRunners(ctx, 1, 100, "")
 		if err != nil {
 			return nil, err
@@ -60,8 +60,25 @@ func completeRunnerArg(cmd *cobra.Command, args []string, toComplete string) ([]
 	})
 }
 
+func completeClusterArg(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	if len(args) > 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	return completeNames(cmd.Context(), func(ctx context.Context, c *client.Core) ([]string, error) {
+		clusters, err := c.ListClusters(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+		var names []string
+		for _, cluster := range existingClusters(clusters) {
+			names = append(names, cluster.Name)
+		}
+		return names, nil
+	})
+}
+
 func completeProjectNames(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	return completeNames(func(ctx context.Context, c *client.Core) ([]string, error) {
+	return completeNames(cmd.Context(), func(ctx context.Context, c *client.Core) ([]string, error) {
 		list, err := c.ListProjects(ctx, client.ListProjectsOpts{Limit: 100})
 		if err != nil {
 			return nil, err
@@ -77,7 +94,7 @@ func completeProjectNames(cmd *cobra.Command, args []string, toComplete string) 
 }
 
 func completeSandboxNames(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	return completeNames(func(ctx context.Context, c *client.Core) ([]string, error) {
+	return completeNames(cmd.Context(), func(ctx context.Context, c *client.Core) ([]string, error) {
 		sandboxes, err := c.ListSandboxes(ctx, "", "")
 		if err != nil {
 			return nil, err
@@ -93,7 +110,7 @@ func completeSandboxNames(cmd *cobra.Command, args []string, toComplete string) 
 }
 
 func completeGitAccountNames(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	return completeNames(func(ctx context.Context, c *client.Core) ([]string, error) {
+	return completeNames(cmd.Context(), func(ctx context.Context, c *client.Core) ([]string, error) {
 		accounts, err := c.ListGitAccounts(ctx, "github", "")
 		if err != nil {
 			return nil, err
@@ -112,7 +129,7 @@ func completeGitAccountNames(cmd *cobra.Command, args []string, toComplete strin
 }
 
 func completeSandboxRegionNames(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	return completeNames(func(ctx context.Context, c *client.Core) ([]string, error) {
+	return completeNames(cmd.Context(), func(ctx context.Context, c *client.Core) ([]string, error) {
 		regions, err := c.ListSandboxRegions(ctx, "")
 		if err != nil {
 			return nil, err
@@ -128,7 +145,7 @@ func completeSandboxRegionNames(cmd *cobra.Command, args []string, toComplete st
 }
 
 func completeSandboxSizeNames(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	return completeNames(func(ctx context.Context, c *client.Core) ([]string, error) {
+	return completeNames(cmd.Context(), func(ctx context.Context, c *client.Core) ([]string, error) {
 		sizes, err := c.ListSandboxSizes(ctx, "", "")
 		if err != nil {
 			return nil, err

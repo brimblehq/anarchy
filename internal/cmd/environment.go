@@ -85,28 +85,27 @@ func newEnvironmentListCmd() *cobra.Command {
 		Aliases: []string{"ls"},
 		Short:   "List environments",
 		Args:    cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				envs, err := loadEnvironments(ctx)
-				if err != nil {
-					return err
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			envs, err := loadEnvironments(ctx)
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(envs)
+			}
+			rows := make([][]string, 0, len(envs))
+			for _, e := range envs {
+				def := " "
+				if e.IsDefault {
+					def = ui.Green("default")
 				}
-				if jsonOutput() {
-					return printResult(envs)
-				}
-				rows := make([][]string, 0, len(envs))
-				for _, e := range envs {
-					def := " "
-					if e.IsDefault {
-						def = ui.Green("default")
-					}
-					rows = append(rows, []string{e.Name, e.Slug, def})
-				}
-				fmt.Fprintln(os.Stdout)
-				ui.Table([]string{"NAME", "SLUG", ""}, rows)
-				fmt.Fprintln(os.Stdout)
-				return nil
-			})
+				rows = append(rows, []string{e.Name, e.Slug, def})
+			}
+			fmt.Fprintln(os.Stdout)
+			ui.Table([]string{"NAME", "SLUG", ""}, rows)
+			fmt.Fprintln(os.Stdout)
+			return nil
 		},
 	}
 }
@@ -118,31 +117,30 @@ func newEnvironmentCreateCmd() *cobra.Command {
 		Short:   "Create an environment",
 		Example: "  brimble environment create staging --inherit-from production",
 		Args:    cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				parentID := ""
-				if inheritFrom != "" {
-					parent, err := pickEnvironment(ctx, inheritFrom)
-					if err != nil {
-						return err
-					}
-					parentID = parent.ID
-				}
-				var data json.RawMessage
-				err := ui.WithSpinner("Creating "+args[0]+"…", func() error {
-					var err error
-					data, err = coreClient.CreateEnvironment(ctx, args[0], parentID, cfg.TeamID)
-					return err
-				})
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			parentID := ""
+			if inheritFrom != "" {
+				parent, err := pickEnvironment(ctx, inheritFrom)
 				if err != nil {
 					return err
 				}
-				if jsonOutput() {
-					return printResult(data)
-				}
-				ui.Success("Created environment %s", args[0])
-				return nil
+				parentID = parent.ID
+			}
+			var data json.RawMessage
+			err := ui.WithSpinner("Creating "+args[0]+"…", func() error {
+				var err error
+				data, err = coreClient.CreateEnvironment(ctx, args[0], parentID, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(data)
+			}
+			ui.Success("Created environment %s", args[0])
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&inheritFrom, "inherit-from", "", "Environment to inherit shared variables from")
@@ -157,35 +155,34 @@ func newEnvironmentDeleteCmd() *cobra.Command {
 		Aliases: []string{"rm"},
 		Short:   "Delete an environment, moving its projects elsewhere",
 		Args:    cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				env, err := pickEnvironment(ctx, args[0])
-				if err != nil {
-					return err
-				}
-				if moveTo == "" && !ui.IsInteractive() {
-					return fmt.Errorf("--move-to is required: the environment that receives its projects")
-				}
-				target, err := pickEnvironment(ctx, moveTo)
-				if err != nil {
-					return err
-				}
-				if target.ID == env.ID {
-					return fmt.Errorf("--move-to must be a different environment")
-				}
-				ok, err := confirmOrAbort(yes, fmt.Sprintf("Delete %s and move its projects to %s?", env.Name, target.Name), true)
-				if err != nil || !ok {
-					return err
-				}
-				err = ui.WithSpinner("Deleting "+env.Name+"…", func() error {
-					return coreClient.DeleteEnvironment(ctx, env.ID, target.ID, cfg.TeamID)
-				})
-				if err != nil {
-					return err
-				}
-				ui.Success("Deleted %s; its projects moved to %s", env.Name, target.Name)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			env, err := pickEnvironment(ctx, args[0])
+			if err != nil {
+				return err
+			}
+			if moveTo == "" && !ui.IsInteractive() {
+				return fmt.Errorf("--move-to is required: the environment that receives its projects")
+			}
+			target, err := pickEnvironment(ctx, moveTo)
+			if err != nil {
+				return err
+			}
+			if target.ID == env.ID {
+				return fmt.Errorf("--move-to must be a different environment")
+			}
+			ok, err := confirmOrAbort(yes, fmt.Sprintf("Delete %s and move its projects to %s?", env.Name, target.Name), true)
+			if err != nil || !ok {
+				return err
+			}
+			err = ui.WithSpinner("Deleting "+env.Name+"…", func() error {
+				return coreClient.DeleteEnvironment(ctx, env.ID, target.ID, cfg.TeamID)
 			})
+			if err != nil {
+				return err
+			}
+			ui.Success("Deleted %s; its projects moved to %s", env.Name, target.Name)
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&moveTo, "move-to", "", "Environment that receives the deleted environment's projects")
@@ -198,21 +195,20 @@ func newEnvironmentDefaultCmd() *cobra.Command {
 		Use:   "default <name>",
 		Short: "Make an environment the default for new projects",
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				env, err := pickEnvironment(ctx, args[0])
-				if err != nil {
-					return err
-				}
-				err = ui.WithSpinner("Updating…", func() error {
-					return coreClient.SetDefaultEnvironment(ctx, env.ID, cfg.TeamID)
-				})
-				if err != nil {
-					return err
-				}
-				ui.Success("%s is now the default environment", env.Name)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			env, err := pickEnvironment(ctx, args[0])
+			if err != nil {
+				return err
+			}
+			err = ui.WithSpinner("Updating…", func() error {
+				return coreClient.SetDefaultEnvironment(ctx, env.ID, cfg.TeamID)
 			})
+			if err != nil {
+				return err
+			}
+			ui.Success("%s is now the default environment", env.Name)
+			return nil
 		},
 	}
 }

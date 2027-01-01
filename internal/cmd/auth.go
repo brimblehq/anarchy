@@ -84,7 +84,7 @@ In CI, skip login and set BRIMBLE_API_KEY, or pass --api-key.`,
 				var me client.User
 				err := ui.WithSpinner("Verifying API key…", func() error {
 					var err error
-					me, err = newAuthClient(apiKey).Me(context.Background())
+					me, err = newAuthClient(apiKey).Me(cmd.Context())
 					return err
 				})
 				if err != nil {
@@ -113,7 +113,7 @@ In CI, skip login and set BRIMBLE_API_KEY, or pass --api-key.`,
 				}
 			} else {
 				var err error
-				workspace, canSwitch, err = chooseLoginTeam(apiKey)
+				workspace, canSwitch, err = chooseLoginTeam(cmd.Context(), apiKey)
 				if err != nil {
 					ui.Warn("Could not set a default team (using your personal workspace): %s", err)
 				}
@@ -138,13 +138,12 @@ In CI, skip login and set BRIMBLE_API_KEY, or pass --api-key.`,
 // otherwise a picker when the user belongs to any team, otherwise personal.
 // It always overwrites the saved team, which may belong to another account.
 // It returns the workspace name and whether the user has teams to switch to.
-func chooseLoginTeam(apiKey string) (workspace string, canSwitch bool, err error) {
+func chooseLoginTeam(ctx context.Context, apiKey string) (workspace string, canSwitch bool, err error) {
 	workspace = "Personal"
 	if err := config.SaveTeam(cfg.ConfigPath, "", ""); err != nil {
 		return workspace, false, err
 	}
 	buildClients(auth.Credentials{APIKey: apiKey})
-	ctx := context.Background()
 
 	if strings.TrimSpace(flagTeam) != "" {
 		t, err := pickTeam(ctx, strings.TrimSpace(flagTeam))
@@ -208,56 +207,55 @@ func newWhoamiCmd() *cobra.Command {
 		Use:   "whoami",
 		Short: "Show the logged-in user and active workspace",
 		Args:  cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				var user client.User
-				err := ui.WithSpinner("Fetching account…", func() error {
-					var err error
-					user, err = authClient.Me(ctx)
-					return err
-				})
-				if err != nil {
-					return err
-				}
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			var user client.User
+			err := ui.WithSpinner("Fetching account…", func() error {
+				var err error
+				user, err = authClient.Me(ctx)
+				return err
+			})
+			if err != nil {
+				return err
+			}
 
-				workspace := "Personal"
-				if cfg.TeamID != "" {
-					workspace = cfg.TeamName
-					if workspace == "" {
-						if t, err := pickTeam(ctx, cfg.TeamID); err == nil {
-							workspace = t.Name
-						} else {
-							workspace = cfg.TeamID
-						}
+			workspace := "Personal"
+			if cfg.TeamID != "" {
+				workspace = cfg.TeamName
+				if workspace == "" {
+					if t, err := pickTeam(ctx, cfg.TeamID); err == nil {
+						workspace = t.Name
+					} else {
+						workspace = cfg.TeamID
 					}
 				}
-				summary := whoamiView{
-					Name:     user.FullName(),
-					Email:    user.Email,
-					Username: user.Username,
-					Company:  user.Company,
-					Auth:     "api key",
-				}
-				if workspace != "Personal" {
-					summary.Team = workspace
-				}
-				if jsonOutput() {
-					return printResult(summary)
-				}
+			}
+			summary := whoamiView{
+				Name:     user.FullName(),
+				Email:    user.Email,
+				Username: user.Username,
+				Company:  user.Company,
+				Auth:     "api key",
+			}
+			if workspace != "Personal" {
+				summary.Team = workspace
+			}
+			if jsonOutput() {
+				return printResult(summary)
+			}
 
-				ui.Title("Account")
-				printKV("Name", summary.Name)
-				printKV("Email", summary.Email)
-				printKV("Username", summary.Username)
-				printKV("Company", summary.Company)
-				printKV("Workspace", workspace+teamSourceNote())
-				if linked != nil {
-					printKV("Linked", linked.ProjectName+ui.Dim("  ("+linkRoot+")"))
-				}
-				printKV("Auth", "API key"+keySourceNote())
-				fmt.Fprintln(os.Stdout)
-				return nil
-			})
+			ui.Title("Account")
+			printKV("Name", summary.Name)
+			printKV("Email", summary.Email)
+			printKV("Username", summary.Username)
+			printKV("Company", summary.Company)
+			printKV("Workspace", workspace+teamSourceNote())
+			if linked != nil {
+				printKV("Linked", linked.ProjectName+ui.Dim("  ("+linkRoot+")"))
+			}
+			printKV("Auth", "API key"+keySourceNote())
+			fmt.Fprintln(os.Stdout)
+			return nil
 		},
 	}
 }

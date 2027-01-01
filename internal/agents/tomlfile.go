@@ -37,7 +37,7 @@ func (s codexServer) isOwnTable(line string) bool {
 
 func (s codexServer) split(content string) (rest []string, own []string) {
 	inOwn := false
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		t := strings.TrimSpace(line)
 		if strings.HasPrefix(t, "[") {
 			wasOwn := inOwn

@@ -245,25 +245,21 @@ func (c *Core) ProjectCronSettings(ctx context.Context, projectID, teamID string
 }
 
 func (c *Core) UpdateProjectCron(ctx context.Context, projectID string, update UpdateProjectCron, teamID string) (ProjectCronUpdateResult, error) {
-	raw, err := json.Marshal(update)
-	if err != nil {
-		return ProjectCronUpdateResult{}, err
-	}
-	body := map[string]any{}
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return ProjectCronUpdateResult{}, err
-	}
-	if update.ClearCronTimeout {
-		body["cronTimeoutSeconds"] = nil
-	}
-
-	var data ProjectCronUpdateResult
-	_, err = c.http.DoJSON(ctx, Request{
+	req := Request{
 		Method: http.MethodPatch,
 		Path:   "/v1/projects/" + url.PathEscape(projectID) + "/settings",
-		Body:   body,
+		Body:   update,
 		TeamID: teamID,
-	}, &data)
+	}
+	if update.ClearCronTimeout {
+		// Omitting the timeout keeps the current value. Explicit null clears it.
+		req.Body = struct {
+			UpdateProjectCron
+			CronTimeoutSeconds *int `json:"cronTimeoutSeconds"`
+		}{UpdateProjectCron: update}
+	}
+	var data ProjectCronUpdateResult
+	_, err := c.http.DoJSON(ctx, req, &data)
 	return data, err
 }
 

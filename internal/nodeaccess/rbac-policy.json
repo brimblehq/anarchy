@@ -1,0 +1,66 @@
+[
+  {
+    "apiVersion": "admissionregistration.k8s.io/v1",
+    "kind": "ValidatingAdmissionPolicy",
+    "metadata": {
+      "name": "brimble-managed-rbac"
+    },
+    "spec": {
+      "failurePolicy": "Fail",
+      "matchConstraints": {
+        "resourceRules": [
+          {
+            "apiGroups": [
+              "rbac.authorization.k8s.io"
+            ],
+            "apiVersions": [
+              "v1"
+            ],
+            "operations": [
+              "CREATE",
+              "UPDATE",
+              "DELETE"
+            ],
+            "resources": [
+              "roles",
+              "rolebindings",
+              "clusterroles",
+              "clusterrolebindings"
+            ]
+          }
+        ]
+      },
+      "matchConditions": [
+        {
+          "name": "customer-identity",
+          "expression": "CUSTOMER_IDENTITY"
+        }
+      ],
+      "variables": [
+        {
+          "name": "target",
+          "expression": "request.operation == 'CREATE' ? object : oldObject"
+        }
+      ],
+      "validations": [
+        {
+          "expression": "!OWNED_TARGET",
+          "message": "Brimble or Kubernetes manages this role or binding, so it can't be changed. Create your own under a name that doesn't start with brimble- or system:"
+        }
+      ]
+    }
+  },
+  {
+    "apiVersion": "admissionregistration.k8s.io/v1",
+    "kind": "ValidatingAdmissionPolicyBinding",
+    "metadata": {
+      "name": "brimble-managed-rbac"
+    },
+    "spec": {
+      "policyName": "brimble-managed-rbac",
+      "validationActions": [
+        "Deny"
+      ]
+    }
+  }
+]

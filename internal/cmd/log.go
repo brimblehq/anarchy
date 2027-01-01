@@ -45,10 +45,9 @@ Subcommands show deployment history, build logs and HTTP request logs.`,
   brimble logs list
   brimble logs download`,
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				return streamLogs(ctx, argOr(args, 0), f)
-			})
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			return streamLogs(ctx, argOr(args, 0), f)
 		},
 	}
 	addStreamFlags(cmd, &f)
@@ -75,36 +74,35 @@ Finished deployments print their full log and result.`,
 		Example: `  brimble logs build
   brimble logs build my-api 6a81bed11470bfcd2a5dbcfa`,
 		Args: cobra.RangeArgs(0, 2),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			logID := argOr(args, 1)
+			if logID != "" {
+				d, err := findDeployment(ctx, ref, logID)
 				if err != nil {
 					return err
 				}
-				logID := argOr(args, 1)
-				if logID != "" {
-					d, err := findDeployment(ctx, ref, logID)
+				logID = d.ID
+			} else {
+				latest, err := coreClient.ListDeployLogs(ctx, ref.ID, url.Values{"limit": {"1"}}, cfg.TeamID)
+				if err != nil {
+					return err
+				}
+				if d := deployments(latest); len(d) > 0 && !deployFinished(d[0].Status) {
+					logID = d[0].ID
+				} else {
+					d, err := pickDeployment(ctx, ref, "Show the build log of", nil)
 					if err != nil {
 						return err
 					}
 					logID = d.ID
-				} else {
-					latest, err := coreClient.ListDeployLogs(ctx, ref.ID, url.Values{"limit": {"1"}}, cfg.TeamID)
-					if err != nil {
-						return err
-					}
-					if d := deployments(latest); len(d) > 0 && !deployFinished(d[0].Status) {
-						logID = d[0].ID
-					} else {
-						d, err := pickDeployment(ctx, ref, "Show the build log of", nil)
-						if err != nil {
-							return err
-						}
-						logID = d.ID
-					}
 				}
-				return followDeploy(ctx, ref, logID, !noLogs, false)
-			})
+			}
+			return followDeploy(ctx, ref, logID, !noLogs, false)
 		},
 	}
 	cmd.Flags().BoolVar(&noLogs, "no-logs", false, "Wait for the result without printing build output")
@@ -117,10 +115,9 @@ func newLogStreamCmd() *cobra.Command {
 		Use:   "stream [project]",
 		Short: "Stream live application logs (same as `brimble logs`)",
 		Args:  cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				return streamLogs(ctx, argOr(args, 0), f)
-			})
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			return streamLogs(ctx, argOr(args, 0), f)
 		},
 	}
 	addStreamFlags(cmd, &f)
@@ -227,37 +224,36 @@ func newLogListCmd() *cobra.Command {
 		Aliases: []string{"ls", "deployments"},
 		Short:   "List deployments",
 		Args:    cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			fetch := func(ctx context.Context) error {
+				var list client.DeployLogList
+				var err error
+				load := func() error {
+					list, err = coreClient.ListDeployLogs(ctx, ref.ID, f.query(), cfg.TeamID)
+					return err
+				}
+				if watch {
+					err = load()
+				} else {
+					err = ui.WithSpinner("Loading deployments…", load)
+				}
 				if err != nil {
 					return err
 				}
-				fetch := func(ctx context.Context) error {
-					var list client.DeployLogList
-					var err error
-					load := func() error {
-						list, err = coreClient.ListDeployLogs(ctx, ref.ID, f.query(), cfg.TeamID)
-						return err
-					}
-					if watch {
-						err = load()
-					} else {
-						err = ui.WithSpinner("Loading deployments…", load)
-					}
-					if err != nil {
-						return err
-					}
-					if jsonOutput() {
-						return printResult(list.Logs)
-					}
-					return printDeployList(ref.Display(), list)
+				if jsonOutput() {
+					return printResult(list.Logs)
 				}
-				if watch {
-					return runWatch(ctx, interval, fetch)
-				}
-				return fetch(ctx)
-			})
+				return printDeployList(ref.Display(), list)
+			}
+			if watch {
+				return runWatch(ctx, interval, fetch)
+			}
+			return fetch(ctx)
 		},
 	}
 
@@ -274,36 +270,35 @@ func newLogSearchCmd() *cobra.Command {
 		Use:   "search [project]",
 		Short: "Search deployments by commit message, branch or author",
 		Args:  cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			if query == "" && ui.IsInteractive() {
+				query, err = ui.Text("Search for", "fix login", "")
 				if err != nil {
 					return err
 				}
-				if query == "" && ui.IsInteractive() {
-					query, err = ui.Text("Search for", "fix login", "")
-					if err != nil {
-						return err
-					}
-				}
-				q := f.query()
-				if query != "" {
-					q.Set("search", query)
-				}
-				var list client.DeployLogList
-				err = ui.WithSpinner("Searching…", func() error {
-					var err error
-					list, err = coreClient.SearchDeployLogs(ctx, ref.ID, q, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(list.Logs)
-				}
-				return printDeployList(ref.Display(), list)
+			}
+			q := f.query()
+			if query != "" {
+				q.Set("search", query)
+			}
+			var list client.DeployLogList
+			err = ui.WithSpinner("Searching…", func() error {
+				var err error
+				list, err = coreClient.SearchDeployLogs(ctx, ref.ID, q, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(list.Logs)
+			}
+			return printDeployList(ref.Display(), list)
 		},
 	}
 
@@ -323,45 +318,44 @@ func newLogDownloadCmd() *cobra.Command {
 Without a deployment ID you pick one from recent deployments (or, without a
 terminal, the latest one is used).`,
 		Args: cobra.RangeArgs(0, 2),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			logID := argOr(args, 1)
+			if logID != "" {
+				d, err := findDeployment(ctx, ref, logID)
 				if err != nil {
 					return err
 				}
-				logID := argOr(args, 1)
-				if logID != "" {
-					d, err := findDeployment(ctx, ref, logID)
-					if err != nil {
-						return err
-					}
-					logID = d.ID
-				} else {
-					d, err := pickDeployment(ctx, ref, "Select a deployment", nil)
-					if err != nil {
-						return err
-					}
-					logID = d.ID
-				}
-				var body []byte
-				err = ui.WithSpinner("Downloading build log…", func() error {
-					var err error
-					body, err = coreClient.DownloadLog(ctx, ref.ID, logID, cfg.TeamID)
-					return err
-				})
+				logID = d.ID
+			} else {
+				d, err := pickDeployment(ctx, ref, "Select a deployment", nil)
 				if err != nil {
 					return err
 				}
-				if outPath == "" || outPath == "-" {
-					_, err = os.Stdout.Write(body)
-					return err
-				}
-				if err := os.WriteFile(outPath, body, 0o644); err != nil {
-					return err
-				}
-				ui.Success("Wrote %s", outPath)
-				return nil
+				logID = d.ID
+			}
+			var body []byte
+			err = ui.WithSpinner("Downloading build log…", func() error {
+				var err error
+				body, err = coreClient.DownloadLog(ctx, ref.ID, logID, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if outPath == "" || outPath == "-" {
+				_, err = os.Stdout.Write(body)
+				return err
+			}
+			if err := os.WriteFile(outPath, body, 0o644); err != nil {
+				return err
+			}
+			ui.Success("Wrote %s", outPath)
+			return nil
 		},
 	}
 
@@ -379,38 +373,37 @@ func newLogRequestsCmd() *cobra.Command {
 		Example: `  brimble logs requests
   brimble logs requests --status 500 --method POST`,
 		Args: cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			run(func(ctx context.Context) error {
-				ref, err := pickProject(ctx, argOr(args, 0))
-				if err != nil {
-					return err
-				}
-				q := url.Values{}
-				q.Set("limit", strconv.Itoa(limit))
-				if status != "" {
-					q.Set("statuses", status)
-				}
-				if method != "" {
-					q.Set("methods", strings.ToUpper(method))
-				}
-				if search != "" {
-					q.Set("search", search)
-				}
-				var list client.RequestLogList
-				err = ui.WithSpinner("Loading requests…", func() error {
-					var err error
-					list, err = coreClient.RequestLogs(ctx, ref.ID, q, cfg.TeamID)
-					return err
-				})
-				if err != nil {
-					return err
-				}
-				if jsonOutput() {
-					return printResult(list.Logs)
-				}
-				printRequestLogs(ref.Display(), list.Logs)
-				return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			ref, err := pickProject(ctx, argOr(args, 0))
+			if err != nil {
+				return err
+			}
+			q := url.Values{}
+			q.Set("limit", strconv.Itoa(limit))
+			if status != "" {
+				q.Set("statuses", status)
+			}
+			if method != "" {
+				q.Set("methods", strings.ToUpper(method))
+			}
+			if search != "" {
+				q.Set("search", search)
+			}
+			var list client.RequestLogList
+			err = ui.WithSpinner("Loading requests…", func() error {
+				var err error
+				list, err = coreClient.RequestLogs(ctx, ref.ID, q, cfg.TeamID)
+				return err
 			})
+			if err != nil {
+				return err
+			}
+			if jsonOutput() {
+				return printResult(list.Logs)
+			}
+			printRequestLogs(ref.Display(), list.Logs)
+			return nil
 		},
 	}
 

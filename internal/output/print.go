@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -39,8 +40,8 @@ func printJSON(w io.Writer, data any) error {
 
 func printTable(w io.Writer, data any) error {
 	if data == nil {
-		fmt.Fprintln(w, emptyStyle.Render("null"))
-		return nil
+		_, err := fmt.Fprintln(w, emptyStyle.Render("null"))
+		return err
 	}
 
 	switch v := data.(type) {
@@ -57,27 +58,29 @@ func printMap(w io.Writer, m map[string]any) error {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	keys := sortedKeys(m)
 	for _, k := range keys {
-		fmt.Fprintf(tw, "%s\t%s\n", keyStyle.Render(k), formatCell(m[k]))
+		if _, err := fmt.Fprintf(tw, "%s\t%s\n", keyStyle.Render(k), formatCell(m[k])); err != nil {
+			return err
+		}
 	}
 	return tw.Flush()
 }
 
 func printSlice(w io.Writer, items []any) error {
 	if len(items) == 0 {
-		fmt.Fprintln(w, emptyStyle.Render("(empty)"))
-		return nil
+		_, err := fmt.Fprintln(w, emptyStyle.Render("(empty)"))
+		return err
 	}
 
-	maps := make([]map[string]any, 0, len(items))
+	rows := make([]map[string]any, 0, len(items))
 	for _, item := range items {
 		m, ok := item.(map[string]any)
 		if !ok {
 			return printJSON(w, items)
 		}
-		maps = append(maps, m)
+		rows = append(rows, m)
 	}
 
-	cols := preferredColumns(maps)
+	cols := preferredColumns(rows)
 	if len(cols) == 0 {
 		return printJSON(w, items)
 	}
@@ -87,51 +90,38 @@ func printSlice(w io.Writer, items []any) error {
 	for i, c := range cols {
 		headers[i] = headerStyle.Render(c)
 	}
-	fmt.Fprintln(tw, strings.Join(headers, "\t"))
-	for _, m := range maps {
+	if _, err := fmt.Fprintln(tw, strings.Join(headers, "\t")); err != nil {
+		return err
+	}
+	for _, m := range rows {
 		cells := make([]string, len(cols))
 		for i, col := range cols {
 			cells[i] = formatCell(m[col])
 		}
-		fmt.Fprintln(tw, strings.Join(cells, "\t"))
+		if _, err := fmt.Fprintln(tw, strings.Join(cells, "\t")); err != nil {
+			return err
+		}
 	}
 	return tw.Flush()
 }
 
-func preferredColumns(maps []map[string]any) []string {
+func preferredColumns(rows []map[string]any) []string {
 	preferred := []string{"name", "slug", "status", "email", "region", "createdAt", "updatedAt"}
-	skip := map[string]bool{
-		"_id": true, "id": true, "__v": true,
-	}
-	seen := map[string]bool{}
 	var cols []string
-
-	for _, p := range preferred {
-		for _, m := range maps {
-			if _, ok := m[p]; ok {
-				if !seen[p] {
-					seen[p] = true
-					cols = append(cols, p)
-				}
+	for _, key := range preferred {
+		for _, row := range rows {
+			if _, ok := row[key]; ok {
+				cols = append(cols, key)
 				break
 			}
 		}
 	}
-
 	if len(cols) > 0 {
 		return cols
 	}
-
-	for k := range maps[0] {
-		if skip[k] {
-			continue
-		}
-		cols = append(cols, k)
-		if len(cols) >= 6 {
-			break
-		}
-	}
-	return cols
+	const maxColumns = 6
+	keys := sortedKeys(rows[0])
+	return keys[:min(len(keys), maxColumns)]
 }
 
 func formatCell(v any) string {
@@ -169,20 +159,18 @@ func formatCell(v any) string {
 
 func sortedKeys(m map[string]any) []string {
 	preferred := []string{"name", "slug", "email", "status", "region", "createdAt", "updatedAt"}
-	skip := map[string]bool{"_id": true, "id": true, "__v": true}
 	var keys []string
-	seen := map[string]bool{}
-	for _, p := range preferred {
-		if _, ok := m[p]; ok {
-			keys = append(keys, p)
-			seen[p] = true
+	for _, key := range preferred {
+		if _, ok := m[key]; ok {
+			keys = append(keys, key)
 		}
 	}
-	for k := range m {
-		if seen[k] || skip[k] {
-			continue
+	start := len(keys)
+	for key := range m {
+		if key != "_id" && key != "id" && key != "__v" && !slices.Contains(preferred, key) {
+			keys = append(keys, key)
 		}
-		keys = append(keys, k)
 	}
+	slices.Sort(keys[start:])
 	return keys
 }

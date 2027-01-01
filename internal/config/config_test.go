@@ -154,3 +154,21 @@ func mustFind(t *testing.T, dir string) (Link, bool) {
 	}
 	return link, ok
 }
+
+func TestSaveCredentialsPreservesUnreadableConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	const partial = `{"team_id":"old"`
+	if err := os.WriteFile(path, []byte(partial), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveCredentials(path, "new-key", ""); err == nil {
+		t.Fatal("saved over a malformed config")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != partial {
+		t.Fatal("modified the original config")
+	}
+}

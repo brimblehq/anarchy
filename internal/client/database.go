@@ -126,10 +126,23 @@ func (c *Core) BackupHistory(ctx context.Context, projectID string, page, limit 
 }
 
 func (c *Core) ListStorageBuckets(ctx context.Context, teamID string) ([]StorageBucket, error) {
-	var data struct {
-		Data []StorageBucket `json:"data"`
+	var buckets []StorageBucket
+	for page := 1; ; page++ {
+		var data struct {
+			Data       []StorageBucket `json:"data"`
+			TotalPages int             `json:"totalPages"`
+		}
+		q := url.Values{"limit": {"100"}, "page": {strconv.Itoa(page)}}
+		if teamID != "" {
+			q.Set("teamId", teamID)
+		}
+		_, err := c.http.DoJSON(ctx, Request{Method: http.MethodGet, Path: "/v1/storage/buckets", Query: q, TeamID: teamID}, &data)
+		if err != nil {
+			return nil, err
+		}
+		buckets = append(buckets, data.Data...)
+		if page >= data.TotalPages || len(data.Data) == 0 {
+			return buckets, nil
+		}
 	}
-	q := url.Values{"limit": {"100"}}
-	_, err := c.http.DoJSON(ctx, Request{Method: http.MethodGet, Path: "/v1/storage/buckets", Query: q, TeamID: teamID}, &data)
-	return data.Data, err
 }
