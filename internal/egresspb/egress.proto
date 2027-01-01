@@ -2,17 +2,14 @@ syntax = "proto3";
 package clusteregress;
 option go_package = "heracle/internal/grpc/egresspb;egresspb";
 
-// Internal Core-to-Heracle API, protected by the existing service-key interceptor.
-// Infrastructure receipts and gateway/worker acknowledgements are deliberately
-// absent from this customer-facing contract.
+// Core authenticates with its service key.
 service EgressControl {
   rpc ListAssignments (ClusterEgressRequest) returns (EgressAssignments) {}
   rpc AllocateAssignment (AllocateEgressRequest) returns (EgressAssignment) {}
   rpc ReleaseAssignment (ReleaseEgressRequest) returns (EgressAssignment) {}
 }
 
-// Node listener only. Identity and cluster are resolved from the existing
-// machine credential; workers cannot name a pool, gateway, or another node.
+// Resolve node and cluster from the machine credential.
 service EgressNode {
   rpc ReconcileWorker (EgressWorkerInventory) returns (EgressRuntimeSnapshot) {}
   rpc ReportWorkerApplied (EgressWorkerApplied) returns (EgressAppliedResponse) {}
