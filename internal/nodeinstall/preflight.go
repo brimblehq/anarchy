@@ -291,8 +291,12 @@ func Preflight(ctx context.Context, host Probe, options Options) (Result, error)
 		addresses = append(addresses, joinAddress)
 	}
 	for _, address := range addresses {
+		detail := "allow outbound TCP to " + address + " (check DNS, routes and firewall)"
 		err := host.Dial(ctx, address)
-		addInstallOnly("reachability:"+address, err == nil, "allow outbound TCP to "+address+" (check DNS, routes and firewall)")
+		if err != nil {
+			detail += ": " + err.Error()
+		}
+		addInstallOnly("reachability:"+address, err == nil, detail)
 	}
 	return result, nil
 }

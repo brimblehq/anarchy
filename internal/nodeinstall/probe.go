@@ -19,14 +19,27 @@ func (LocalProbe) Run(ctx context.Context, name string, args ...string) (string,
 	data, err := exec.CommandContext(ctx, name, args...).Output()
 	return string(data), err
 }
+
+// Dial tries three times, so one lost connection doesn't fail the machine.
 func (LocalProbe) Dial(ctx context.Context, address string) error {
 	dialer := net.Dialer{Timeout: 5 * time.Second}
-	connection, err := dialer.DialContext(ctx, "tcp", address)
-	if err == nil {
-		_ = connection.Close()
+	for attempt := 1; ; attempt++ {
+		connection, err := dialer.DialContext(ctx, "tcp", address)
+		if err == nil {
+			_ = connection.Close()
+			return nil
+		}
+		if attempt == 3 || ctx.Err() != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Second):
+		}
 	}
-	return err
 }
+
 func (LocalProbe) Platform() (string, string, int, int) {
 	return runtime.GOOS, runtime.GOARCH, os.Geteuid(), runtime.NumCPU()
 }
