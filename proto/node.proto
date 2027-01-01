@@ -75,7 +75,21 @@ message ClusterAccessReport {
 }
 message ClusterAccessReceipt { bool accepted = 1; }
 
-message AutoscalerPlanRequest {}
+message AutoscalerPlanRequest {
+  // Repeat the last applied protection ID on every poll or the confirmation expires.
+  string protected_removal_request_id = 1;
+  // All workers outside removable_nodes must be protected before any removal.
+  repeated string protected_nodes = 2;
+}
+// Remove the previous protection annotations when the plan omits this message.
+message ScaleDownProtection {
+  string removal_request_id = 1;
+  // Apply scale-down-disabled to every worker outside this list.
+  // A removable node that holds a claimed volume on its own disk gets it too.
+  repeated string removable_nodes = 2;
+  // Keep deletion taints while a drain is in progress.
+  bool clear_deletion_taints = 3;
+}
 message AutoscalerCSR { bytes csr_der = 1; }
 message AutoscalerCertificate {
   string cluster_id = 1;
@@ -405,6 +419,7 @@ message InstallPlan {
   string agent_join_token = 34;
   OSPatch os_patch = 40;
   AgentUpdate agent_update = 41;
+  ScaleDownProtection scale_down_protection = 37;
 }
 
 message OSPatch {

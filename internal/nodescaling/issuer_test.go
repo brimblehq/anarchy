@@ -119,11 +119,13 @@ func TestAgentRotatesIssuedCredentials(t *testing.T) {
 
 type policySigner struct {
 	testSigner
-	plan *nodepb.InstallPlan
-	err  error
+	plan    *nodepb.InstallPlan
+	err     error
+	request *nodepb.AutoscalerPlanRequest
 }
 
-func (s *policySigner) GetAutoscalerPlan(context.Context, *nodepb.AutoscalerPlanRequest, ...grpc.CallOption) (*nodepb.InstallPlan, error) {
+func (s *policySigner) GetAutoscalerPlan(_ context.Context, request *nodepb.AutoscalerPlanRequest, _ ...grpc.CallOption) (*nodepb.InstallPlan, error) {
+	s.request = request
 	return s.plan, s.err
 }
 
