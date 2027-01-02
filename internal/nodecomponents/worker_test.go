@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/brimblehq/anarchy/internal/nodeaddons"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -51,6 +52,43 @@ func rpcClient(t *testing.T, server *agentSimulator) nodepb.NodeAgentClient {
 	}
 	t.Cleanup(func() { _ = connection.Close(); rpc.Stop(); _ = listener.Close() })
 	return nodepb.NewNodeAgentClient(connection)
+}
+
+type emptyCluster struct{}
+
+func (emptyCluster) Run(context.Context, []byte, ...string) ([]byte, error) {
+	return []byte(`{"items":[]}`), nil
+}
+
+func TestWorkerFinishesAnAddonRemoval(t *testing.T) {
+	for name, change := range map[string]func(*nodepb.InstallPlan){
+		"chart add-on": func(p *nodepb.InstallPlan) {
+			p.RemoveComponents = []string{"headlamp-chart", "headlamp"}
+			p.ChartAddons = []*nodepb.ChartAddon{{
+				Name: "headlamp", Component: "headlamp-chart", ChartName: "headlamp", Values: "{}",
+				Deployments: []*nodepb.AddonDeployment{{Name: "headlamp", Component: "headlamp"}},
+			}}
+		},
+		"built-in add-on": func(p *nodepb.InstallPlan) { p.RemoveComponents = nodeaddons.Groups[nodeaddons.Ingress] },
+	} {
+		t.Run(name, func(t *testing.T) {
+			plan := dnsPlan()
+			plan.ClusterId = "test"
+			change(plan)
+			server := &agentSimulator{assignment: &nodepb.Assignment{Action: nodepb.Assignment_RUN, Plan: plan}}
+			worker := Worker{Agent: rpcClient(t, server), Once: true, Components: RuntimeComponents{
+				DNS: Manager{Kubectl: newKubernetesSimulator(t)}, Addons: nodeaddons.Manager{Kubectl: emptyCluster{}},
+			}}
+			if err := worker.Run(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			server.mu.Lock()
+			defer server.mu.Unlock()
+			if last := server.reports[len(server.reports)-1]; last.GetStatus() != "succeeded" {
+				t.Fatalf("removal never finishes: %+v", last)
+			}
+		})
+	}
 }
 
 func TestWorkerReportsResultsOverGRPC(t *testing.T) {

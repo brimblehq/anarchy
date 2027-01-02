@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/brimblehq/anarchy/internal/nodeaddons"
 	"github.com/brimblehq/anarchy/internal/nodebackoff"
 	"github.com/brimblehq/anarchy/internal/nodeinstall"
 	"github.com/brimblehq/anarchy/internal/nodepb"
@@ -250,7 +251,7 @@ func allReady(plan *nodepb.InstallPlan, observed []*nodepb.ComponentStatus) bool
 		}
 	}
 	for _, name := range plan.GetRemoveComponents() {
-		if !nodetelemetry.Supports(name) || seen[name] {
+		if (!nodetelemetry.Supports(name) && !nodeaddons.Supports(plan, name)) || seen[name] {
 			return false
 		}
 		seen[name] = true

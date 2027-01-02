@@ -18,7 +18,11 @@ const MetadataCIDR = "169.254.169.254/32"
 // ExemptNamespaces run Brimble's and Kubernetes' own components; every other namespace belongs to the customer.
 // Selectors can't match a prefix, so the list is exact. Customers can't create or rename brimble-*/kube-*
 // namespaces (nodeaccess), and a test fails if Anarchy starts using a namespace that is missing here.
-var ExemptNamespaces = []string{"brimble-access", "brimble-addons", "brimble-cert-manager", "brimble-system", "kube-node-lease", "kube-public", "kube-system"}
+var ExemptNamespaces = []string{"brimble-access", "brimble-cert-manager", "brimble-system", "kube-node-lease", "kube-public", "kube-system"}
+
+// ProtectedNamespaces are the ones customer webhooks and policies must stay out of. Chart add-ons are protected like
+// Brimble's own components, but they are third-party software, so the rules for customer pods still apply to them.
+var ProtectedNamespaces = append([]string{"brimble-addons"}, ExemptNamespaces...)
 
 // Names of the policies; customers may not create, change or delete CiliumClusterwideNetworkPolicies named brimble-*.
 const (

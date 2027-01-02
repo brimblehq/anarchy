@@ -192,7 +192,7 @@ func newNodeInstallCmd() *cobra.Command {
 					return nodecomponents.MaintainNode(ctx, kubectl, plan)
 				}
 				jobs[nodecomponents.PhaseMaintenanceDrain], jobs[nodecomponents.PhaseMaintenanceUncordon] = maintain, maintain
-				capabilities = append(capabilities, nodecomponents.CapabilityDrain, "force-drain", nodeaddons.CapabilityCharts)
+				capabilities = append(capabilities, nodecomponents.CapabilityDrain, "force-drain")
 			}
 			// Upgrades swap k3s in place, on any systemd host this agent installed.
 			capabilities = append(capabilities, nodeinstall.PhaseUpgrade, nodeinstall.PhaseReservations)
@@ -236,7 +236,7 @@ func newNodeInstallCmd() *cobra.Command {
 				Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry, Fetcher: fetcher},
 				Scaling:   nodescaling.Manager{Kubectl: kubectl, Config: scaling, Issuer: issuer},
 				Storage:   nodestorage.Manager{Kubectl: kubectl},
-				Addons:    nodeaddons.Manager{Kubectl: kubectl, Fetcher: fetcher},
+				Addons:    nodeaddons.Manager{Kubectl: kubectl, Fetcher: fetcher, Protected: installer.Gated},
 			}
 			// Control planes also take the encrypted etcd snapshots the cluster service schedules.
 			snapshots, stopSnapshots := context.WithCancel(cmd.Context())

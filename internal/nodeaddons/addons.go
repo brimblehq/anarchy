@@ -107,7 +107,7 @@ func validate(plan *nodepb.InstallPlan) (selection, error) {
 		s.addons[AddonOf(plan, c.GetName())] = true
 	}
 	for addon := range s.addons {
-		if plan.GetBringYourOwn() && optional(addon) {
+		if plan.GetBringYourOwn() && (optional(addon) || chartAddon(plan, addon) != nil) {
 			return selection{}, fmt.Errorf("managed %s is unavailable on bring-your-own clusters", addon)
 		}
 		for _, name := range groupComponents(plan, addon) {

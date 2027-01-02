@@ -109,6 +109,22 @@ func (i Installer) gateDone(record *installation) error {
 	return i.saveRecord(*record)
 }
 
+// CapabilityCharts tells the control plane that this agent installs chart add-ons from their assignment. Those add-ons
+// may hold logins, so a control plane reports it only while its gate is in force.
+const CapabilityCharts = "chart-addons"
+
+// Gated reports whether this control plane runs the deny gate with this agent's rules. Bring-your-own control planes
+// never do, and those installed before the gate existed get it at their next upgrade.
+func (i Installer) Gated() bool {
+	data, err := os.ReadFile(i.Files.Path(IntentPath))
+	var installed installation
+	if err != nil || json.Unmarshal(data, &installed) != nil || installed.Role != Server || !installed.Gate || installed.GatePending {
+		return false
+	}
+	rules, err := os.ReadFile(i.Files.Path(nodegate.AuthorizationPath))
+	return err == nil && bytes.Equal(rules, nodegate.Authorization())
+}
+
 // RefreshRules brings an installed control plane's rule files up to this agent's version. The API server reloads them
 // without a restart, and keeps the old ones if it can't read the new. Nodes installed without file-loaded rules or
 // the gate do not gain them here; a file their API server was not started with is simply not read.

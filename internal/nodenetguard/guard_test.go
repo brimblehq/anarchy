@@ -94,6 +94,13 @@ func TestRulesBlockOnlyWhatThePlanSays(t *testing.T) {
 	}
 }
 
+// Chart add-ons are third-party software: protected from customers, but not trusted like Brimble's own components.
+func TestChartAddonsFollowTheRulesForCustomerPods(t *testing.T) {
+	if !slices.Contains(ProtectedNamespaces, "brimble-addons") || slices.Contains(ExemptNamespaces, "brimble-addons") {
+		t.Fatalf("protected %v, exempt %v", ProtectedNamespaces, ExemptNamespaces)
+	}
+}
+
 // Anarchy's components must never land in a namespace the rules treat as the customer's.
 func TestExemptListCoversEveryBrimbleNamespace(t *testing.T) {
 	patterns := []*regexp.Regexp{
@@ -130,8 +137,8 @@ func TestExemptListCoversEveryBrimbleNamespace(t *testing.T) {
 		t.Fatalf("scan found too little to trust: %v", found)
 	}
 	for name := range found {
-		if !slices.Contains(ExemptNamespaces, name) {
-			t.Errorf("namespace %s is used by Anarchy but not exempt from the customer network rules", name)
+		if !slices.Contains(ProtectedNamespaces, name) {
+			t.Errorf("namespace %s is used by Anarchy but not protected from customer webhooks", name)
 		}
 	}
 }

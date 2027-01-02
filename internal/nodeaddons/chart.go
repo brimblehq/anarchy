@@ -6,21 +6,20 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/brimblehq/anarchy/internal/nodeaccess"
 	"github.com/brimblehq/anarchy/internal/nodegate"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 )
 
-// CapabilityCharts tells the control plane that this agent installs chart add-ons from their assignment.
-const CapabilityCharts = "chart-addons"
-
 const openRole = "brimble-headlamp-open"
 
 var chartAddonName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,38}[a-z0-9]$`)
 var chartName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-func chartRelease(addon string) string { return "brimble-" + addon }
+// chartRelease never starts with brimble-, which the releases of the built-in add-ons do.
+func chartRelease(addon string) string { return "addon-" + addon }
 
 func chartAddon(plan *nodepb.InstallPlan, name string) *nodepb.ChartAddon {
 	for _, addon := range plan.GetChartAddons() {
@@ -31,7 +30,6 @@ func chartAddon(plan *nodepb.InstallPlan, name string) *nodepb.ChartAddon {
 	return nil
 }
 
-// chartComponents is the chart, then the image of every Deployment.
 func chartComponents(addon *nodepb.ChartAddon) []string {
 	names := []string{addon.GetComponent()}
 	for _, deployment := range addon.GetDeployments() {
@@ -42,12 +40,13 @@ func chartComponents(addon *nodepb.ChartAddon) []string {
 	return names
 }
 
-// validateCharts keeps the plan's own add-ons apart from each other and from the ones with their own installer.
+// validateCharts keeps the plan's own add-ons apart from each other and from the ones with their own installer. No other
+// add-on may start with headlamp-, because members may open every Pod named like that.
 func validateCharts(plan *nodepb.InstallPlan) error {
 	addons, components := map[string]bool{}, map[string]bool{}
 	for _, addon := range plan.GetChartAddons() {
 		name := addon.GetName()
-		if !chartAddonName.MatchString(name) || Groups[name] != nil || addons[name] {
+		if !chartAddonName.MatchString(name) || Groups[name] != nil || addons[name] || strings.HasPrefix(name, nodegate.Headlamp+"-") {
 			return fmt.Errorf("invalid or duplicate chart add-on %q", name)
 		}
 		addons[name] = true
@@ -108,6 +107,9 @@ func renderChart(cluster string, addon *nodepb.ChartAddon, c *nodepb.Component, 
 }
 
 func (m Manager) installChart(ctx context.Context, cluster string, s selection, addon *nodepb.ChartAddon, data []byte) error {
+	if m.Protected == nil || !m.Protected() {
+		return fmt.Errorf("add-on %s needs this control plane's access gate, which is not in force", addon.GetName())
+	}
 	base, err := chartBase(cluster, addon.GetName())
 	if err != nil {
 		return err
@@ -123,6 +125,7 @@ func (m Manager) installChart(ctx context.Context, cluster string, s selection, 
 }
 
 // observeChart reports the chart as ready once all its Deployments are, and each image once the Deployments that use it are.
+// Nothing is ready while the chart runs an image the release doesn't pin.
 func (m Manager) observeChart(ctx context.Context, s selection, addon *nodepb.ChartAddon) (map[string]bool, error) {
 	byName, pods, err := m.namespaceState(ctx, nodegate.AddonsNamespace)
 	if err != nil {
@@ -134,8 +137,20 @@ func (m Manager) observeChart(ctx context.Context, s selection, addon *nodepb.Ch
 	}
 	label := chartLabel(addon.GetChartName(), s.components[addon.GetComponent()].GetVersion())
 	ready := map[string]bool{}
+	var pinned []string
 	for _, name := range chartComponents(addon) {
 		ready[name] = true
+		pinned = append(pinned, s.components[name].GetImage())
+	}
+	for _, p := range pods {
+		if p.Metadata.Labels["app.kubernetes.io/instance"] != chartRelease(addon.GetName()) {
+			continue
+		}
+		for _, container := range slices.Concat(p.Spec.InitContainers, p.Spec.Containers) {
+			if !slices.Contains(pinned, container.Image) {
+				return nil, fmt.Errorf("add-on %s runs image %s, which its release does not pin", addon.GetName(), container.Image)
+			}
+		}
 	}
 	for _, deployment := range addon.GetDeployments() {
 		w, found := byName[deployment.GetName()]

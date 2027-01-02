@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -82,6 +83,9 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 		ReadinessUnknown: true,
 		AgentVersion:     nodeagent.ConfirmedVersion(i.AgentVersion),
 		Capabilities:     i.Capabilities,
+	}
+	if i.Gated() {
+		health.Capabilities = append(slices.Clone(i.Capabilities), CapabilityCharts)
 	}
 	var configHash string
 	if configData, e := os.ReadFile(i.Files.Path(ConfigPath)); e == nil {

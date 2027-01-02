@@ -64,6 +64,7 @@ type chartCluster struct {
 	applied []string
 	calls   []string
 	image   string
+	init    string
 }
 
 func (k *chartCluster) Run(_ context.Context, input []byte, args ...string) ([]byte, error) {
@@ -82,11 +83,11 @@ func (k *chartCluster) Run(_ context.Context, input []byte, args ...string) ([]b
 		return []byte(`{"items":[{"metadata":{"name":"w-1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`), nil
 	case command == "get deployments -n brimble-addons -o json":
 		return fmt.Appendf(nil, `{"items":[{"metadata":{"name":"headlamp","generation":1,"labels":{"helm.sh/chart":"headlamp-0.47.0"}},
-			"spec":{"replicas":1,"selector":{"matchLabels":{"app.kubernetes.io/instance":"brimble-headlamp","app.kubernetes.io/name":"headlamp"}},"template":{"spec":{"containers":[{"image":%q}]}}},
+			"spec":{"replicas":1,"selector":{"matchLabels":{"app.kubernetes.io/instance":"addon-headlamp","app.kubernetes.io/name":"headlamp"}},"template":{"spec":{"containers":[{"image":%q}]}}},
 			"status":{"observedGeneration":1,"replicas":1,"updatedReplicas":1,"availableReplicas":1}}]}`, k.image), nil
 	case command == "get pods -n brimble-addons -o json":
-		return fmt.Appendf(nil, `{"items":[{"metadata":{"labels":{"app.kubernetes.io/instance":"brimble-headlamp","app.kubernetes.io/name":"headlamp"}},
-			"spec":{"nodeName":"w-1","containers":[{"image":%q}]},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}}]}`, k.image), nil
+		return fmt.Appendf(nil, `{"items":[{"metadata":{"labels":{"app.kubernetes.io/instance":"addon-headlamp","app.kubernetes.io/name":"headlamp"}},
+			"spec":{"nodeName":"w-1","initContainers":[%s],"containers":[{"image":%q}]},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}}]}`, k.init, k.image), nil
 	}
 	return nil, fmt.Errorf("unexpected command %s", command)
 }
@@ -105,8 +106,13 @@ func TestChartAddonLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	k := &chartCluster{image: plan.Components[1].GetImage()}
-	m := Manager{Kubectl: k, Files: files, Poll: time.Millisecond}
+	gated := false
+	m := Manager{Kubectl: k, Files: files, Poll: time.Millisecond, Protected: func() bool { return gated }}
 
+	if _, err := m.Apply(ctx, plan); err == nil || len(k.applied) != 0 {
+		t.Fatalf("installed without the access gate: %v %v", err, k.applied)
+	}
+	gated = true
 	results, err := m.Apply(ctx, plan)
 	if err != nil || len(results) != 2 || !results[0].GetReady() || !results[1].GetReady() || results[1].GetImage() != k.image {
 		t.Fatalf("apply: %v %v", results, err)
@@ -115,9 +121,13 @@ func TestChartAddonLifecycle(t *testing.T) {
 		t.Fatalf("the namespace must come before the chart: %v", k.applied)
 	}
 
-	k.image = "ghcr.io/headlamp-k8s/headlamp:latest"
-	if results, err = m.Observe(ctx, plan); err != nil || results[0].GetReady() || results[1].GetReady() {
-		t.Fatalf("another image was accepted: %v %v", results, err)
+	k.init = `{"image":"docker.io/library/busybox:latest"}`
+	if results, err = m.Observe(ctx, plan); err == nil {
+		t.Fatalf("an unpinned init image was accepted: %v", results)
+	}
+	k.init, k.image = "", "ghcr.io/headlamp-k8s/headlamp:latest"
+	if results, err = m.Observe(ctx, plan); err == nil {
+		t.Fatalf("another image was accepted: %v", results)
 	}
 
 	plan.Components = nil
@@ -171,8 +181,21 @@ func TestMembersMayOnlyOpenHeadlamp(t *testing.T) {
 	}
 }
 
+// A chart add-on may be called traefik. Its release must not replace the one the built-in ingress runs.
+func TestChartReleasesNeverReplaceBuiltInOnes(t *testing.T) {
+	for _, release := range []string{ingressRelease, ingressCRDRelease, certManagerRelease} {
+		for _, name := range []string{release, strings.TrimPrefix(release, "brimble-")} {
+			if chartRelease(name) == release {
+				t.Errorf("chart add-on %s replaces release %s", name, release)
+			}
+		}
+	}
+}
+
 func TestInvalidChartAddonsAreRefused(t *testing.T) {
 	for name, change := range map[string]func(*nodepb.InstallPlan){
+		"on customer-owned machines":     func(p *nodepb.InstallPlan) { p.BringYourOwn = true },
+		"openable like Headlamp":         func(p *nodepb.InstallPlan) { p.ChartAddons[0].Name = "headlamp-extra" },
 		"replaces a built-in add-on":     func(p *nodepb.InstallPlan) { p.ChartAddons[0].Name = CertManager },
 		"takes a built-in component":     func(p *nodepb.InstallPlan) { p.ChartAddons[0].Deployments[0].Component = CertManagerController },
 		"unsafe name":                    func(p *nodepb.InstallPlan) { p.ChartAddons[0].Name = "x,brimble.app/cluster" },

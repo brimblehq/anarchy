@@ -24,6 +24,8 @@ type Manager struct {
 	Files   nodeinstall.Files
 	Fetcher nodeinstall.Fetcher
 	Poll    time.Duration
+	// Protected reports whether the access gate keeps members out of the namespace chart add-ons run in.
+	Protected func() bool
 }
 
 var chartNames = map[string]string{IngressCRDChart: "traefik-crd", IngressChart: "traefik", CertManagerChart: "cert-manager"}
@@ -232,16 +234,19 @@ func (w workload) image() string {
 	return w.Spec.Template.Spec.Containers[0].Image
 }
 
+type container struct {
+	Image string `json:"image"`
+}
+
 type pod struct {
 	Metadata struct {
 		DeletionTimestamp *string           `json:"deletionTimestamp"`
 		Labels            map[string]string `json:"labels"`
 	} `json:"metadata"`
 	Spec struct {
-		NodeName   string `json:"nodeName"`
-		Containers []struct {
-			Image string `json:"image"`
-		} `json:"containers"`
+		NodeName       string      `json:"nodeName"`
+		InitContainers []container `json:"initContainers"`
+		Containers     []container `json:"containers"`
 	} `json:"spec"`
 	Status struct {
 		Phase      string                          `json:"phase"`

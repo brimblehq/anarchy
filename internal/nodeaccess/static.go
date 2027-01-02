@@ -98,14 +98,14 @@ var SensitiveGroups = []string{
 
 // ScopeMessage tells a customer what their webhook or policy needs.
 var ScopeMessage = "Admission webhooks and policies can't reach Brimble's namespaces. Add a namespaceSelector matchExpression {key: kubernetes.io/metadata.name, operator: NotIn, values: [" + strings.Join(
-	nodenetguard.ExemptNamespaces,
+	nodenetguard.ProtectedNamespaces,
 	", ",
 ) + "]}, and set scope: Namespaced on rules for the core, RBAC, CRD, admission, certificate, authentication, authorization, storage, scheduling, flow control, API registration, Cilium or k3s API groups (or \"*\")."
 
 // scopeVariables are the lists selectorSafe and ruleSafe compare against.
 func scopeVariables() []manifest {
 	return []manifest{
-		{"name": "protected", "expression": "['" + strings.Join(nodenetguard.ExemptNamespaces, "', '") + "']"},
+		{"name": "protected", "expression": "['" + strings.Join(nodenetguard.ProtectedNamespaces, "', '") + "']"},
 		{"name": "groups", "expression": "['" + strings.Join(SensitiveGroups, "', '") + "']"},
 	}
 }
