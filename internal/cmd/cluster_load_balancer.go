@@ -587,7 +587,7 @@ func printConnected(service, address string) {
 
 func deletePrompt(loadBalancer listedLoadBalancer) string {
 	if loadBalancer.State != client.LoadBalancerReady {
-		return "Delete this load balancer? It isn't ready yet, so you don't pay for it."
+		return "Delete this load balancer? It isn't ready yet, so anything you paid for it is refunded."
 	}
 	prompt := fmt.Sprintf("Delete the load balancer at %s? You can't get this IP back, and the rest of the month isn't refunded.", loadBalancer.Address)
 	if loadBalancer.Service != "" {
