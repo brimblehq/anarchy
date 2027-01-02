@@ -65,6 +65,8 @@ type chartCluster struct {
 	calls   []string
 	image   string
 	init    string
+	// leftover is a kind that is still there after the chart was deleted.
+	leftover string
 }
 
 func (k *chartCluster) Run(_ context.Context, input []byte, args ...string) ([]byte, error) {
@@ -77,6 +79,11 @@ func (k *chartCluster) Run(_ context.Context, input []byte, args ...string) ([]b
 	case args[0] == "delete":
 		k.applied = nil
 		return nil, nil
+	case k.leftover != "" && args[0] == "get" && slices.Contains(strings.Split(args[1], ","), k.leftover):
+		if !strings.Contains(command, "-l app.kubernetes.io/instance=addon-headlamp") {
+			return nil, fmt.Errorf("looks at other add-ons: %s", command)
+		}
+		return []byte(`{"items":[{}]}`), nil
 	case len(k.applied) == 0:
 		return []byte(`{"items":[]}`), nil
 	case command == "get nodes -o json":
@@ -131,6 +138,15 @@ func TestChartAddonLifecycle(t *testing.T) {
 	}
 
 	plan.Components = nil
+	for _, kind := range []string{
+		"configmaps", "deployments", "horizontalpodautoscalers", "networkpolicies", "poddisruptionbudgets", "pods", "secrets", "serviceaccounts", "services",
+	} {
+		k.leftover = kind
+		if results, err = m.Remove(ctx, plan, []string{"headlamp-chart", "headlamp"}); err == nil {
+			t.Fatalf("removed while %s are left: %v", kind, results)
+		}
+	}
+	k.leftover = ""
 	if results, err = m.Remove(ctx, plan, []string{"headlamp-chart", "headlamp"}); err != nil || len(results) != 2 || !results[0].GetRemoved() {
 		t.Fatalf("remove: %v %v", results, err)
 	}

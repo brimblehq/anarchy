@@ -176,9 +176,10 @@ func (m Manager) removeChart(ctx context.Context, cluster, addon string) error {
 	return nil
 }
 
+// chartLeftovers covers every kind a published chart may create. Heracle checks that each object has the instance label.
 func chartLeftovers(cluster, addon string) [][]string {
 	return [][]string{
-		{"get", "deployments,pods,services", "-n", nodegate.AddonsNamespace, "-l", "app.kubernetes.io/instance=" + chartRelease(addon), "-o", "json"},
+		{"get", "configmaps,deployments,horizontalpodautoscalers,networkpolicies,poddisruptionbudgets,pods,secrets,serviceaccounts,services", "-n", nodegate.AddonsNamespace, "-l", "app.kubernetes.io/instance=" + chartRelease(addon), "-o", "json"},
 		{"get", "rolebindings,roles", "-n", nodegate.AddonsNamespace, "-l", ownerSelector(cluster, addon), "-o", "json"},
 	}
 }
