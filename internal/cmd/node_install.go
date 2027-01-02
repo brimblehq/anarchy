@@ -309,7 +309,7 @@ func newNodeInstallCmd() *cobra.Command {
 					// The release came in the middle of a call. Any next call says whether the cluster goes on without it.
 					ctx, cancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), 15*time.Second)
 					defer cancel()
-					_, err := client.GetAssignment(ctx, &nodepb.GetAssignmentRequest{})
+					_, err := client.GetAssignment(ctx, &nodepb.GetAssignmentRequest{SupportsStorageIdentity: true})
 					if nodeinstall.CredentialRevoked(err) {
 						released = stopped(err)
 						return

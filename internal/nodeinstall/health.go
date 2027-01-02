@@ -109,6 +109,10 @@ func (i Installer) Health(ctx context.Context) (*nodepb.Health, error) {
 	if r := health.Resources; r != nil && record.ConfigHash != configHash {
 		r.KubeCpuMillis, r.SystemCpuMillis, r.KubeMemoryMib, r.SystemMemoryMib, r.EvictionMemoryMib = 0, 0, 0, 0, 0
 	}
+	// Before the commands below, which can fail or use up the time limit.
+	if record.Role == Worker {
+		health.Disks, health.DisksUnknown = i.diskStatus(ctx)
+	}
 	version, err := i.Commands.Run(ctx, nil, i.Files.Path(BinaryPath), "--version")
 	if err != nil {
 		return health, nil

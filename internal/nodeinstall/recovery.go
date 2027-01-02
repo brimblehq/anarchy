@@ -109,6 +109,9 @@ func (i Installer) StageRecovery(ctx context.Context, p *nodepb.InstallPlan) err
 			return err
 		}
 	}
+	if err = i.installMachineIdentity(p); err != nil {
+		return err
+	}
 	if _, err = i.Files.Write(ConfigPath, config, 0600); err != nil {
 		return err
 	}

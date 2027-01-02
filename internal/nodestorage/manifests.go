@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 
+	"github.com/brimblehq/anarchy/internal/nodeinstall"
 	"github.com/brimblehq/anarchy/internal/nodepb"
 )
 
@@ -25,18 +26,21 @@ func metadata(name, clusterID string, namespaced bool) object {
 }
 
 func checksum(plan *nodepb.InstallPlan) (string, error) {
-	encoded, err := json.Marshal(
-		object{
-			"chartVersion":      ChartVersion,
-			"driver":            plan.GetStorage().GetDriver(),
-			"storageClass":      plan.GetStorage().GetStorageClass(),
-			"parameters":        plan.GetStorage().GetParameters(),
-			"maxVolumesPerNode": plan.GetStorage().GetNodeSecretData()["NOBUS_MAX_VOLUMES_PER_NODE"],
-			"resize":            plan.GetStorage().GetResizeEnabled(),
-			"snapshots":         plan.GetStorage().GetSnapshotsEnabled(),
-			"components":        plan.GetComponents(),
-		},
-	)
+	config := object{
+		"chartVersion":      ChartVersion,
+		"driver":            plan.GetStorage().GetDriver(),
+		"storageClass":      plan.GetStorage().GetStorageClass(),
+		"parameters":        plan.GetStorage().GetParameters(),
+		"maxVolumesPerNode": plan.GetStorage().GetNodeSecretData()["NOBUS_MAX_VOLUMES_PER_NODE"],
+		"resize":            plan.GetStorage().GetResizeEnabled(),
+		"snapshots":         plan.GetStorage().GetSnapshotsEnabled(),
+		"components":        plan.GetComponents(),
+	}
+	// Only when set: a new key in every hash would restart the driver on all existing clusters.
+	if plan.GetStorage().GetProviderIdentity() {
+		config["providerIdentity"] = true
+	}
+	encoded, err := json.Marshal(config)
 	if err != nil {
 		return "", fmt.Errorf("encode storage configuration: %w", err)
 	}
@@ -232,9 +236,15 @@ func node(plan *nodepb.InstallPlan, images map[string]string, hash string) objec
 		),
 		livenessContainer(images["storage-liveness"], []object{{"name": "plugin", "mountPath": "/csi"}}),
 	}
+	// The driver always reads cloud-init's path. Where cloud-init has another ID than the provider's API, it gets the
+	// file the agent wrote at install.
+	identity := "/run/cloud-init/instance-data.json"
+	if plan.GetStorage().GetProviderIdentity() {
+		identity = nodeinstall.MachineIdentityPath
+	}
 	volumes := []object{hostPath("plugin", pluginPath, "DirectoryOrCreate"), hostPath("registration", "/var/lib/kubelet/plugins_registry", "Directory"),
 		hostPath("kubelet", "/var/lib/kubelet", "Directory"), hostPath("dev", "/dev", "Directory"), hostPath("sys", "/sys", "Directory"),
-		hostPath("udev", "/run/udev", "Directory"), hostPath("identity", "/run/cloud-init/instance-data.json", "File")}
+		hostPath("udev", "/run/udev", "Directory"), hostPath("identity", identity, "File")}
 	return object{"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": metadata(Release+"-node", plan.GetClusterId(), true),
 		"spec": object{
 			"selector": object{"matchLabels": object{"app.kubernetes.io/instance": Release, "app.kubernetes.io/component": "node"}},
