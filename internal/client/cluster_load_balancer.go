@@ -121,9 +121,13 @@ func (c *Core) AddLoadBalancer(ctx context.Context, clusterID string, order Load
 	return data, err
 }
 
-func (c *Core) DeleteLoadBalancer(ctx context.Context, clusterID, loadBalancerID, teamID string) (LoadBalancer, error) {
+func (c *Core) DeleteLoadBalancer(ctx context.Context, clusterID string, confirmed LoadBalancer, teamID string) (LoadBalancer, error) {
 	var data LoadBalancer
-	_, err := c.http.DoJSON(ctx, Request{Method: http.MethodDelete, Path: loadBalancerPath(clusterID, loadBalancerID), TeamID: teamID}, &data)
+	_, err := c.http.DoJSON(
+		ctx,
+		Request{Method: http.MethodDelete, Path: loadBalancerPath(clusterID, confirmed.ID), Query: url.Values{"state": {confirmed.State}}, TeamID: teamID},
+		&data,
+	)
 	return data, err
 }
 

@@ -10,11 +10,18 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/ui"
+)
+
+const (
+	exposeAttempts         = 3
+	maxSourceRanges        = 256
+	sourceRangesAnnotation = "service.beta.kubernetes.io/load-balancer-source-ranges"
 )
 
 type clusterKubeconfig struct {
@@ -33,19 +40,22 @@ type clusterKubeconfig struct {
 }
 
 type serviceMetadata struct {
-	Namespace string `json:"namespace"`
-	Name      string `json:"name"`
-	UID       string `json:"uid"`
+	Namespace       string            `json:"namespace"`
+	Name            string            `json:"name"`
+	UID             string            `json:"uid"`
+	ResourceVersion string            `json:"resourceVersion"`
+	Annotations     map[string]string `json:"annotations"`
 }
 
 type kubernetesService struct {
 	Metadata serviceMetadata `json:"metadata"`
 	Spec     struct {
-		Type                          string `json:"type"`
-		ClusterIP                     string `json:"clusterIP"`
-		ExternalTrafficPolicy         string `json:"externalTrafficPolicy"`
-		LoadBalancerClass             string `json:"loadBalancerClass"`
-		AllocateLoadBalancerNodePorts *bool  `json:"allocateLoadBalancerNodePorts"`
+		Type                          string   `json:"type"`
+		ClusterIP                     string   `json:"clusterIP"`
+		ExternalTrafficPolicy         string   `json:"externalTrafficPolicy"`
+		LoadBalancerClass             string   `json:"loadBalancerClass"`
+		AllocateLoadBalancerNodePorts *bool    `json:"allocateLoadBalancerNodePorts"`
+		LoadBalancerSourceRanges      []string `json:"loadBalancerSourceRanges"`
 		Ports                         []struct {
 			Port     int    `json:"port"`
 			NodePort int    `json:"nodePort"`
@@ -56,7 +66,7 @@ type kubernetesService struct {
 
 type servicePatch struct {
 	Metadata struct {
-		UID string `json:"uid,omitempty"`
+		ResourceVersion string `json:"resourceVersion,omitempty"`
 	} `json:"metadata"`
 	Spec struct {
 		Type string `json:"type"`
@@ -73,18 +83,19 @@ func (e clusterRefusedError) Error() string {
 }
 
 type clusterServices struct {
-	server string
-	token  string
-	http   *http.Client
+	server    string
+	token     string
+	expiresAt time.Time
+	http      *http.Client
 }
 
 func openClusterServices(ctx context.Context, clusterID string) (clusterServices, error) {
-	data, err := downloadKubeconfig(ctx, clusterID)
+	file, err := downloadKubeconfig(ctx, clusterID)
 	if err != nil {
 		return clusterServices{}, err
 	}
 	var kubeconfig clusterKubeconfig
-	if err := json.Unmarshal(data, &kubeconfig); err != nil {
+	if err := json.Unmarshal(file.data, &kubeconfig); err != nil {
 		return clusterServices{}, fmt.Errorf("read the kubeconfig: %w", err)
 	}
 	if len(kubeconfig.Clusters) != 1 || len(kubeconfig.Users) != 1 {
@@ -104,8 +115,9 @@ func openClusterServices(ctx context.Context, clusterID string) (clusterServices
 		transport.Proxy = http.ProxyURL(address)
 	}
 	return clusterServices{
-		server: strings.TrimRight(target.Server, "/"),
-		token:  kubeconfig.Users[0].User.Token,
+		server:    strings.TrimRight(target.Server, "/"),
+		token:     kubeconfig.Users[0].User.Token,
+		expiresAt: file.expiresAt,
 		http: &http.Client{
 			Transport:     transport,
 			Timeout:       30 * time.Second,
@@ -140,13 +152,43 @@ func (s clusterServices) list(ctx context.Context) ([]kubernetesService, error) 
 	return page.Items, err
 }
 
-func (s clusterServices) expose(ctx context.Context, target serviceMetadata, dryRun bool) (kubernetesService, error) {
+func (s clusterServices) check(ctx context.Context, namespace, name string) (kubernetesService, error) {
+	service, err := s.patch(ctx, serviceMetadata{Namespace: namespace, Name: name}, true)
+	var refused clusterRefusedError
+	if errors.As(err, &refused) && refused.status == http.StatusNotFound {
+		return service, fmt.Errorf("there is no Service called %q in the %q namespace — pass its namespace with --namespace", name, namespace)
+	}
+	if err != nil {
+		return service, err
+	}
+	return service, service.checkLoadBalancerSupport()
+}
+
+func (s clusterServices) expose(ctx context.Context, checked kubernetesService) error {
+	for range exposeAttempts {
+		current, err := s.check(ctx, checked.Metadata.Namespace, checked.Metadata.Name)
+		if err != nil {
+			return err
+		}
+		if current.Metadata.UID != checked.Metadata.UID {
+			return fmt.Errorf("%s was replaced after we checked it, so the new one wasn't connected", checked.label())
+		}
+		_, err = s.patch(ctx, current.Metadata, false)
+		var refused clusterRefusedError
+		if !errors.As(err, &refused) || refused.status != http.StatusConflict {
+			return err
+		}
+	}
+	return fmt.Errorf("%s keeps changing, so it wasn't connected. Try again once it stops", checked.label())
+}
+
+func (s clusterServices) patch(ctx context.Context, target serviceMetadata, dryRun bool) (kubernetesService, error) {
 	path := "/api/v1/namespaces/" + url.PathEscape(target.Namespace) + "/services/" + url.PathEscape(target.Name)
 	if dryRun {
 		path += "?dryRun=All"
 	}
 	var patch servicePatch
-	patch.Metadata.UID = target.UID
+	patch.Metadata.ResourceVersion = target.ResourceVersion
 	patch.Spec.Type = "LoadBalancer"
 	body, err := json.Marshal(patch)
 	if err != nil {
@@ -154,15 +196,6 @@ func (s clusterServices) expose(ctx context.Context, target serviceMetadata, dry
 	}
 	var service kubernetesService
 	err = s.send(ctx, http.MethodPatch, path, body, &service)
-	var refused clusterRefusedError
-	if errors.As(err, &refused) {
-		switch refused.status {
-		case http.StatusNotFound:
-			return service, fmt.Errorf("there is no Service called %q in the %q namespace — pass its namespace with --namespace", target.Name, target.Namespace)
-		case http.StatusConflict:
-			return service, fmt.Errorf("the Service %s/%s was replaced after we checked it, so it wasn't connected", target.Namespace, target.Name)
-		}
-	}
 	return service, err
 }
 
@@ -219,6 +252,22 @@ func (s kubernetesService) checkLoadBalancerSupport() error {
 		}
 		if port.Port == 22 {
 			return fmt.Errorf("%s uses port 22, which is reserved on load balancers. Use another port", s.label())
+		}
+	}
+	return s.checkSourceRanges()
+}
+
+func (s kubernetesService) checkSourceRanges() error {
+	ranges := s.Spec.LoadBalancerSourceRanges
+	if value := strings.TrimSpace(s.Metadata.Annotations[sourceRangesAnnotation]); len(ranges) == 0 && value != "" {
+		ranges = strings.Split(value, ",")
+	}
+	if len(ranges) > maxSourceRanges {
+		return fmt.Errorf("%s has %d loadBalancerSourceRanges. Load balancers support at most %d", s.label(), len(ranges), maxSourceRanges)
+	}
+	for _, item := range ranges {
+		if _, err := netip.ParsePrefix(strings.TrimSpace(item)); err != nil {
+			return fmt.Errorf("%s has a source range we can't read: %q. Write it like 203.0.113.0/24", s.label(), item)
 		}
 	}
 	return nil

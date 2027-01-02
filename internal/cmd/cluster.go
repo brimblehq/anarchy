@@ -181,15 +181,15 @@ it already sends kubectl through "brimble cluster proxy".`,
 			if err != nil {
 				return err
 			}
-			data, err := downloadKubeconfig(ctx, clusterID)
+			kubeconfig, err := downloadKubeconfig(ctx, clusterID)
 			if err != nil {
 				return err
 			}
 			if file == "" || file == "-" {
-				_, err := os.Stdout.Write(data)
+				_, err := os.Stdout.Write(kubeconfig.data)
 				return err
 			}
-			if err := writeKubeconfig(file, data); err != nil {
+			if err := writeKubeconfig(file, kubeconfig.data); err != nil {
 				return err
 			}
 			ui.Success("Saved %s (expires in about 15 minutes)", file)
@@ -206,9 +206,14 @@ func newIdempotencyKey() string {
 	return hex.EncodeToString(key)
 }
 
-func downloadKubeconfig(ctx context.Context, clusterID string) ([]byte, error) {
+type kubeconfigFile struct {
+	data      []byte
+	expiresAt time.Time
+}
+
+func downloadKubeconfig(ctx context.Context, clusterID string) (kubeconfigFile, error) {
 	key := newIdempotencyKey()
-	var data []byte
+	var file kubeconfigFile
 	err := ui.WithSpinner("Preparing the kubeconfig…", func() error {
 		request, err := coreClient.RequestKubeconfig(ctx, clusterID, key, cfg.TeamID)
 		if err != nil {
@@ -221,7 +226,7 @@ func downloadKubeconfig(ctx context.Context, clusterID string) ([]byte, error) {
 				return err
 			}
 			if download.Ready {
-				data = download.Data
+				file = kubeconfigFile{data: download.Data, expiresAt: time.Unix(request.ExpiresAt, 0)}
 				return nil
 			}
 			if time.Now().After(deadline) {
@@ -232,7 +237,7 @@ func downloadKubeconfig(ctx context.Context, clusterID string) ([]byte, error) {
 			}
 		}
 	})
-	return data, err
+	return file, err
 }
 
 // writeKubeconfig puts data at file through a new file that only its owner can read. Writing into an existing file
