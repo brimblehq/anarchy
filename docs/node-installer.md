@@ -181,6 +181,17 @@ The manager keeps relay settings in the `kube-system/brimble-cilium` HelmChartCo
 
 On managed clusters without managed storage, a warning-only admission policy advises on PVCs that lack a default StorageClass. It does not reject static binding. Disabling local-path preserves PVs, PVCs and files, and stops provisioning and automated cleanup. Without metrics-server or a compatible resource metrics API, kubectl top and CPU/memory-based HPA stop working. BYO clusters retain the packaged metrics-server and local-path defaults.
 
+Every other add-on is one Helm chart, described by the release record: the pinned chart and images, the chart's values and the Deployments to check. The assignment carries that description in `chart_addons`, so a new chart add-on needs no agent release. Control planes that can do this report the `chart-addons` capability. The chart runs as release `brimble-<add-on>` in `brimble-addons`, which customers can't change, and its Deployments need the usual `helm.sh/chart` label and a single container each. Charts install with cluster-admin rights, so a record is published only after review.
+
+Headlamp is a web UI for the cluster and the first add-on installed this way. People paste their cluster login into it, which is one reason customers can't change that namespace. Its own account has no permissions: everyone signs in with the token from their kubeconfig, so each person sees what their role allows, and the login ends when that token does. Every member may port-forward to it:
+
+```
+kubectl port-forward -n brimble-addons svc/headlamp 8080:80
+kubectl config view --raw --minify -o jsonpath='{.users[0].user.token}'
+```
+
+Removing a chart add-on uninstalls its release and keeps the namespace.
+
 ## Ingestion reliability
 
 The pinned collector 0.165.0 uses a separate fsync-backed OTLP queue per signal. Each queue admits up to 64 MiB of serialized payloads and its bbolt file has a 256 MiB on-disk cap. Batching occurs after persistent enqueue: 128 KiB minimum, 1 MiB maximum and a one-second flush, with one consumer. Retryable failures retry with exponential backoff and jitter, starting at five seconds and capped at thirty seconds, without a retry-age cutoff. Full queues reject enqueue instead of growing indefinitely. File-log receivers retry and retain offsets; Prometheus scrapes and Kubernetes events have their own source replay limits.

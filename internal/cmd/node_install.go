@@ -192,7 +192,7 @@ func newNodeInstallCmd() *cobra.Command {
 					return nodecomponents.MaintainNode(ctx, kubectl, plan)
 				}
 				jobs[nodecomponents.PhaseMaintenanceDrain], jobs[nodecomponents.PhaseMaintenanceUncordon] = maintain, maintain
-				capabilities = append(capabilities, nodecomponents.CapabilityDrain, "force-drain")
+				capabilities = append(capabilities, nodecomponents.CapabilityDrain, "force-drain", nodeaddons.CapabilityCharts)
 			}
 			// Upgrades swap k3s in place, on any systemd host this agent installed.
 			capabilities = append(capabilities, nodeinstall.PhaseUpgrade, nodeinstall.PhaseReservations)

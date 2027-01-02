@@ -176,7 +176,7 @@ func TestPodSecurityDefaultsCannotExemptCustomerControllers(t *testing.T) {
 		if len(exemptions.Usernames) != 0 || len(exemptions.RuntimeClasses) != 0 ||
 			!slices.Equal(
 				exemptions.Namespaces,
-				[]string{"brimble-access", "brimble-cert-manager", "brimble-system", "kube-node-lease", "kube-public", "kube-system"},
+				[]string{"brimble-access", "brimble-addons", "brimble-cert-manager", "brimble-system", "kube-node-lease", "kube-public", "kube-system"},
 			) {
 			t.Fatalf("unsafe exemptions: %+v", exemptions)
 		}
