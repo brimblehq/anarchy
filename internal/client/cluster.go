@@ -56,6 +56,7 @@ type UpdateClusterBackupSettingsRequest struct {
 type KubeconfigRequest struct {
 	RequestID string `json:"requestId"`
 	State     string `json:"state"`
+	ExpiresAt int64  `json:"expiresAt"`
 }
 
 type ClusterChange struct {

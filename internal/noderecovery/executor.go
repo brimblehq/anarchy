@@ -7,6 +7,7 @@ import (
 	"errors"
 	"filippo.io/age"
 	"fmt"
+	"github.com/brimblehq/anarchy/internal/filelock"
 	pb "github.com/brimblehq/anarchy/internal/recoveryagentpb"
 	"google.golang.org/protobuf/proto"
 	"io"
@@ -36,7 +37,7 @@ type Executor struct {
 	Identity          *age.X25519Identity
 	MachineID, BootID string
 	Now               func() time.Time
-	// lock takes the execution lock; nil uses lockFile.
+	// lock takes the execution lock; nil uses filelock.Lock.
 	lock func(path string) (func(), error)
 }
 type Facts struct {
@@ -160,7 +161,7 @@ func (e Executor) Execute(ctx context.Context, t *pb.RecoveryTask) *pb.RecoveryR
 	}
 	lock := e.lock
 	if lock == nil {
-		lock = lockFile
+		lock = filelock.Lock
 	}
 	unlock, err := lock(e.Disk.Path(StateDir + "/execution.lock"))
 	if err != nil {
