@@ -140,14 +140,18 @@ func (c *Core) UpdateClusterBackupSettings(ctx context.Context, clusterID string
 	return data, err
 }
 
-func (c *Core) RequestKubeconfig(ctx context.Context, clusterID, idempotencyKey, teamID string) (KubeconfigRequest, error) {
+func (c *Core) RequestKubeconfig(ctx context.Context, clusterID, idempotencyKey, expiresIn, teamID string) (KubeconfigRequest, error) {
 	var data KubeconfigRequest
+	body := struct {
+		ExpiresIn string `json:"expiresIn,omitempty"`
+	}{expiresIn}
 	_, err := c.http.DoJSON(
 		ctx,
 		Request{
 			Method:  http.MethodPost,
 			Path:    clusterPath(clusterID, "/kubeconfig"),
 			Headers: map[string]string{"Idempotency-Key": idempotencyKey},
+			Body:    body,
 			TeamID:  teamID,
 		},
 		&data,

@@ -91,7 +91,7 @@ type clusterServices struct {
 }
 
 func openClusterServices(ctx context.Context, clusterID string) (clusterServices, error) {
-	file, err := downloadKubeconfig(ctx, clusterID)
+	file, err := downloadKubeconfig(ctx, clusterID, "")
 	if err != nil {
 		return clusterServices{}, err
 	}
