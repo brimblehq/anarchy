@@ -164,14 +164,16 @@ func kubeconfigTimeout(reason string) error {
 }
 
 func newClusterKubeconfigCmd() *cobra.Command {
-	var file string
+	var file, expires string
 	cmd := &cobra.Command{
 		Use:   "kubeconfig [cluster]",
-		Short: "Download a short-lived kubeconfig for a cluster",
+		Short: "Download a kubeconfig for a cluster",
 		Long: `Download a member kubeconfig for a cluster (needs the cluster.kubeconfig
-permission). Its credential expires after about 15 minutes. For a private cluster
+permission). Its credential expires after about 15 minutes, or after the time
+you choose with --expires: 30m, 1h, 6h, 30d, 90d or 180d. For a private cluster
 it already sends kubectl through "brimble cluster proxy".`,
 		Example: `  brimble cluster kubeconfig my-cluster -f cluster.yaml
+  brimble cluster kubeconfig my-cluster --expires 30d -f cluster.yaml
   KUBECONFIG=cluster.yaml kubectl get nodes`,
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeClusterArg,
@@ -181,7 +183,7 @@ it already sends kubectl through "brimble cluster proxy".`,
 			if err != nil {
 				return err
 			}
-			kubeconfig, err := downloadKubeconfig(ctx, clusterID)
+			kubeconfig, err := downloadKubeconfig(ctx, clusterID, expires)
 			if err != nil {
 				return err
 			}
@@ -192,11 +194,12 @@ it already sends kubectl through "brimble cluster proxy".`,
 			if err := writeKubeconfig(file, kubeconfig.data); err != nil {
 				return err
 			}
-			ui.Success("Saved %s (expires in about 15 minutes)", file)
+			ui.Success("Saved %s (expires %s)", file, kubeconfig.expiresAt.Local().Format("2 Jan 2006, 15:04"))
 			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "Write to this file (mode 0600) instead of stdout")
+	cmd.Flags().StringVar(&expires, "expires", "", "When it expires: 30m, 1h, 6h, 30d, 90d or 180d (default about 15 minutes)")
 	return cmd
 }
 
@@ -211,11 +214,11 @@ type kubeconfigFile struct {
 	expiresAt time.Time
 }
 
-func downloadKubeconfig(ctx context.Context, clusterID string) (kubeconfigFile, error) {
+func downloadKubeconfig(ctx context.Context, clusterID, expiresIn string) (kubeconfigFile, error) {
 	key := newIdempotencyKey()
 	var file kubeconfigFile
 	err := ui.WithSpinner("Preparing the kubeconfig…", func() error {
-		request, err := coreClient.RequestKubeconfig(ctx, clusterID, key, cfg.TeamID)
+		request, err := coreClient.RequestKubeconfig(ctx, clusterID, key, expiresIn, cfg.TeamID)
 		if err != nil {
 			return err
 		}
