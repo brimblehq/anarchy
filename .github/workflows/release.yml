@@ -83,6 +83,51 @@ jobs:
             --cache-control "public, max-age=300"
           echo "Install with: curl -fsSL https://cli.brimble.io/install.sh | sh"
 
+  mirrors:
+    name: Copy the CLI to the ${{ matrix.name }} mirror
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: global
+            bucket: scripts
+            prefix: kubernetes
+            region: auto
+            endpoint: https://t3.storage.dev
+            access-key: AWS_ACCESS_KEY_ID
+            secret-key: AWS_SECRET_ACCESS_KEY
+          - name: Abuja
+            bucket: system
+            prefix: public
+            region: af-abj
+            access-key: ABUJA_MIRROR_ACCESS_KEY_ID
+            secret-key: ABUJA_MIRROR_SECRET_ACCESS_KEY
+    steps:
+      - name: Copy the Linux archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          AWS_ACCESS_KEY_ID: ${{ secrets[matrix.access-key] }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets[matrix.secret-key] }}
+          AWS_REGION: ${{ matrix.region }}
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          ENDPOINT: ${{ matrix.endpoint || secrets.ABUJA_MIRROR_ENDPOINT }}
+          FILES: s3://${{ matrix.bucket }}/${{ matrix.prefix }}/files
+        run: |
+          gh release download "$GITHUB_REF_NAME" --pattern 'brimble_Linux_*.tar.gz' --pattern checksums.txt
+          grep -E ' brimble_Linux_(x86_64|arm64)\.tar\.gz$' checksums.txt > linux-checksums.txt
+          test "$(wc -l < linux-checksums.txt)" -eq 2
+          sha256sum --check --strict linux-checksums.txt
+          aws configure set default.s3.addressing_style path
+          aws configure set default.s3.multipart_threshold 64MB
+          while read -r sha archive; do
+            aws s3 cp "$archive" "$FILES/$sha" --endpoint-url "$ENDPOINT"
+          done < linux-checksums.txt
+
   verify-install:
     name: Verify install (${{ matrix.os }})
     needs: [release, install-script]
