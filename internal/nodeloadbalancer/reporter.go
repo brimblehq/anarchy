@@ -113,6 +113,14 @@ type service struct {
 		CreationTimestamp string            `json:"creationTimestamp"`
 		DeletionTimestamp *string           `json:"deletionTimestamp"`
 		Annotations       map[string]string `json:"annotations"`
+		ManagedFields     []struct {
+			Manager string `json:"manager"`
+			Fields  struct {
+				Status struct {
+					LoadBalancer map[string]json.RawMessage `json:"f:loadBalancer"`
+				} `json:"f:status"`
+			} `json:"fieldsV1"`
+		} `json:"managedFields"`
 	} `json:"metadata"`
 	Spec struct {
 		Type                     string   `json:"type"`
