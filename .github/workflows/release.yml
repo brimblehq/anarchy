@@ -119,14 +119,18 @@ jobs:
           FILES: s3://${{ matrix.bucket }}/${{ matrix.prefix }}/files
         run: |
           gh release download "$GITHUB_REF_NAME" --pattern 'brimble_Linux_*.tar.gz' --pattern checksums.txt
-          grep -E ' brimble_Linux_(x86_64|arm64)\.tar\.gz$' checksums.txt > linux-checksums.txt
-          test "$(wc -l < linux-checksums.txt)" -eq 2
-          sha256sum --check --strict linux-checksums.txt
+          archives="brimble_Linux_x86_64.tar.gz brimble_Linux_arm64.tar.gz"
+          for archive in $archives; do
+            grep "  $archive\$" checksums.txt > "$archive.sha256"
+            test "$(wc -l < "$archive.sha256")" -eq 1
+            sha256sum --check --strict "$archive.sha256"
+          done
           aws configure set default.s3.addressing_style path
           aws configure set default.s3.multipart_threshold 64MB
-          while read -r sha archive; do
+          for archive in $archives; do
+            sha=$(cut -d' ' -f1 "$archive.sha256")
             aws s3 cp "$archive" "$FILES/$sha" --endpoint-url "$ENDPOINT"
-          done < linux-checksums.txt
+          done
 
   verify-install:
     name: Verify install (${{ matrix.os }})
