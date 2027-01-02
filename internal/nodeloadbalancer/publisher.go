@@ -14,6 +14,8 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+const fieldManager = "brimble-load-balancer"
+
 type addressReader interface {
 	GetLoadBalancerAddresses(context.Context, *nodepb.LoadBalancerAddressRequest, ...grpc.CallOption) (*nodepb.LoadBalancerAddressList, error)
 }
@@ -86,7 +88,7 @@ func (p Publisher) publish(ctx context.Context, previouslyUnreserved map[string]
 	for _, item := range services.services {
 		address, ok := addresses[item.Metadata.UID]
 		if !ok {
-			if !item.showsOneAddress() {
+			if !item.showsOneAddress() || !item.addressIsOurs() {
 				continue
 			}
 			unreserved[item.Metadata.UID] = true
@@ -119,6 +121,15 @@ func (s service) showsOneAddress() bool {
 	return len(ingress) == 1 && ingress[0].IP != "" && ingress[0].Hostname == ""
 }
 
+func (s service) addressIsOurs() bool {
+	for _, field := range s.Metadata.ManagedFields {
+		if _, owned := field.Fields.Status.LoadBalancer["f:ingress"]; owned && field.Manager == fieldManager {
+			return true
+		}
+	}
+	return false
+}
+
 // clear removes the address from the status. Like patch, the UID guard stops it touching a Service recreated under the
 // same name since the list.
 func (p Publisher) clear(ctx context.Context, item service) error {
@@ -130,7 +141,7 @@ func (p Publisher) clear(ctx context.Context, item service) error {
 		return err
 	}
 	if _, err := p.Kubectl.Run(ctx, nil, "patch", "service", "--namespace", item.Metadata.Namespace, item.Metadata.Name,
-		"--subresource=status", "--type=merge", "--patch", string(body)); err != nil {
+		"--subresource=status", "--field-manager="+fieldManager, "--type=merge", "--patch", string(body)); err != nil {
 		return fmt.Errorf("clear the withdrawn address of Service %s/%s: %w", item.Metadata.Namespace, item.Metadata.Name, err)
 	}
 	return nil
@@ -147,7 +158,7 @@ func (p Publisher) patch(ctx context.Context, item service, address string) erro
 		return err
 	}
 	if _, err := p.Kubectl.Run(ctx, nil, "patch", "service", "--namespace", item.Metadata.Namespace, item.Metadata.Name,
-		"--subresource=status", "--type=merge", "--patch", string(body)); err != nil {
+		"--subresource=status", "--field-manager="+fieldManager, "--type=merge", "--patch", string(body)); err != nil {
 		return fmt.Errorf("set the address of Service %s/%s: %w", item.Metadata.Namespace, item.Metadata.Name, err)
 	}
 	return nil

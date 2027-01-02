@@ -69,8 +69,8 @@ func TestPublishPatchesOnlyServicesShowingTheWrongAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		`patch service --namespace web new --subresource=status --type=merge --patch {"metadata":{"uid":"one"},"status":{"loadBalancer":{"ingress":[{"ip":"1.1.1.1"}]}}}`,
-		`patch service --namespace web moved --subresource=status --type=merge --patch {"metadata":{"uid":"three"},"status":{"loadBalancer":{"ingress":[{"ip":"2606:4700::1111"}]}}}`,
+		`patch service --namespace web new --subresource=status --field-manager=brimble-load-balancer --type=merge --patch {"metadata":{"uid":"one"},"status":{"loadBalancer":{"ingress":[{"ip":"1.1.1.1"}]}}}`,
+		`patch service --namespace web moved --subresource=status --field-manager=brimble-load-balancer --type=merge --patch {"metadata":{"uid":"three"},"status":{"loadBalancer":{"ingress":[{"ip":"2606:4700::1111"}]}}}`,
 	}
 	if !slices.Equal(kube.patches, want) {
 		t.Fatalf("patches =\n%s\nwant\n%s", strings.Join(kube.patches, "\n"), strings.Join(want, "\n"))
@@ -98,23 +98,25 @@ func TestPublishRefusesBadAddresses(t *testing.T) {
 }
 
 const withdrawn = `{"metadata":{"resourceVersion":"9"},"items":[
-	{"metadata":{"namespace":"web","name":"kept","uid":"k"},"spec":{"type":"LoadBalancer"},
+	{"metadata":{"namespace":"web","name":"someone-elses","uid":"s","managedFields":[{"manager":"controller","fieldsV1":{"f:status":{"f:loadBalancer":{"f:ingress":{}}}}}]},"spec":{"type":"LoadBalancer"},
+	 "status":{"loadBalancer":{"ingress":[{"ip":"10.0.0.240"}]}}},
+	{"metadata":{"namespace":"web","name":"kept","uid":"k","managedFields":[{"manager":"brimble-load-balancer","fieldsV1":{"f:status":{"f:loadBalancer":{"f:ingress":{}}}}}]},"spec":{"type":"LoadBalancer"},
 	 "status":{"loadBalancer":{"ingress":[{"ip":"8.8.4.4"}]}}},
-	{"metadata":{"namespace":"web","name":"gone","uid":"g"},"spec":{"type":"LoadBalancer"},
+	{"metadata":{"namespace":"web","name":"gone","uid":"g","managedFields":[{"manager":"brimble-load-balancer","fieldsV1":{"f:status":{"f:loadBalancer":{"f:ingress":{}}}}}]},"spec":{"type":"LoadBalancer"},
 	 "status":{"loadBalancer":{"ingress":[{"ip":"9.9.9.9"}]}}},
-	{"metadata":{"namespace":"shop","name":"also-gone","uid":"a"},"spec":{"type":"LoadBalancer"},
+	{"metadata":{"namespace":"shop","name":"also-gone","uid":"a","managedFields":[{"manager":"brimble-load-balancer","fieldsV1":{"f:status":{"f:loadBalancer":{"f:ingress":{}}}}}]},"spec":{"type":"LoadBalancer"},
 	 "status":{"loadBalancer":{"ingress":[{"ip":"1.0.0.1"}]}}},
-	{"metadata":{"namespace":"web","name":"hostname","uid":"h"},"spec":{"type":"LoadBalancer"},
+	{"metadata":{"namespace":"web","name":"hostname","uid":"h","managedFields":[{"manager":"brimble-load-balancer","fieldsV1":{"f:status":{"f:loadBalancer":{"f:ingress":{}}}}}]},"spec":{"type":"LoadBalancer"},
 	 "status":{"loadBalancer":{"ingress":[{"hostname":"lb.example.com"}]}}},
-	{"metadata":{"namespace":"web","name":"two-ips","uid":"t"},"spec":{"type":"LoadBalancer"},
+	{"metadata":{"namespace":"web","name":"two-ips","uid":"t","managedFields":[{"manager":"brimble-load-balancer","fieldsV1":{"f:status":{"f:loadBalancer":{"f:ingress":{}}}}}]},"spec":{"type":"LoadBalancer"},
 	 "status":{"loadBalancer":{"ingress":[{"ip":"1.1.1.1"},{"ip":"1.0.0.2"}]}}},
-	{"metadata":{"namespace":"web","name":"classed","uid":"c"},"spec":{"type":"LoadBalancer","loadBalancerClass":"x"},
+	{"metadata":{"namespace":"web","name":"classed","uid":"c","managedFields":[{"manager":"brimble-load-balancer","fieldsV1":{"f:status":{"f:loadBalancer":{"f:ingress":{}}}}}]},"spec":{"type":"LoadBalancer","loadBalancerClass":"x"},
 	 "status":{"loadBalancer":{"ingress":[{"ip":"1.1.1.2"}]}}},
-	{"metadata":{"namespace":"web","name":"pending","uid":"p"},"spec":{"type":"LoadBalancer"}}
+	{"metadata":{"namespace":"web","name":"pending","uid":"p","managedFields":[{"manager":"brimble-load-balancer","fieldsV1":{"f:status":{"f:loadBalancer":{"f:ingress":{}}}}}]},"spec":{"type":"LoadBalancer"}}
 ]}`
 
 func clearPatch(namespace, name, uid string) string {
-	return `patch service --namespace ` + namespace + ` ` + name + ` --subresource=status --type=merge --patch {"metadata":{"uid":"` + uid + `"},"status":{"loadBalancer":{"ingress":null}}}`
+	return `patch service --namespace ` + namespace + ` ` + name + ` --subresource=status --field-manager=brimble-load-balancer --type=merge --patch {"metadata":{"uid":"` + uid + `"},"status":{"loadBalancer":{"ingress":null}}}`
 }
 
 // A withdrawn address comes off the Service on the second answer in a row without its reservation, and only where

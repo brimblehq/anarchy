@@ -36,7 +36,7 @@ import (
 
 func newNodeInstallCmd() *cobra.Command {
 	var role, address, tokenFile, joinTokenFile, caFile, observabilityFile, scalingFile, wireguardEndpoint string
-	var byo, dedicated, reportLoadBalancers, appEgress bool
+	var byo, dedicated, appEgress bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "install",
@@ -246,7 +246,7 @@ func newNodeInstallCmd() *cobra.Command {
 					return err
 				}
 				// Bring-your-own clusters keep k3s's servicelb, so no edge ever connects to them.
-				if reportLoadBalancers && !byo {
+				if !byo {
 					proxy := &nodeloadbalancer.Proxy{
 						Agent: client, Commands: nodenetwork.LocalCommands{}, Fetch: fetcher.Fetch,
 						Wanted: network.ReachableByEdges, Routes: conn, Arch: runtime.GOARCH, Now: time.Now, Logf: logf,
@@ -269,14 +269,11 @@ func newNodeInstallCmd() *cobra.Command {
 					go func() { _ = taker.Run(snapshots) }()
 					maintainer := nodeetcd.Maintainer{Agent: client, Commands: nodeetcd.LocalCommands{}, Logf: logf}
 					go func() { _ = maintainer.Run(snapshots) }()
-					if reportLoadBalancers {
+					if !byo {
 						reporter := nodeloadbalancer.Reporter{Kubectl: kubectl, Agent: client, Logf: logf}
 						go reporter.Run(snapshots)
-						// Bring-your-own clusters keep k3s's servicelb, which already writes status.loadBalancer.
-						if !byo {
-							publisher := nodeloadbalancer.Publisher{Kubectl: kubectl, Agent: client, Logf: logf}
-							go publisher.Run(snapshots)
-						}
+						publisher := nodeloadbalancer.Publisher{Kubectl: kubectl, Agent: client, Logf: logf}
+						go publisher.Run(snapshots)
 					}
 				}
 				return nil
@@ -341,7 +338,8 @@ func newNodeInstallCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&byo, "bring-your-own", false, "Own machine: do not require cloud-init/provider identity (node token still required)")
 	cmd.Flags().BoolVar(&dedicated, "require-virtualization", false, "Check virtualization support on dedicated hosts")
 	cmd.Flags().
-		BoolVar(&reportLoadBalancers, "report-load-balancer-services", false, "Serve Kubernetes LoadBalancer services: run the load balancer listener, and report the services from control planes")
+		Bool("report-load-balancer-services", true, "No longer needed: machines on Brimble servers always serve Kubernetes LoadBalancer services")
+	_ = cmd.Flags().MarkHidden("report-load-balancer-services")
 	cmd.Flags().BoolVar(&appEgress, "application-egress", false, "Explicitly enable the qualified Cilium application egress profile")
 	cmd.Flags().
 		StringVar(&wireguardEndpoint, "wireguard-endpoint", "", "Bring-your-own: host:port other nodes reach this machine's WireGuard on (UDP); default this machine's primary address and port 51820")
