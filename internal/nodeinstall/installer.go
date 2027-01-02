@@ -214,6 +214,9 @@ func (i Installer) Install(ctx context.Context, plan *nodepb.InstallPlan) (*node
 		}
 		changed = changed || intent.GatePending
 	}
+	if err := i.installMachineIdentity(plan); err != nil {
+		return nil, err
+	}
 	configChanged, err := i.Files.Write(ConfigPath, config, 0o600)
 	if err != nil {
 		return nil, err

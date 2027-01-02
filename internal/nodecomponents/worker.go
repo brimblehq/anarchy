@@ -94,7 +94,7 @@ func (w Worker) Run(ctx context.Context) (result error) {
 	var reconnect nodebackoff.Policy
 	for {
 		callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		assignment, err := w.Agent.GetAssignment(callCtx, &nodepb.GetAssignmentRequest{})
+		assignment, err := w.Agent.GetAssignment(callCtx, &nodepb.GetAssignmentRequest{SupportsStorageIdentity: true})
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {

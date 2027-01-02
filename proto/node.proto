@@ -310,7 +310,7 @@ message RegisterResponse {
   string machine_token = 4;
 }
 
-message GetAssignmentRequest {}
+message GetAssignmentRequest { bool supports_storage_identity = 1; }
 
 message Artifact {
   string url = 1;
@@ -477,10 +477,17 @@ message Health {
   repeated PeerRuleDrops peer_rule_drops = 10;
   bool peer_rule_drops_unknown = 11;
   bool wireguard_peers_unknown = 12;
+  repeated BlockDisk disks = 13;
+  bool disks_unknown = 14;
   string agent_version = 20;
   // Only assign phases the agent advertises.
   repeated string capabilities = 21;
   repeated DeprecatedAPIUse deprecated_apis = 22;
+}
+
+message BlockDisk {
+  string serial = 1;
+  int64 size_bytes = 2;
 }
 
 message DeprecatedAPIUse {
@@ -565,6 +572,7 @@ message StorageConfig {
   map<string, string> node_secret_data = 5;
   bool snapshots_enabled = 6;
   bool resize_enabled = 7;
+  bool provider_identity = 8;
 }
 
 message NodeOSHealth {
