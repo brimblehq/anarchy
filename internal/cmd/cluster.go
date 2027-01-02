@@ -33,7 +33,7 @@ A cluster in private mode has no public Kubernetes API: kubectl reaches it only
 through "brimble cluster proxy", which opens a short-lived, encrypted tunnel to
 Brimble's access hubs with your Brimble login or API key.`,
 	}
-	cmd.AddCommand(newClusterListCmd(), newClusterProxyCmd(), newClusterKubectlCmd(), newClusterKubeconfigCmd(), newClusterChangesCmd(), newClusterBackupsCmd())
+	cmd.AddCommand(newClusterListCmd(), newClusterProxyCmd(), newClusterKubectlCmd(), newClusterKubeconfigCmd(), newClusterChangesCmd(), newClusterBackupsCmd(), newClusterLoadBalancerCmd())
 	return cmd
 }
 
@@ -181,36 +181,7 @@ it already sends kubectl through "brimble cluster proxy".`,
 			if err != nil {
 				return err
 			}
-			key := make([]byte, 16)
-			if _, err := rand.Read(key); err != nil {
-				return err
-			}
-			var data []byte
-			err = ui.WithSpinner("Preparing the kubeconfig…", func() error {
-				request, err := coreClient.RequestKubeconfig(ctx, clusterID, hex.EncodeToString(key), cfg.TeamID)
-				if err != nil {
-					return err
-				}
-				deadline := time.Now().Add(2 * time.Minute)
-				for {
-					download, err := coreClient.DownloadKubeconfig(ctx, clusterID, request.RequestID, cfg.TeamID)
-					if err != nil {
-						return err
-					}
-					if download.Ready {
-						data = download.Data
-						return nil
-					}
-					if time.Now().After(deadline) {
-						return kubeconfigTimeout(download.Reason)
-					}
-					select {
-					case <-ctx.Done():
-						return ctx.Err()
-					case <-time.After(3 * time.Second):
-					}
-				}
-			})
+			data, err := downloadKubeconfig(ctx, clusterID)
 			if err != nil {
 				return err
 			}
@@ -227,6 +198,46 @@ it already sends kubectl through "brimble cluster proxy".`,
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "Write to this file (mode 0600) instead of stdout")
 	return cmd
+}
+
+func newIdempotencyKey() (string, error) {
+	key := make([]byte, 16)
+	if _, err := rand.Read(key); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(key), nil
+}
+
+func downloadKubeconfig(ctx context.Context, clusterID string) ([]byte, error) {
+	key, err := newIdempotencyKey()
+	if err != nil {
+		return nil, err
+	}
+	var data []byte
+	err = ui.WithSpinner("Preparing the kubeconfig…", func() error {
+		request, err := coreClient.RequestKubeconfig(ctx, clusterID, key, cfg.TeamID)
+		if err != nil {
+			return err
+		}
+		deadline := time.Now().Add(2 * time.Minute)
+		for {
+			download, err := coreClient.DownloadKubeconfig(ctx, clusterID, request.RequestID, cfg.TeamID)
+			if err != nil {
+				return err
+			}
+			if download.Ready {
+				data = download.Data
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return kubeconfigTimeout(download.Reason)
+			}
+			if err := pause(ctx, 3*time.Second); err != nil {
+				return err
+			}
+		}
+	})
+	return data, err
 }
 
 // writeKubeconfig puts data at file through a new file that only its owner can read. Writing into an existing file
