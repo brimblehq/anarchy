@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -20,20 +21,33 @@ const (
 	loadBalancerPaymentWait = 30 * time.Minute
 	loadBalancerCreateWait  = 30 * time.Minute
 	loadBalancerConnectWait = 10 * time.Minute
+
+	unknownService = "unknown"
 )
 
-var errStillWorking = errors.New("this is taking longer than usual")
+var errStillWorking = errors.New("this is taking longer than usual. Check it with `brimble cluster lb list`")
 
 type loadBalancerFlags struct {
 	size      string
 	service   string
 	namespace string
+	another   bool
 	yes       bool
 }
 
 type listedLoadBalancer struct {
 	client.LoadBalancer
 	Service string `json:"service"`
+}
+
+type loadBalancerPurchase struct {
+	LoadBalancer client.LoadBalancer         `json:"loadBalancer"`
+	Service      *client.LoadBalancerService `json:"service,omitempty"`
+}
+
+type orderedLoadBalancer struct {
+	clusterID string
+	id        string
 }
 
 func newClusterLoadBalancerCmd() *cobra.Command {
@@ -90,6 +104,9 @@ func newLoadBalancerAddCmd() *cobra.Command {
 You see the monthly price and confirm it first. The first month is paid right
 away with your workspace's payment method. The Service keeps its ports.
 
+If the cluster already has a load balancer that no Service uses, nothing is
+bought. Add --another to buy one more.
+
 Leave out --size to choose from a list.`,
 		Example: `  brimble cluster lb add my-cluster --service web
   brimble cluster lb add my-cluster --service web --namespace shop --size small
@@ -107,6 +124,7 @@ Leave out --size to choose from a list.`,
 	cmd.Flags().StringVar(&flags.size, "size", "", "small, medium, large, or an exact size such as medium-8gb")
 	cmd.Flags().StringVar(&flags.service, "service", "", "Kubernetes Service to connect")
 	cmd.Flags().StringVarP(&flags.namespace, "namespace", "n", "default", "Namespace of the Service")
+	cmd.Flags().BoolVar(&flags.another, "another", false, "Buy one even if the cluster has a load balancer that no Service uses")
 	cmd.Flags().BoolVarP(&flags.yes, "yes", "y", false, "Buy without asking")
 	return cmd
 }
@@ -157,13 +175,22 @@ func newLoadBalancerDeleteCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if loadBalancer.State == client.LoadBalancerDeleting {
+				return errors.New("this load balancer is already being deleted")
+			}
 			ok, err := confirmOrAbort(yes, deletePrompt(loadBalancer), true)
 			if err != nil || !ok {
 				return err
 			}
 			var deleted client.LoadBalancer
 			err = ui.WithSpinner("Deleting the load balancer…", func() error {
-				var err error
+				current, err := coreClient.ReadLoadBalancer(ctx, clusterID, loadBalancer.ID, cfg.TeamID)
+				if err != nil {
+					return err
+				}
+				if current.State != loadBalancer.State {
+					return errors.New("this load balancer changed before you confirmed, so it wasn't deleted. Run the command again to see if you still get a refund")
+				}
 				deleted, err = coreClient.DeleteLoadBalancer(ctx, clusterID, loadBalancer.ID, cfg.TeamID)
 				return err
 			})
@@ -184,20 +211,27 @@ func newLoadBalancerDeleteCmd() *cobra.Command {
 func loadLoadBalancers(ctx context.Context, clusterID string) ([]listedLoadBalancer, error) {
 	var loadBalancers []client.LoadBalancer
 	var services []client.LoadBalancerService
+	var servicesErr error
 	err := ui.WithSpinner("Loading load balancers…", func() error {
 		var err error
 		if loadBalancers, err = coreClient.ListLoadBalancers(ctx, clusterID, cfg.TeamID); err != nil || len(loadBalancers) == 0 {
 			return err
 		}
-		services, err = coreClient.LoadBalancerServices(ctx, clusterID, cfg.TeamID)
-		return err
+		services, servicesErr = coreClient.LoadBalancerServices(ctx, clusterID, cfg.TeamID)
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	if servicesErr != nil {
+		ui.Warn("We can't see which Services use your load balancers right now: %v", servicesErr)
+	}
 	listed := make([]listedLoadBalancer, 0, len(loadBalancers))
 	for _, loadBalancer := range loadBalancers {
 		entry := listedLoadBalancer{LoadBalancer: loadBalancer}
+		if servicesErr != nil && loadBalancer.State == client.LoadBalancerReady {
+			entry.Service = unknownService
+		}
 		for _, service := range services {
 			if loadBalancer.Address != "" && service.Address == loadBalancer.Address {
 				entry.Service = service.Namespace + "/" + service.Name
@@ -208,22 +242,32 @@ func loadLoadBalancers(ctx context.Context, clusterID string) ([]listedLoadBalan
 	return listed, nil
 }
 
+func checkNoneUnused(ctx context.Context, clusterID string, flags loadBalancerFlags) error {
+	loadBalancers, err := loadLoadBalancers(ctx, clusterID)
+	if err != nil {
+		return err
+	}
+	for _, loadBalancer := range loadBalancers {
+		if loadBalancer.Service == unknownService {
+			return errors.New("we can't check if you already have a free load balancer, so nothing was bought. Try again in a few minutes, or add --another to buy one anyway")
+		}
+		if loadBalancer.isUnused() {
+			return fmt.Errorf("this cluster already has a load balancer that no Service uses (%s), so nothing was bought.\n  Use it with `%s`, or add --another to buy one more", loadBalancer.label(), connectCommand(clusterID, flags))
+		}
+	}
+	return nil
+}
+
 func addLoadBalancer(ctx context.Context, clusterID string, flags loadBalancerFlags) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var services clusterServices
+	if !flags.another {
+		if err := checkNoneUnused(ctx, clusterID, flags); err != nil {
+			return err
+		}
+	}
+	var service kubernetesService
 	if flags.service != "" {
-		loadBalancers, err := loadLoadBalancers(ctx, clusterID)
-		if err != nil {
-			return err
-		}
-		if free := slices.IndexFunc(loadBalancers, listedLoadBalancer.isFree); free >= 0 {
-			return fmt.Errorf("this cluster already has a free load balancer (%s). Use it with `%s`", loadBalancers[free].Address, connectCommand(clusterID, flags))
-		}
-		if services, err = openClusterServices(ctx, clusterID); err != nil {
-			return err
-		}
-		if err := checkService(ctx, services, clusterID, flags); err != nil {
+		var err error
+		if service, err = checkServiceBeforePaying(ctx, clusterID, flags); err != nil {
 			return err
 		}
 	}
@@ -245,39 +289,40 @@ func addLoadBalancer(ctx context.Context, clusterID string, flags loadBalancerFl
 	if err != nil || !ok {
 		return err
 	}
+	if !flags.another {
+		if err := checkNoneUnused(ctx, clusterID, flags); err != nil {
+			return err
+		}
+	}
 	ordered, err := orderLoadBalancer(ctx, clusterID, client.LoadBalancerOrder{Size: size.ID, Payment: price})
 	if err != nil {
 		return err
 	}
-	if ordered, err = waitForPayment(ctx, clusterID, ordered); err != nil {
+	ui.Info("Ordered load balancer %s. If this command stops, don't order again: continue with `%s`", ordered.id, connectCommand(clusterID, flags))
+	if err := ordered.waitForPayment(ctx); err != nil {
 		return err
 	}
 	if flags.service != "" {
-		if _, err := services.expose(ctx, flags.namespace, flags.service, false); err != nil {
-			return fmt.Errorf("your load balancer is paid for, but we couldn't connect %s: %w\n  Try again with `%s`", flags.service, err, connectCommand(clusterID, flags))
+		if err := exposeAfterPayment(ctx, clusterID, service.Metadata); err != nil {
+			return fmt.Errorf("your load balancer is paid for, but %s isn't connected: %w", service.label(), err)
 		}
 	}
-	ready, err := waitUntilCreated(ctx, clusterID, ordered.ID)
+	ready, err := ordered.waitUntilCreated(ctx)
 	if err != nil {
 		return err
 	}
-	result := listedLoadBalancer{LoadBalancer: ready}
+	purchase := loadBalancerPurchase{LoadBalancer: ready}
 	if flags.service != "" {
-		connected, err := waitUntilConnected(ctx, clusterID, flags)
+		connected, err := waitUntilConnected(ctx, clusterID, service, loadBalancerConnectWait)
 		if err != nil {
 			return err
 		}
-		result.Service, result.Address = connected.Namespace+"/"+connected.Name, connected.Address
+		purchase.Service = &connected
 	}
 	if jsonOutput() {
-		return printResult(result)
+		return printResult(purchase)
 	}
-	if flags.service == "" {
-		ui.Success("Your load balancer is ready at %s", result.Address)
-		ui.Hint("Connect an app with `brimble cluster lb connect %s`", clusterID)
-		return nil
-	}
-	printConnected(result.Service, result.Address)
+	printPurchase(clusterID, purchase)
 	return nil
 }
 
@@ -288,8 +333,12 @@ func connectLoadBalancer(ctx context.Context, clusterID string, flags loadBalanc
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(loadBalancers, func(l listedLoadBalancer) bool { return l.isFree() || l.State == client.LoadBalancerCreating }) {
+	usable := slices.DeleteFunc(loadBalancers, func(l listedLoadBalancer) bool { return !l.isUnused() && l.Service != unknownService })
+	if len(usable) == 0 {
 		return errors.New("this cluster has no free load balancer — add one with `brimble cluster lb add`")
+	}
+	if slices.ContainsFunc(usable, func(l listedLoadBalancer) bool { return l.Payment.Status == client.PaymentActionRequired }) {
+		warnBankStep(clusterID)
 	}
 	services, err := openClusterServices(ctx, clusterID)
 	if err != nil {
@@ -302,27 +351,50 @@ func connectLoadBalancer(ctx context.Context, clusterID string, flags loadBalanc
 		}
 		flags.namespace, flags.service = picked.Metadata.Namespace, picked.Metadata.Name
 	}
-	if err := checkService(ctx, services, clusterID, flags); err != nil {
+	service, err := checkService(ctx, services, clusterID, flags)
+	if err != nil {
 		return err
 	}
-	if _, err := services.expose(ctx, flags.namespace, flags.service, false); err != nil {
+	if _, err := services.expose(ctx, service.Metadata, false); err != nil {
 		return err
 	}
-	connected, err := waitUntilConnected(ctx, clusterID, flags)
+	connected, err := waitUntilConnected(ctx, clusterID, service, loadBalancerCreateWait)
 	if err != nil {
 		return err
 	}
 	if jsonOutput() {
 		return printResult(connected)
 	}
-	printConnected(connected.Namespace+"/"+connected.Name, connected.Address)
+	printConnected(connected)
 	return nil
 }
 
-func checkService(ctx context.Context, services clusterServices, clusterID string, flags loadBalancerFlags) error {
-	return ui.WithSpinner("Checking the Service…", func() error {
-		service, err := services.expose(ctx, flags.namespace, flags.service, true)
-		if err != nil {
+func checkServiceBeforePaying(ctx context.Context, clusterID string, flags loadBalancerFlags) (kubernetesService, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	services, err := openClusterServices(ctx, clusterID)
+	if err != nil {
+		return kubernetesService{}, err
+	}
+	return checkService(ctx, services, clusterID, flags)
+}
+
+func exposeAfterPayment(ctx context.Context, clusterID string, service serviceMetadata) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	services, err := openClusterServices(ctx, clusterID)
+	if err != nil {
+		return err
+	}
+	_, err = services.expose(ctx, service, false)
+	return err
+}
+
+func checkService(ctx context.Context, services clusterServices, clusterID string, flags loadBalancerFlags) (kubernetesService, error) {
+	var service kubernetesService
+	err := ui.WithSpinner("Checking the Service…", func() error {
+		var err error
+		if service, err = services.expose(ctx, serviceMetadata{Namespace: flags.namespace, Name: flags.service}, true); err != nil {
 			return err
 		}
 		if err := service.checkLoadBalancerSupport(); err != nil {
@@ -332,11 +404,12 @@ func checkService(ctx context.Context, services clusterServices, clusterID strin
 		if err != nil {
 			return err
 		}
-		if i := slices.IndexFunc(exposed, flags.matches); i >= 0 && exposed[i].Address != "" {
+		if i := slices.IndexFunc(exposed, service.isReportedAs); i >= 0 && exposed[i].Address != "" {
 			return fmt.Errorf("%s already has a load balancer (%s)", service.label(), exposed[i].Address)
 		}
 		return nil
 	})
+	return service, err
 }
 
 func pickService(ctx context.Context, services clusterServices) (kubernetesService, error) {
@@ -436,47 +509,46 @@ func pickLoadBalancer(loadBalancers []listedLoadBalancer, wanted string) (listed
 	return loadBalancers[i], nil
 }
 
-func orderLoadBalancer(ctx context.Context, clusterID string, order client.LoadBalancerOrder) (client.LoadBalancer, error) {
-	key, err := newIdempotencyKey()
-	if err != nil {
-		return client.LoadBalancer{}, err
-	}
+func orderLoadBalancer(ctx context.Context, clusterID string, order client.LoadBalancerOrder) (orderedLoadBalancer, error) {
+	key := newIdempotencyKey()
 	var ordered client.LoadBalancer
-	err = ui.WithSpinner("Ordering the load balancer…", func() error {
+	err := ui.WithSpinner("Ordering the load balancer…", func() error {
 		for attempt := 1; ; attempt++ {
 			var err error
 			if ordered, err = coreClient.AddLoadBalancer(ctx, clusterID, order, key, cfg.TeamID); err == nil || !isTemporary(err) {
 				return err
 			}
 			if attempt == 3 {
-				return fmt.Errorf("we couldn't confirm your order, so check `brimble cluster lb list %s` before you try again: %w", clusterID, err)
+				ui.Warn("We couldn't confirm your order. Check `brimble cluster lb list %s` before you try again", clusterID)
+				return err
 			}
 			if err := pause(ctx, loadBalancerPoll); err != nil {
 				return err
 			}
 		}
 	})
-	return ordered, err
+	return orderedLoadBalancer{clusterID: clusterID, id: ordered.ID}, err
 }
 
-func waitForPayment(ctx context.Context, clusterID string, ordered client.LoadBalancer) (client.LoadBalancer, error) {
+func (o orderedLoadBalancer) waitForPayment(ctx context.Context) error {
 	isSettled := func(l client.LoadBalancer) bool { return l.State != client.LoadBalancerAwaitingPayment }
-	paid, err := pollLoadBalancer(ctx, clusterID, ordered.ID, "Confirming your payment…", loadBalancerPaymentWait, func(l client.LoadBalancer) bool {
+	paid, err := o.waitUntil(ctx, "Confirming your payment…", loadBalancerPaymentWait, func(l client.LoadBalancer) bool {
 		return isSettled(l) || l.Payment.Status == client.PaymentActionRequired
 	})
 	if err == nil && !isSettled(paid) {
-		ui.Warn("Your bank wants you to confirm this payment. Open https://app.brimble.io/clusters/%s/networking to do that.", clusterID)
-		paid, err = pollLoadBalancer(ctx, clusterID, ordered.ID, "Waiting for you to confirm the payment…", loadBalancerPaymentWait, isSettled)
+		warnBankStep(o.clusterID)
+		paid, err = o.waitUntil(ctx, "Waiting for you to confirm the payment…", loadBalancerPaymentWait, isSettled)
 	}
 	if err != nil {
-		return paid, err
+		return err
 	}
-	return paid, loadBalancerProblem(paid)
+	return loadBalancerProblem(paid)
 }
 
-func waitUntilCreated(ctx context.Context, clusterID, loadBalancerID string) (client.LoadBalancer, error) {
-	created, err := pollLoadBalancer(ctx, clusterID, loadBalancerID, "Creating your load balancer, this takes a few minutes…", loadBalancerCreateWait, func(l client.LoadBalancer) bool {
-		return l.State != client.LoadBalancerCreating
+func (o orderedLoadBalancer) waitUntilCreated(ctx context.Context) (client.LoadBalancer, error) {
+	created, err := o.waitUntil(ctx, "Creating your load balancer, this takes a few minutes…", loadBalancerCreateWait, func(l client.LoadBalancer) bool {
+		isWithoutAddress := l.State == client.LoadBalancerReady && l.Address == ""
+		return l.State != client.LoadBalancerCreating && !isWithoutAddress
 	})
 	if err != nil {
 		return created, err
@@ -484,59 +556,60 @@ func waitUntilCreated(ctx context.Context, clusterID, loadBalancerID string) (cl
 	return created, loadBalancerProblem(created)
 }
 
-func pollLoadBalancer(
-	ctx context.Context, clusterID, loadBalancerID, message string, wait time.Duration, done func(client.LoadBalancer) bool,
-) (client.LoadBalancer, error) {
-	return poll(ctx, clusterID, message, wait, func() (client.LoadBalancer, bool, error) {
-		loadBalancer, err := coreClient.ReadLoadBalancer(ctx, clusterID, loadBalancerID, cfg.TeamID)
-		return loadBalancer, done(loadBalancer), err
+func (o orderedLoadBalancer) waitUntil(ctx context.Context, message string, limit time.Duration, isDone func(client.LoadBalancer) bool) (client.LoadBalancer, error) {
+	return poll(ctx, message, limit, func(ctx context.Context) (client.LoadBalancer, bool, error) {
+		loadBalancer, err := coreClient.ReadLoadBalancer(ctx, o.clusterID, o.id, cfg.TeamID)
+		return loadBalancer, isDone(loadBalancer), err
 	})
 }
 
-func waitUntilConnected(ctx context.Context, clusterID string, flags loadBalancerFlags) (client.LoadBalancerService, error) {
-	return poll(ctx, clusterID, "Connecting "+flags.service+"…", loadBalancerConnectWait, func() (client.LoadBalancerService, bool, error) {
+func waitUntilConnected(ctx context.Context, clusterID string, service kubernetesService, limit time.Duration) (client.LoadBalancerService, error) {
+	connected, err := poll(ctx, "Connecting "+service.label()+"…", limit, func(ctx context.Context) (client.LoadBalancerService, bool, error) {
 		exposed, err := coreClient.LoadBalancerServices(ctx, clusterID, cfg.TeamID)
-		i := slices.IndexFunc(exposed, flags.matches)
+		i := slices.IndexFunc(exposed, service.isReportedAs)
 		if err != nil || i < 0 {
 			return client.LoadBalancerService{}, false, err
 		}
-		service := exposed[i]
-		if service.State == client.ServiceFailed && service.Reason != client.ServiceWithoutFreeIP {
-			return service, false, errors.New(service.Message)
+		reported := exposed[i]
+		if reported.State == client.ServiceFailed && reported.Reason != client.ServiceWithoutFreeIP {
+			return reported, false, errors.New(reported.Message)
 		}
-		return service, service.State == client.ServiceReady, nil
+		return reported, reported.State == client.ServiceReady && reported.Address != "", nil
 	})
+	if errors.Is(err, errStillWorking) && connected.Message != "" {
+		return connected, fmt.Errorf("%s isn't connected yet: %s", service.label(), connected.Message)
+	}
+	return connected, err
 }
 
-func poll[T any](ctx context.Context, clusterID, message string, wait time.Duration, read func() (T, bool, error)) (T, error) {
-	var value T
-	deadline := time.Now().Add(wait)
+func poll[T any](ctx context.Context, message string, limit time.Duration, read func(context.Context) (T, bool, error)) (T, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, limit, errStillWorking)
+	defer cancel()
+	var latest T
 	err := ui.WithSpinner(message, func() error {
 		for {
-			var done bool
-			var err error
-			value, done, err = read()
-			if err != nil && !isTemporary(err) {
+			value, done, err := read(ctx)
+			if err != nil && ctx.Err() == nil && !isTemporary(err) {
 				return err
 			}
-			if err == nil && done {
-				return nil
-			}
-			if time.Now().After(deadline) {
-				return fmt.Errorf("%w. Nothing is lost: check it with `brimble cluster lb list %s`", errStillWorking, clusterID)
+			if err == nil {
+				latest = value
+				if done {
+					return nil
+				}
 			}
 			if err := pause(ctx, loadBalancerPoll); err != nil {
 				return err
 			}
 		}
 	})
-	return value, err
+	return latest, err
 }
 
 func pause(ctx context.Context, wait time.Duration) error {
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return context.Cause(ctx)
 	case <-time.After(wait):
 		return nil
 	}
@@ -547,50 +620,79 @@ func isTemporary(err error) bool {
 	if errors.As(err, &apiErr) {
 		return apiErr.Status >= http.StatusInternalServerError || apiErr.Status == http.StatusTooManyRequests
 	}
-	var urlErr *url.Error
-	return errors.As(err, &urlErr)
+	var netErr net.Error
+	return errors.As(err, &netErr) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 func loadBalancerProblem(loadBalancer client.LoadBalancer) error {
-	if loadBalancer.State == client.LoadBalancerCreating || loadBalancer.State == client.LoadBalancerReady {
+	switch loadBalancer.State {
+	case client.LoadBalancerCreating, client.LoadBalancerReady:
 		return nil
-	}
-	for _, message := range []string{loadBalancer.Payment.Message, loadBalancer.Error} {
-		if message != "" {
-			return errors.New(message)
+	case client.LoadBalancerRejected:
+		if loadBalancer.Payment.Message != "" {
+			return errors.New(loadBalancer.Payment.Message)
 		}
+		return errors.New("your payment didn't go through, so the load balancer wasn't created")
+	case client.LoadBalancerDeleting, client.LoadBalancerDeleted:
+		return errors.New("this load balancer was deleted before it was ready")
 	}
-	return errors.New("this load balancer was deleted before it was ready")
+	return fmt.Errorf("load balancer %s has a status this version of the CLI doesn't know (%s). Update with `brimble upgrade`, then check `brimble cluster lb list`", loadBalancer.ID, loadBalancer.State)
 }
 
-func (l listedLoadBalancer) isFree() bool {
-	return l.State == client.LoadBalancerReady && l.Service == ""
+func (l listedLoadBalancer) isUnused() bool {
+	return l.Service == "" && l.State != client.LoadBalancerDeleting
 }
 
 func (l listedLoadBalancer) label() string {
-	parts := []string{l.Address, l.Size, l.Service, loadBalancerStatus(l.LoadBalancer)}
-	return joinNonEmpty("  ", parts...)
+	return joinNonEmpty("  ", l.Address, l.Size, l.Service, loadBalancerStatus(l.LoadBalancer), l.ID)
 }
 
-func (f loadBalancerFlags) matches(service client.LoadBalancerService) bool {
-	return service.Namespace == f.namespace && service.Name == f.service
+func (s kubernetesService) isReportedAs(reported client.LoadBalancerService) bool {
+	return reported.ServiceUID == s.Metadata.UID
 }
 
 func connectCommand(clusterID string, flags loadBalancerFlags) string {
-	return fmt.Sprintf("brimble cluster lb connect %s --service %s --namespace %s", clusterID, flags.service, flags.namespace)
+	command := "brimble cluster lb connect " + clusterID
+	if flags.service != "" {
+		command += " --service " + flags.service + " --namespace " + flags.namespace
+	}
+	return command
 }
 
-func printConnected(service, address string) {
-	ui.Success("%s is public at %s", service, address)
+func warnBankStep(clusterID string) {
+	ui.Warn("Your bank wants you to confirm this payment. Open https://app.brimble.io/clusters/%s/networking to do that.", clusterID)
+}
+
+func printPurchase(clusterID string, purchase loadBalancerPurchase) {
+	if purchase.Service == nil {
+		ui.Success("Your load balancer is ready at %s", purchase.LoadBalancer.Address)
+		ui.Hint("Connect an app with `brimble cluster lb connect %s`", clusterID)
+		return
+	}
+	printConnected(*purchase.Service)
+	if purchase.Service.Address != purchase.LoadBalancer.Address {
+		ui.Info("It took another free load balancer. The one you bought is at %s", purchase.LoadBalancer.Address)
+	}
+}
+
+func printConnected(service client.LoadBalancerService) {
+	ui.Success("%s/%s is public at %s", service.Namespace, service.Name, service.Address)
 	ui.Hint("Point your domain to it with an A record")
 }
 
 func deletePrompt(loadBalancer listedLoadBalancer) string {
-	if loadBalancer.State != client.LoadBalancerReady {
-		return "Delete this load balancer? It isn't ready yet, so anything you paid for it is refunded."
+	switch loadBalancer.State {
+	case client.LoadBalancerAwaitingPayment:
+		return "Cancel this load balancer? If your payment already went through, it is refunded."
+	case client.LoadBalancerCreating:
+		return "Delete this load balancer? It isn't ready yet, so what you paid for it is refunded."
 	}
 	prompt := fmt.Sprintf("Delete the load balancer at %s? You can't get this IP back, and the rest of the month isn't refunded.", loadBalancer.Address)
-	if loadBalancer.Service != "" {
+	switch loadBalancer.Service {
+	case "":
+	case unknownService:
+		prompt += " We can't see if an app uses it right now."
+	default:
 		prompt += fmt.Sprintf(" %s will stop working on it.", loadBalancer.Service)
 	}
 	return prompt

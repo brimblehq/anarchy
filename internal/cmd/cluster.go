@@ -200,21 +200,16 @@ it already sends kubectl through "brimble cluster proxy".`,
 	return cmd
 }
 
-func newIdempotencyKey() (string, error) {
+func newIdempotencyKey() string {
 	key := make([]byte, 16)
-	if _, err := rand.Read(key); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(key), nil
+	_, _ = rand.Read(key)
+	return hex.EncodeToString(key)
 }
 
 func downloadKubeconfig(ctx context.Context, clusterID string) ([]byte, error) {
-	key, err := newIdempotencyKey()
-	if err != nil {
-		return nil, err
-	}
+	key := newIdempotencyKey()
 	var data []byte
-	err = ui.WithSpinner("Preparing the kubeconfig…", func() error {
+	err := ui.WithSpinner("Preparing the kubeconfig…", func() error {
 		request, err := coreClient.RequestKubeconfig(ctx, clusterID, key, cfg.TeamID)
 		if err != nil {
 			return err

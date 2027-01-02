@@ -9,13 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
-	"github.com/brimblehq/anarchy/internal/client"
 	"github.com/brimblehq/anarchy/internal/ui"
 )
 
@@ -34,20 +32,44 @@ type clusterKubeconfig struct {
 	} `json:"users"`
 }
 
+type serviceMetadata struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	UID       string `json:"uid"`
+}
+
 type kubernetesService struct {
-	Metadata struct {
-		Namespace string `json:"namespace"`
-		Name      string `json:"name"`
-	} `json:"metadata"`
-	Spec struct {
-		Type                  string `json:"type"`
-		ClusterIP             string `json:"clusterIP"`
-		ExternalTrafficPolicy string `json:"externalTrafficPolicy"`
-		Ports                 []struct {
+	Metadata serviceMetadata `json:"metadata"`
+	Spec     struct {
+		Type                          string `json:"type"`
+		ClusterIP                     string `json:"clusterIP"`
+		ExternalTrafficPolicy         string `json:"externalTrafficPolicy"`
+		LoadBalancerClass             string `json:"loadBalancerClass"`
+		AllocateLoadBalancerNodePorts *bool  `json:"allocateLoadBalancerNodePorts"`
+		Ports                         []struct {
 			Port     int    `json:"port"`
+			NodePort int    `json:"nodePort"`
 			Protocol string `json:"protocol"`
 		} `json:"ports"`
 	} `json:"spec"`
+}
+
+type servicePatch struct {
+	Metadata struct {
+		UID string `json:"uid,omitempty"`
+	} `json:"metadata"`
+	Spec struct {
+		Type string `json:"type"`
+	} `json:"spec"`
+}
+
+type clusterRefusedError struct {
+	status  int
+	message string
+}
+
+func (e clusterRefusedError) Error() string {
+	return fmt.Sprintf("your cluster refused the request (%d): %s", e.status, e.message)
 }
 
 type clusterServices struct {
@@ -84,12 +106,16 @@ func openClusterServices(ctx context.Context, clusterID string) (clusterServices
 	return clusterServices{
 		server: strings.TrimRight(target.Server, "/"),
 		token:  kubeconfig.Users[0].User.Token,
-		http:   &http.Client{Transport: transport, Timeout: 30 * time.Second},
+		http: &http.Client{
+			Transport:     transport,
+			Timeout:       30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}, nil
 }
 
 func serveClusterTunnel(ctx context.Context, clusterID string) (*url.URL, error) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := listenProxy(0)
 	if err != nil {
 		return nil, err
 	}
@@ -114,16 +140,28 @@ func (s clusterServices) list(ctx context.Context) ([]kubernetesService, error) 
 	return page.Items, err
 }
 
-func (s clusterServices) expose(ctx context.Context, namespace, name string, dryRun bool) (kubernetesService, error) {
-	path := "/api/v1/namespaces/" + url.PathEscape(namespace) + "/services/" + url.PathEscape(name)
+func (s clusterServices) expose(ctx context.Context, target serviceMetadata, dryRun bool) (kubernetesService, error) {
+	path := "/api/v1/namespaces/" + url.PathEscape(target.Namespace) + "/services/" + url.PathEscape(target.Name)
 	if dryRun {
 		path += "?dryRun=All"
 	}
+	var patch servicePatch
+	patch.Metadata.UID = target.UID
+	patch.Spec.Type = "LoadBalancer"
+	body, err := json.Marshal(patch)
+	if err != nil {
+		return kubernetesService{}, err
+	}
 	var service kubernetesService
-	err := s.send(ctx, http.MethodPatch, path, []byte(`{"spec":{"type":"LoadBalancer"}}`), &service)
-	var apiErr *client.APIError
-	if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
-		return service, fmt.Errorf("there is no Service called %q in the %q namespace — pass its namespace with --namespace", name, namespace)
+	err = s.send(ctx, http.MethodPatch, path, body, &service)
+	var refused clusterRefusedError
+	if errors.As(err, &refused) {
+		switch refused.status {
+		case http.StatusNotFound:
+			return service, fmt.Errorf("there is no Service called %q in the %q namespace — pass its namespace with --namespace", target.Name, target.Namespace)
+		case http.StatusConflict:
+			return service, fmt.Errorf("the Service %s/%s was replaced after we checked it, so it wasn't connected", target.Namespace, target.Name)
+		}
 	}
 	return service, err
 }
@@ -140,6 +178,9 @@ func (s clusterServices) send(ctx context.Context, method, path string, body []b
 	}
 	response, err := s.http.Do(request)
 	if err != nil {
+		if clean := sanitizeNetworkError(err); clean != nil {
+			err = clean
+		}
 		return fmt.Errorf("reach your cluster: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
@@ -152,7 +193,7 @@ func (s clusterServices) send(ctx context.Context, method, path string, body []b
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(data, &failure)
-		return &client.APIError{Status: response.StatusCode, Message: failure.Message, Body: string(data)}
+		return clusterRefusedError{status: response.StatusCode, message: failure.Message}
 	}
 	return json.Unmarshal(data, out)
 }
@@ -162,10 +203,17 @@ func (s kubernetesService) label() string {
 }
 
 func (s kubernetesService) checkLoadBalancerSupport() error {
+	if s.Spec.LoadBalancerClass != "" {
+		return fmt.Errorf("%s has loadBalancerClass: %s, so another controller serves it. Remove that line to use a Brimble load balancer", s.label(), s.Spec.LoadBalancerClass)
+	}
 	if s.Spec.ExternalTrafficPolicy == "Local" {
 		return fmt.Errorf("%s uses externalTrafficPolicy: Local, which load balancers don't support. Set it to Cluster", s.label())
 	}
+	skipsNodePorts := s.Spec.AllocateLoadBalancerNodePorts != nil && !*s.Spec.AllocateLoadBalancerNodePorts
 	for _, port := range s.Spec.Ports {
+		if skipsNodePorts && port.NodePort == 0 {
+			return fmt.Errorf("%s has no node port for port %d. Remove allocateLoadBalancerNodePorts: false", s.label(), port.Port)
+		}
 		if port.Protocol != "TCP" {
 			return fmt.Errorf("%s uses %s on port %d. Load balancers support TCP only", s.label(), port.Protocol, port.Port)
 		}

@@ -11,6 +11,7 @@ const (
 	LoadBalancerCreating        = "creating"
 	LoadBalancerReady           = "ready"
 	LoadBalancerDeleting        = "deleting"
+	LoadBalancerDeleted         = "deleted"
 	LoadBalancerRejected        = "rejected"
 
 	PaymentActionRequired = "action_required"
@@ -59,12 +60,13 @@ type LoadBalancerOrder struct {
 }
 
 type LoadBalancerService struct {
-	Namespace string `json:"namespace"`
-	Name      string `json:"name"`
-	Address   string `json:"address"`
-	State     string `json:"state"`
-	Reason    string `json:"reason"`
-	Message   string `json:"message"`
+	ServiceUID string `json:"serviceUid"`
+	Namespace  string `json:"namespace"`
+	Name       string `json:"name"`
+	Address    string `json:"address"`
+	State      string `json:"state"`
+	Reason     string `json:"reason"`
+	Message    string `json:"message"`
 }
 
 func (c *Core) ReadCluster(ctx context.Context, clusterID, teamID string) (Cluster, error) {
