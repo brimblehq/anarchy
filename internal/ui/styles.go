@@ -26,8 +26,13 @@ var (
 )
 
 func Success(format string, args ...any) {
+	_ = Result(format, args...)
+}
+
+func Result(format string, args ...any) error {
 	msg := fmt.Sprintf(format, args...)
-	fmt.Fprintln(os.Stderr, styleOK.Render("✓")+" "+msg)
+	_, err := fmt.Fprintln(os.Stderr, styleOK.Render("✓")+" "+msg)
+	return err
 }
 
 func Error(format string, args ...any) {

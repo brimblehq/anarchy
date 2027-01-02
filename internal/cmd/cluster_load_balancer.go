@@ -57,6 +57,7 @@ type serviceTarget struct {
 type orderedLoadBalancer struct {
 	clusterID string
 	id        string
+	createdAt string
 }
 
 func newClusterLoadBalancerCmd() *cobra.Command {
@@ -130,6 +131,9 @@ Leave out --size to choose from a list.`,
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeClusterArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("idempotency-key") && strings.TrimSpace(flags.idempotencyKey) == "" {
+				return errors.New("--idempotency-key is empty, so nothing was bought. Check the variable you pass to it")
+			}
 			if flags.idempotencyKey != "" && !flags.another {
 				return errors.New("--idempotency-key needs --another, because a new key buys a load balancer even if the cluster has an unused one")
 			}
@@ -275,6 +279,11 @@ func checkNoneUnused(ctx context.Context, clusterID string, flags loadBalancerFl
 func addLoadBalancer(ctx context.Context, clusterID string, flags loadBalancerFlags) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	unlock, err := lockPurchases(clusterID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	saved, err := readPurchase(clusterID, flags.idempotencyKey)
 	if err != nil {
 		return err
@@ -309,7 +318,7 @@ func addLoadBalancer(ctx context.Context, clusterID string, flags loadBalancerFl
 			return err
 		}
 	}
-	result, err := completePurchase(ctx, clusterID, purchase, target)
+	result, err := completePurchase(ctx, clusterID, purchase, target, flags)
 	if err == nil {
 		err = showResult(clusterID, result)
 	}
@@ -363,7 +372,7 @@ func preparePurchase(
 	}, nil
 }
 
-func completePurchase(ctx context.Context, clusterID string, purchase *loadBalancerPurchase, target *serviceTarget) (loadBalancerResult, error) {
+func completePurchase(ctx context.Context, clusterID string, purchase *loadBalancerPurchase, target *serviceTarget, flags loadBalancerFlags) (loadBalancerResult, error) {
 	ordered, err := orderLoadBalancer(ctx, clusterID, purchase)
 	if err != nil {
 		return loadBalancerResult{}, err
@@ -373,9 +382,9 @@ func completePurchase(ctx context.Context, clusterID string, purchase *loadBalan
 		return loadBalancerResult{}, err
 	}
 	if target != nil && !target.hasAddress {
-		if target.service.Metadata.UID != purchase.ServiceUID {
+		if purchase.wasReplaced(target.service, ordered, flags) {
 			return loadBalancerResult{}, fmt.Errorf("your load balancer is paid for, but %s was replaced after you ordered it, so the new one isn't connected.\n  Connect it with `%s`",
-				target.service.label(), connectCommand(clusterID, loadBalancerFlags{service: target.service.Metadata.Name, namespace: target.service.Metadata.Namespace}))
+				target.service.label(), connectCommand(clusterID, flags))
 		}
 		if err := target.expose(ctx); err != nil {
 			return loadBalancerResult{}, fmt.Errorf("your load balancer is paid for, but %s isn't connected: %w", target.service.label(), err)
@@ -593,7 +602,7 @@ func orderLoadBalancer(ctx context.Context, clusterID string, purchase *loadBala
 			}
 		}
 	})
-	return orderedLoadBalancer{clusterID: clusterID, id: ordered.ID}, err
+	return orderedLoadBalancer{clusterID: clusterID, id: ordered.ID, createdAt: ordered.CreatedAt}, err
 }
 
 func (o orderedLoadBalancer) waitForPayment(ctx context.Context) error {
@@ -756,15 +765,20 @@ func showResult(clusterID string, result loadBalancerResult) error {
 	}
 	bought, service := result.LoadBalancer, result.Service
 	if service == nil {
-		ui.Success("Your load balancer is ready at %s", bought.Address)
+		if err := ui.Result("Your load balancer is ready at %s", bought.Address); err != nil {
+			return err
+		}
 		ui.Hint("Connect an app with `brimble cluster lb connect %s`", clusterID)
 		return nil
 	}
-	ui.Success("%s/%s is public at %s", service.Namespace, service.Name, service.Address)
-	ui.Hint("Point your domain to it with an A record")
+	message := fmt.Sprintf("%s/%s is public at %s", service.Namespace, service.Name, service.Address)
 	if bought != nil && bought.Address != service.Address {
-		ui.Info("It took another free load balancer. The one you bought is at %s", bought.Address)
+		message += fmt.Sprintf(".\n  It took another free load balancer. The one you bought is at %s", bought.Address)
 	}
+	if err := ui.Result("%s", message); err != nil {
+		return err
+	}
+	ui.Hint("Point your domain to it with an A record")
 	return nil
 }
 

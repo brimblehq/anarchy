@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/brimblehq/anarchy/internal/client"
+	"github.com/brimblehq/anarchy/internal/filelock"
 )
 
 const (
@@ -46,6 +47,18 @@ func purchasePath(clusterID, ownKey string) string {
 	return filepath.Join(filepath.Dir(cfg.ConfigPath), "load-balancer-orders", name+".json")
 }
 
+func lockPurchases(clusterID string) (func(), error) {
+	path := purchasePath(clusterID, "")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("prepare to save your order: %w", err)
+	}
+	unlock, err := filelock.Lock(path + ".lock")
+	if err != nil {
+		return nil, fmt.Errorf("another command may be ordering a load balancer for this cluster, so nothing was bought. Try again once it finishes: %w", err)
+	}
+	return unlock, nil
+}
+
 func readPurchase(clusterID, ownKey string) (*loadBalancerPurchase, error) {
 	path := purchasePath(clusterID, ownKey)
 	data, err := os.ReadFile(path)
@@ -66,26 +79,15 @@ func readPurchase(clusterID, ownKey string) (*loadBalancerPurchase, error) {
 }
 
 func (p *loadBalancerPurchase) save() error {
-	if err := os.MkdirAll(filepath.Dir(p.path), 0o700); err != nil {
-		return fmt.Errorf("save your order before paying: %w", err)
-	}
 	data, err := json.Marshal(p)
 	if err != nil {
 		return err
 	}
-	file, err := os.OpenFile(p.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		return errors.New("another command is already ordering a load balancer for this cluster, so nothing was bought. Wait for it to finish")
-	}
-	if err != nil {
-		return fmt.Errorf("save your order before paying: %w", err)
-	}
-	if _, err := file.Write(data); err != nil {
-		_ = file.Close()
+	if err := os.WriteFile(p.path, data, 0o600); err != nil {
 		_ = p.forget()
 		return fmt.Errorf("save your order before paying: %w", err)
 	}
-	return file.Close()
+	return nil
 }
 
 func (p *loadBalancerPurchase) forget() error {
@@ -97,6 +99,18 @@ func (p *loadBalancerPurchase) forget() error {
 
 func (p *loadBalancerPurchase) isFor(size, service string) bool {
 	return p.Size == size && p.Service == service
+}
+
+func (p *loadBalancerPurchase) wasReplaced(service kubernetesService, ordered orderedLoadBalancer, flags loadBalancerFlags) bool {
+	if service.Metadata.UID != p.ServiceUID {
+		return true
+	}
+	if p.isResumed || flags.idempotencyKey == "" {
+		return false
+	}
+	createdAt, isKnown := parseTime(service.Metadata.CreationTimestamp)
+	orderedAt, isOrderKnown := parseTime(ordered.createdAt)
+	return !isKnown || !isOrderKnown || createdAt.After(orderedAt)
 }
 
 func (p *loadBalancerPurchase) conflict(clusterID string, flags loadBalancerFlags) error {
