@@ -1,10 +1,12 @@
-// Package nodeaddons installs, observes and removes the optional add-ons a customer turns on for a cluster:
-// ingress, cert-manager, metrics-server, local-path and Hubble relay.
+// Package nodeaddons installs, observes and removes the optional add-ons a customer turns on for a cluster. Ingress,
+// cert-manager, metrics-server, local-path and Hubble relay have their own installers here. Every other add-on is one Helm
+// chart, described by the assignment.
 package nodeaddons
 
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/brimblehq/anarchy/internal/nodepb"
@@ -30,7 +32,7 @@ const (
 	CertManagerACMESolver = "cert-manager-acmesolver"
 )
 
-// Groups lists every component of each add-on. An add-on is installed or removed as one whole group.
+// Groups lists every component of the add-ons with their own installer. An add-on is installed or removed as one whole group.
 var Groups = map[string][]string{
 	Metrics: {Metrics}, Local: {Provisioner, Helper}, Relay: {Relay},
 	Ingress:     {IngressCRDChart, IngressChart, IngressImage},
@@ -52,10 +54,32 @@ var hashPin = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var digestImage = regexp.MustCompile(`^[a-zA-Z0-9./_-]+:[a-zA-Z0-9._-]+@sha256:[a-f0-9]{64}$`)
 var bundledImage = regexp.MustCompile(`^[a-zA-Z0-9./_-]+:[a-zA-Z0-9._-]+$`)
 
-func Supports(name string) bool { _, ok := groupOf[name]; return ok }
+func Supports(plan *nodepb.InstallPlan, name string) bool { return AddonOf(plan, name) != "" }
 
 // AddonOf names the add-on a component belongs to, or "" for other components.
-func AddonOf(name string) string { return groupOf[name] }
+func AddonOf(plan *nodepb.InstallPlan, name string) string {
+	if addon := groupOf[name]; addon != "" {
+		return addon
+	}
+	for _, addon := range plan.GetChartAddons() {
+		if slices.Contains(chartComponents(addon), name) {
+			return addon.GetName()
+		}
+	}
+	return ""
+}
+
+// chartOf names the component that pins the chart of a component's add-on, or "" when the plan doesn't describe that add-on.
+func chartOf(plan *nodepb.InstallPlan, name string) string {
+	return chartAddon(plan, AddonOf(plan, name)).GetComponent()
+}
+
+func groupComponents(plan *nodepb.InstallPlan, addon string) []string {
+	if names := Groups[addon]; names != nil {
+		return names
+	}
+	return chartComponents(chartAddon(plan, addon))
+}
 
 type selection struct {
 	addons     map[string]bool
@@ -68,22 +92,25 @@ func validate(plan *nodepb.InstallPlan) (selection, error) {
 	if plan == nil || plan.GetPhase() != "components" || len(plan.GetComponents()) == 0 || !identity.MatchString(plan.GetClusterId()) {
 		return selection{}, fmt.Errorf("a cluster-bound add-on assignment is required")
 	}
+	if err := validateCharts(plan); err != nil {
+		return selection{}, err
+	}
 	s := selection{addons: map[string]bool{}, components: map[string]*nodepb.Component{}}
 	for _, c := range plan.GetComponents() {
-		if !Supports(c.GetName()) || s.components[c.GetName()] != nil {
+		if !Supports(plan, c.GetName()) || s.components[c.GetName()] != nil {
 			return selection{}, fmt.Errorf("invalid or duplicate add-on component")
 		}
-		if err := validatePin(c); err != nil {
+		if err := validatePin(plan, c); err != nil {
 			return selection{}, err
 		}
 		s.components[c.GetName()] = c
-		s.addons[AddonOf(c.GetName())] = true
+		s.addons[AddonOf(plan, c.GetName())] = true
 	}
 	for addon := range s.addons {
-		if plan.GetBringYourOwn() && optional(addon) {
+		if plan.GetBringYourOwn() && (optional(addon) || chartAddon(plan, addon) != nil) {
 			return selection{}, fmt.Errorf("managed %s is unavailable on bring-your-own clusters", addon)
 		}
-		for _, name := range Groups[addon] {
+		for _, name := range groupComponents(plan, addon) {
 			if s.components[name] == nil {
 				return selection{}, fmt.Errorf("add-on %s must be assigned as one complete group", addon)
 			}
@@ -104,12 +131,12 @@ func validate(plan *nodepb.InstallPlan) (selection, error) {
 	return s, nil
 }
 
-func validatePin(c *nodepb.Component) error {
+func validatePin(plan *nodepb.InstallPlan, c *nodepb.Component) error {
 	if c.GetVersion() == "" {
 		return fmt.Errorf("add-on component %s requires a version", c.GetName())
 	}
 	switch c.GetName() {
-	case IngressCRDChart, IngressChart, CertManagerChart:
+	case IngressCRDChart, IngressChart, CertManagerChart, chartOf(plan, c.GetName()):
 		if c.GetChart() == nil || !hashPin.MatchString(c.GetChart().GetSha256()) || c.GetImage() != "" {
 			return fmt.Errorf("add-on chart %s requires a SHA-256 pin", c.GetName())
 		}
@@ -131,27 +158,30 @@ func ValidateRemoval(plan *nodepb.InstallPlan, names []string) (map[string]bool,
 	if plan == nil || plan.GetPhase() != "components" || !identity.MatchString(plan.GetClusterId()) {
 		return nil, fmt.Errorf("a cluster-bound removal assignment is required")
 	}
+	if err := validateCharts(plan); err != nil {
+		return nil, err
+	}
 	seen := map[string]bool{}
 	addons := map[string]bool{}
 	for _, name := range names {
-		if !Supports(name) || seen[name] {
+		if !Supports(plan, name) || seen[name] {
 			return nil, fmt.Errorf("unsupported or duplicate add-on removal")
 		}
 		seen[name] = true
-		addons[AddonOf(name)] = true
+		addons[AddonOf(plan, name)] = true
 	}
 	for addon := range addons {
 		if plan.GetBringYourOwn() && optional(addon) {
 			return nil, fmt.Errorf("cannot remove bundled components on bring-your-own clusters")
 		}
-		for _, name := range Groups[addon] {
+		for _, name := range groupComponents(plan, addon) {
 			if !seen[name] {
 				return nil, fmt.Errorf("add-on %s must be removed as one complete group", addon)
 			}
 		}
 	}
 	for _, c := range plan.GetComponents() {
-		if addons[AddonOf(c.GetName())] {
+		if addons[AddonOf(plan, c.GetName())] {
 			return nil, fmt.Errorf("an add-on cannot be installed and removed by the same assignment")
 		}
 	}

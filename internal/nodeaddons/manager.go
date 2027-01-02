@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"time"
@@ -23,11 +24,22 @@ type Manager struct {
 	Files   nodeinstall.Files
 	Fetcher nodeinstall.Fetcher
 	Poll    time.Duration
+	// Protected reports whether the access gate keeps members out of the namespace chart add-ons run in.
+	Protected func() bool
 }
 
 var chartNames = map[string]string{IngressCRDChart: "traefik-crd", IngressChart: "traefik", CertManagerChart: "cert-manager"}
 
-func (m Manager) chart(ctx context.Context, c *nodepb.Component, download bool) ([]byte, error) {
+// chartsOf maps the chart components of a plan to the name in their Chart.yaml.
+func chartsOf(plan *nodepb.InstallPlan) map[string]string {
+	names := maps.Clone(chartNames)
+	for _, addon := range plan.GetChartAddons() {
+		names[addon.GetComponent()] = addon.GetChartName()
+	}
+	return names
+}
+
+func (m Manager) chart(ctx context.Context, name string, c *nodepb.Component, download bool) ([]byte, error) {
 	path := m.Files.Path("/var/lib/rancher/brimble/cache/" + c.GetChart().GetSha256())
 	if download {
 		if err := m.Fetcher.Fetch(ctx, c.GetChart(), path, 32<<20); err != nil {
@@ -42,7 +54,7 @@ func (m Manager) chart(ctx context.Context, c *nodepb.Component, download bool) 
 	if hex.EncodeToString(hash[:]) != c.GetChart().GetSha256() {
 		return nil, fmt.Errorf("cached add-on chart checksum mismatch")
 	}
-	if _, err := nodeinstall.ChartMetadata(data, chartNames[c.GetName()], c.GetVersion()); err != nil {
+	if _, err := nodeinstall.ChartMetadata(data, name, c.GetVersion()); err != nil {
 		return nil, err
 	}
 	return data, nil
@@ -90,9 +102,9 @@ func (m Manager) Apply(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb
 	}
 	m.Fetcher = m.Fetcher.WithMirror(plan.GetDownloadMirror())
 	charts := map[string][]byte{}
-	for name := range chartNames {
+	for name, chart := range chartsOf(plan) {
 		if c := s.components[name]; c != nil {
-			if charts[name], err = m.chart(ctx, c, true); err != nil {
+			if charts[name], err = m.chart(ctx, chart, c, true); err != nil {
 				return nil, err
 			}
 		}
@@ -146,6 +158,13 @@ func (m Manager) Apply(ctx context.Context, plan *nodepb.InstallPlan) ([]*nodepb
 			return nil, err
 		}
 	}
+	for _, addon := range plan.GetChartAddons() {
+		if s.has(addon.GetName()) {
+			if err := m.installChart(ctx, cluster, s, addon, charts[addon.GetComponent()]); err != nil {
+				return nil, err
+			}
+		}
+	}
 	for _, addon := range sortedAddons(s.addons) {
 		if optional(addon) {
 			if err := m.installOptional(ctx, plan, s, addon); err != nil {
@@ -179,6 +198,9 @@ type workload struct {
 	} `json:"metadata"`
 	Spec struct {
 		Replicas *int `json:"replicas"`
+		Selector struct {
+			MatchLabels map[string]string `json:"matchLabels"`
+		} `json:"selector"`
 		Template struct {
 			Spec struct {
 				Containers []struct {
@@ -212,16 +234,19 @@ func (w workload) image() string {
 	return w.Spec.Template.Spec.Containers[0].Image
 }
 
+type container struct {
+	Image string `json:"image"`
+}
+
 type pod struct {
 	Metadata struct {
 		DeletionTimestamp *string           `json:"deletionTimestamp"`
 		Labels            map[string]string `json:"labels"`
 	} `json:"metadata"`
 	Spec struct {
-		NodeName   string `json:"nodeName"`
-		Containers []struct {
-			Image string `json:"image"`
-		} `json:"containers"`
+		NodeName       string      `json:"nodeName"`
+		InitContainers []container `json:"initContainers"`
+		Containers     []container `json:"containers"`
 	} `json:"spec"`
 	Status struct {
 		Phase      string                          `json:"phase"`
@@ -265,14 +290,23 @@ func (m Manager) readyNodes(ctx context.Context) (map[string]bool, error) {
 	return ready, nil
 }
 
+func matches(actual, wanted map[string]string) bool {
+	for key, value := range wanted {
+		if actual[key] != value {
+			return false
+		}
+	}
+	return true
+}
+
 // workloadReady accepts only the pinned chart and image, fully rolled out, with every pod Ready on a Ready node.
-func workloadReady(w workload, found bool, chart, image, instance, labelKey, labelValue string, pods []pod, nodes map[string]bool) bool {
+func workloadReady(w workload, found bool, chart, image string, labels map[string]string, pods []pod, nodes map[string]bool) bool {
 	if !found || w.Kind != "Deployment" || !w.rolledOut() || w.Metadata.Labels["helm.sh/chart"] != chart || w.image() != image {
 		return false
 	}
 	count := 0
 	for _, p := range pods {
-		if p.Metadata.DeletionTimestamp != nil || p.Metadata.Labels["app.kubernetes.io/instance"] != instance || p.Metadata.Labels[labelKey] != labelValue {
+		if p.Metadata.DeletionTimestamp != nil || !matches(p.Metadata.Labels, labels) {
 			continue
 		}
 		ready := false
@@ -383,7 +417,8 @@ func (m Manager) certManagerWorkloads(ctx context.Context, s selection) (certMan
 	chart := chartLabel("cert-manager", s.components[CertManagerChart].GetVersion())
 	check := func(deployment, component, pin string) bool {
 		w, ok := byName[deployment]
-		return workloadReady(w, ok, chart, s.components[pin].GetImage(), certManagerRelease, "app.kubernetes.io/component", component, pods, nodes)
+		labels := map[string]string{"app.kubernetes.io/instance": certManagerRelease, "app.kubernetes.io/component": component}
+		return workloadReady(w, ok, chart, s.components[pin].GetImage(), labels, pods, nodes)
 	}
 	state := certManagerState{
 		controller: check(certManagerName, "controller", CertManagerController),
@@ -438,9 +473,9 @@ func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*node
 		return nil, err
 	}
 	results := map[string]*nodepb.ComponentStatus{}
-	for name := range chartNames {
+	for name, chart := range chartsOf(plan) {
 		if c := s.components[name]; c != nil {
-			if _, err := m.chart(ctx, c, false); err != nil {
+			if _, err := m.chart(ctx, chart, c, false); err != nil {
 				results[name] = &nodepb.ComponentStatus{Name: name, Detail: err.Error()}
 			}
 		}
@@ -466,9 +501,7 @@ func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*node
 				ok,
 				chartLabel("traefik", s.components[IngressChart].GetVersion()),
 				image.GetImage(),
-				ingressInstance,
-				"app.kubernetes.io/name",
-				ingressName,
+				map[string]string{"app.kubernetes.io/instance": ingressInstance, "app.kubernetes.io/name": ingressName},
 				pods,
 				nodes,
 			)
@@ -528,6 +561,20 @@ func (m Manager) Observe(ctx context.Context, plan *nodepb.InstallPlan) ([]*node
 			"the controller uses the pinned HTTP-01 solver image",
 			"the controller is not configured with the pinned solver image",
 		)
+	}
+	for _, addon := range plan.GetChartAddons() {
+		if !s.has(addon.GetName()) {
+			continue
+		}
+		ready, err := m.observeChart(ctx, s, addon)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range chartComponents(addon) {
+			if results[name] == nil {
+				results[name] = status(s.components[name], ready[name], name+" is ready", name+" is missing, stale or not ready")
+			}
+		}
 	}
 	for _, addon := range sortedAddons(s.addons) {
 		if !optional(addon) {

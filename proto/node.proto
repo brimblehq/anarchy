@@ -423,6 +423,26 @@ message InstallPlan {
   // Base address of this region's copy of the pinned files and images, empty where there is none. Every download still
   // falls back to its original address.
   string download_mirror = 44;
+  // How to install or remove the chart add-ons among this assignment's components.
+  repeated ChartAddon chart_addons = 45;
+}
+
+// An add-on that is one Helm chart. It comes from the release record, so adding one needs no new agent.
+message ChartAddon {
+  string name = 1;
+  // The component that pins the chart file.
+  string component = 2;
+  // The chart's own name, from its Chart.yaml.
+  string chart_name = 3;
+  // Helm values as JSON.
+  string values = 4;
+  repeated AddonDeployment deployments = 5;
+}
+
+// A Deployment the chart creates, and the component that pins its image.
+message AddonDeployment {
+  string name = 1;
+  string component = 2;
 }
 
 message OSPatch {

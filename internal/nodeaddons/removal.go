@@ -60,6 +60,10 @@ func (m Manager) Remove(ctx context.Context, plan *nodepb.InstallPlan, names []s
 			if err := m.deleteChart(ctx, cluster, addon, certManagerRelease); err != nil {
 				return nil, err
 			}
+		default:
+			if err := m.removeChart(ctx, cluster, addon); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return m.ObserveRemoved(ctx, plan, names)
@@ -168,6 +172,8 @@ func (m Manager) ObserveRemoved(ctx context.Context, plan *nodepb.InstallPlan, n
 			if present {
 				queries = append(queries, []string{"get", "clusterissuers.cert-manager.io", "-l", ownerSelector(cluster, CertManager), "-o", "json"})
 			}
+		default:
+			queries = append(queries, chartLeftovers(cluster, addon)...)
 		}
 		for _, args := range queries {
 			if err := m.requireEmpty(ctx, args...); err != nil {

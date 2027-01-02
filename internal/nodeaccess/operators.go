@@ -191,7 +191,7 @@ func addSelector(parent, path string) string {
 	selector := parent + ".namespaceSelector"
 	// dyn() because Kubernetes' CEL refuses maps whose values have different types.
 	requirement := "{'key': dyn('kubernetes.io/metadata.name'), 'operator': dyn('NotIn'), 'values': dyn(['" + strings.Join(
-		nodenetguard.ExemptNamespaces,
+		nodenetguard.ProtectedNamespaces,
 		"', '",
 	) + "'])}"
 	return "(!has(" + selector + ") ? " + patchOperation(path+" + '/namespaceSelector'", "{'matchExpressions': ["+requirement+"]}") +

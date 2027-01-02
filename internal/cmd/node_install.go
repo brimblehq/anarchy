@@ -236,7 +236,7 @@ func newNodeInstallCmd() *cobra.Command {
 				Telemetry: nodetelemetry.Manager{Kubectl: kubectl, Config: telemetry, Fetcher: fetcher},
 				Scaling:   nodescaling.Manager{Kubectl: kubectl, Config: scaling, Issuer: issuer},
 				Storage:   nodestorage.Manager{Kubectl: kubectl},
-				Addons:    nodeaddons.Manager{Kubectl: kubectl, Fetcher: fetcher},
+				Addons:    nodeaddons.Manager{Kubectl: kubectl, Fetcher: fetcher, Protected: installer.Gated},
 			}
 			// Control planes also take the encrypted etcd snapshots the cluster service schedules.
 			snapshots, stopSnapshots := context.WithCancel(cmd.Context())

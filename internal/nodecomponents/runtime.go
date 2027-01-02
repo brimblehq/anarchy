@@ -37,7 +37,9 @@ func splitRemovals(p *nodepb.InstallPlan) (*nodepb.InstallPlan, []string, error)
 	var telemetry, addons []string
 	for _, name := range p.GetRemoveComponents() {
 		switch {
-		case nodeaddons.Supports(name):
+		case nodetelemetry.Supports(name):
+			telemetry = append(telemetry, name)
+		case nodeaddons.Supports(p, name):
 			addons = append(addons, name)
 		default:
 			telemetry = append(telemetry, name)
@@ -90,7 +92,7 @@ func (r RuntimeComponents) run(ctx context.Context, p *nodepb.InstallPlan, apply
 			groups[3] = append(groups[3], c)
 		case nodescaling.Supports(c.GetName()):
 			groups[2] = append(groups[2], c)
-		case nodeaddons.Supports(c.GetName()):
+		case nodeaddons.Supports(p, c.GetName()):
 			groups[4] = append(groups[4], c)
 		default:
 			err := fmt.Errorf("UNIMPLEMENTED: no installer for component %s", c.GetName())

@@ -245,7 +245,7 @@ func TestStaticPoliciesLimitWhatCustomerWebhooksCanReach(t *testing.T) {
 			if len(spec.MatchConditions) != 1 || spec.MatchConditions[0].Expression != customerIdentity {
 				t.Fatalf("%s must only judge customer identities, or Brimble could not install its own webhooks", item.Metadata.Name)
 			}
-			for _, ns := range nodenetguard.ExemptNamespaces {
+			for _, ns := range nodenetguard.ProtectedNamespaces {
 				if !strings.Contains(spec.Variables[0].Expression, "'"+ns+"'") {
 					t.Fatalf("%s does not protect namespace %s", item.Metadata.Name, ns)
 				}

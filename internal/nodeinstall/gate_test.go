@@ -180,6 +180,41 @@ func TestUpgradeNeverAddsTheGateWithoutFileLoadedRules(t *testing.T) {
 	}
 }
 
+// Members may open Headlamp only where the gate stops them from reaching everything else, so a control plane offers chart
+// add-ons only while its gate runs with this agent's rules.
+func TestChartAddonsNeedTheGateInForce(t *testing.T) {
+	i, plan, _, _ := installerFixture(t)
+	offered := func() bool {
+		health, err := i.Health(context.Background())
+		if err != nil && health == nil {
+			t.Fatal(err)
+		}
+		return slices.Contains(health.GetCapabilities(), CapabilityCharts)
+	}
+	if offered() {
+		t.Fatal("offered before installation")
+	}
+	if _, err := i.Install(context.Background(), plan); err != nil {
+		t.Fatal(err)
+	}
+	if !offered() {
+		t.Fatal("a control plane with the gate must offer chart add-ons")
+	}
+	if _, err := i.Files.Write(nodegate.AuthorizationPath, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if offered() {
+		t.Fatal("offered with other rules in force")
+	}
+	if err := i.RefreshRules(); err != nil || !offered() {
+		t.Fatalf("refreshed rules must offer them again: %v", err)
+	}
+	removeGate(t, i)
+	if offered() {
+		t.Fatal("offered without the gate")
+	}
+}
+
 func TestRefreshRulesReplacesOnlyRuleFiles(t *testing.T) {
 	i, plan, _, _ := installerFixture(t)
 	if err := i.RefreshRules(); err != nil || present(i, StaticPolicyPath) {

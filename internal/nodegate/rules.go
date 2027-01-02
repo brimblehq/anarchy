@@ -12,6 +12,14 @@ import "strings"
 // Reason is what a customer sees after "forbidden".
 const Reason = "Brimble managed-cluster access policy denied this request: this part of the cluster is managed by Brimble"
 
+// AddonsNamespace runs every add-on that is installed from its chart. It is one namespace because the rules that keep
+// customer webhooks out of Brimble's namespaces need exact names, so a namespace per add-on would need a new agent each time.
+const AddonsNamespace = "brimble-addons"
+
+// Headlamp is the add-on members open with kubectl port-forward, and its Deployment. kubectl asks for a port-forward with
+// "create", and with "get" over WebSockets.
+const Headlamp = "headlamp"
+
 const reads = "['get', 'list', 'watch']"
 
 // cloudController is the one k3s component whose user name has no "system:" prefix.
@@ -78,6 +86,10 @@ func resourceRules() []string {
 			"!"+allOf(
 				namespace+" == 'kube-system'", group+" == 'rbac.authorization.k8s.io'", resource+" == 'rolebindings'",
 				subresource+" == ''", in(verb, "create", "update", "patch", "delete"),
+			),
+			"!"+allOf(
+				namespace+" == '"+AddonsNamespace+"'", core, resource+" == 'pods'", name+".startsWith('"+Headlamp+"-')",
+				subresource+" == 'portforward'", in(verb, "get", "create"),
 			),
 		),
 		// Machines: customers read them. nodes/proxy is a shell on every pod of the machine, even with GET.
