@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -47,9 +48,10 @@ type loadBalancerResult struct {
 }
 
 type serviceTarget struct {
-	clusterID string
-	services  clusterServices
-	service   kubernetesService
+	clusterID  string
+	services   clusterServices
+	service    kubernetesService
+	hasAddress bool
 }
 
 type orderedLoadBalancer struct {
@@ -117,9 +119,9 @@ bought. Add --another to buy one more.
 If the command stops halfway, run it again within 2 hours to continue the same
 order. You don't pay twice.
 
-In CI, pass your own --idempotency-key and repeat it when you retry. One key never
-buys more than one load balancer, so the check for an unused one is skipped. Use a
-new key for a new purchase.
+In CI, pass --another with your own --idempotency-key and repeat both when you
+retry. One key never buys more than one load balancer. Use a new key for a new
+purchase.
 
 Leave out --size to choose from a list.`,
 		Example: `  brimble cluster lb add my-cluster --service web
@@ -128,6 +130,9 @@ Leave out --size to choose from a list.`,
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeClusterArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if flags.idempotencyKey != "" && !flags.another {
+				return errors.New("--idempotency-key needs --another, because a new key buys a load balancer even if the cluster has an unused one")
+			}
 			clusterID, err := pickCluster(cmd.Context(), argOr(args, 0))
 			if err != nil {
 				return err
@@ -139,9 +144,8 @@ Leave out --size to choose from a list.`,
 	cmd.Flags().StringVar(&flags.service, "service", "", "Kubernetes Service to connect")
 	cmd.Flags().StringVarP(&flags.namespace, "namespace", "n", "default", "Namespace of the Service")
 	cmd.Flags().BoolVar(&flags.another, "another", false, "Buy one even if the cluster has a load balancer that no Service uses")
-	cmd.Flags().StringVar(&flags.idempotencyKey, "idempotency-key", "", "Your own ID for this purchase, for scripts that retry")
+	cmd.Flags().StringVar(&flags.idempotencyKey, "idempotency-key", "", "Your own ID for this purchase, for scripts that retry (needs --another)")
 	cmd.Flags().BoolVarP(&flags.yes, "yes", "y", false, "Buy without asking")
-	cmd.MarkFlagsMutuallyExclusive("another", "idempotency-key")
 	return cmd
 }
 
@@ -271,71 +275,65 @@ func checkNoneUnused(ctx context.Context, clusterID string, flags loadBalancerFl
 func addLoadBalancer(ctx context.Context, clusterID string, flags loadBalancerFlags) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	saved, err := readPurchase(clusterID, flags.idempotencyKey)
+	if err != nil {
+		return err
+	}
 	var target *serviceTarget
 	if flags.service != "" {
-		var err error
 		if target, err = openServiceTarget(ctx, clusterID, flags); err != nil {
 			return err
 		}
-		hasAddress, err := target.hasAddress(ctx)
-		if err != nil {
-			return err
-		}
-		if hasAddress {
+		if target.hasAddress && saved == nil {
 			ui.Info("%s already has a load balancer, so nothing was bought", target.service.label())
-			connected, err := target.waitUntilConnected(ctx, loadBalancerConnectWait)
-			if err != nil {
-				return err
-			}
-			return showResult(clusterID, loadBalancerResult{Service: &connected})
+			return target.showConnected(ctx, loadBalancerConnectWait)
 		}
 	}
 	size, err := pickLoadBalancerSize(ctx, clusterID, flags.size)
 	if err != nil {
 		return err
 	}
-	purchase, err := preparePurchase(ctx, clusterID, size, flags)
+	if saved != nil && !saved.isFor(size.ID, flags.target()) {
+		return saved.conflict(clusterID, flags)
+	}
+	purchase, err := preparePurchase(ctx, clusterID, size, flags, saved)
 	if err != nil || purchase == nil {
 		return err
 	}
+	if saved == nil {
+		purchase.path = purchasePath(clusterID, flags.idempotencyKey)
+		if target != nil {
+			purchase.ServiceUID = target.service.Metadata.UID
+		}
+		if err := purchase.save(); err != nil {
+			return err
+		}
+	}
 	result, err := completePurchase(ctx, clusterID, purchase, target)
+	if err == nil {
+		err = showResult(clusterID, result)
+	}
 	var closed closedPurchaseError
 	if err == nil || errors.As(err, &closed) {
 		if forgetErr := purchase.forget(); forgetErr != nil {
 			ui.Warn("%v", forgetErr)
 		}
 	}
-	if err != nil {
-		return err
-	}
-	return showResult(clusterID, result)
+	return err
 }
 
-func preparePurchase(ctx context.Context, clusterID string, size client.ClusterSize, flags loadBalancerFlags) (*loadBalancerPurchase, error) {
-	checksUnused := !flags.another && flags.idempotencyKey == ""
-	if flags.idempotencyKey == "" {
-		saved, err := readPurchase(clusterID)
-		if err != nil {
+func preparePurchase(
+	ctx context.Context, clusterID string, size client.ClusterSize, flags loadBalancerFlags, saved *loadBalancerPurchase,
+) (*loadBalancerPurchase, error) {
+	if saved != nil {
+		prompt := fmt.Sprintf("Continue your order for a load balancer (%s) for %s a month? You don't pay twice.", size.Name, monthlyPrice(saved.MonthlyPriceCents))
+		ok, err := confirmOrAbort(flags.yes, prompt, true)
+		if err != nil || !ok {
 			return nil, err
 		}
-		if saved != nil && saved.isFor(size.ID, flags.target()) {
-			prompt := fmt.Sprintf("Continue your order for a load balancer (%s) for %s a month? You don't pay twice.", size.Name, monthlyPrice(saved.MonthlyPriceCents))
-			ok, err := confirmOrAbort(flags.yes, prompt, true)
-			if err != nil || !ok {
-				return nil, err
-			}
-			return saved, nil
-		}
-		if saved != nil {
-			if time.Since(saved.StartedAt) < orderAnswerLimit {
-				return nil, errors.New("you just ordered another load balancer for this cluster and we don't know the result yet, so nothing was bought. Try again in 2 minutes")
-			}
-			if err := saved.forget(); err != nil {
-				return nil, err
-			}
-		}
+		return saved, nil
 	}
-	if checksUnused {
+	if !flags.another {
 		if err := checkNoneUnused(ctx, clusterID, flags); err != nil {
 			return nil, err
 		}
@@ -354,22 +352,15 @@ func preparePurchase(ctx context.Context, clusterID string, size client.ClusterS
 	if err != nil || !ok {
 		return nil, err
 	}
-	if checksUnused {
+	if !flags.another {
 		if err := checkNoneUnused(ctx, clusterID, flags); err != nil {
 			return nil, err
 		}
 	}
-	purchase := &loadBalancerPurchase{
-		Key: flags.idempotencyKey, Size: size.ID, Service: flags.target(), MonthlyPriceCents: price.MonthlyPriceCents, StartedAt: time.Now(),
-	}
-	if flags.idempotencyKey != "" {
-		return purchase, nil
-	}
-	purchase.Key = newIdempotencyKey()
-	if err := purchase.save(clusterID); err != nil {
-		return nil, err
-	}
-	return purchase, nil
+	return &loadBalancerPurchase{
+		Key: cmp.Or(flags.idempotencyKey, newIdempotencyKey()), Size: size.ID, Service: flags.target(),
+		MonthlyPriceCents: price.MonthlyPriceCents, StartedAt: time.Now(),
+	}, nil
 }
 
 func completePurchase(ctx context.Context, clusterID string, purchase *loadBalancerPurchase, target *serviceTarget) (loadBalancerResult, error) {
@@ -381,7 +372,11 @@ func completePurchase(ctx context.Context, clusterID string, purchase *loadBalan
 	if err := ordered.waitForPayment(ctx); err != nil {
 		return loadBalancerResult{}, err
 	}
-	if target != nil {
+	if target != nil && !target.hasAddress {
+		if target.service.Metadata.UID != purchase.ServiceUID {
+			return loadBalancerResult{}, fmt.Errorf("your load balancer is paid for, but %s was replaced after you ordered it, so the new one isn't connected.\n  Connect it with `%s`",
+				target.service.label(), connectCommand(clusterID, loadBalancerFlags{service: target.service.Metadata.Name, namespace: target.service.Metadata.Namespace}))
+		}
 		if err := target.expose(ctx); err != nil {
 			return loadBalancerResult{}, fmt.Errorf("your load balancer is paid for, but %s isn't connected: %w", target.service.label(), err)
 		}
@@ -408,11 +403,7 @@ func connectLoadBalancer(ctx context.Context, clusterID string, flags loadBalanc
 	if err != nil {
 		return err
 	}
-	hasAddress, err := target.hasAddress(ctx)
-	if err != nil {
-		return err
-	}
-	if !hasAddress {
+	if !target.hasAddress {
 		if err := waitForPaidLoadBalancer(ctx, clusterID); err != nil {
 			return err
 		}
@@ -420,11 +411,7 @@ func connectLoadBalancer(ctx context.Context, clusterID string, flags loadBalanc
 			return err
 		}
 	}
-	connected, err := target.waitUntilConnected(ctx, loadBalancerCreateWait)
-	if err != nil {
-		return err
-	}
-	return showResult(clusterID, loadBalancerResult{Service: &connected})
+	return target.showConnected(ctx, loadBalancerCreateWait)
 }
 
 func waitForPaidLoadBalancer(ctx context.Context, clusterID string) error {
@@ -457,18 +444,24 @@ func openServiceTarget(ctx context.Context, clusterID string, flags loadBalancer
 	target := &serviceTarget{clusterID: clusterID, services: services}
 	err = ui.WithSpinner("Checking the Service…", func() error {
 		var err error
-		target.service, err = services.check(ctx, flags.namespace, flags.service)
+		if target.service, err = services.check(ctx, flags.namespace, flags.service); err != nil {
+			return err
+		}
+		exposed, err := coreClient.LoadBalancerServices(ctx, clusterID, cfg.TeamID)
+		target.hasAddress = slices.ContainsFunc(exposed, func(s client.LoadBalancerService) bool {
+			return target.service.isReportedAs(s) && s.Address != ""
+		})
 		return err
 	})
 	return target, err
 }
 
-func (t *serviceTarget) hasAddress(ctx context.Context) (bool, error) {
-	exposed, err := coreClient.LoadBalancerServices(ctx, t.clusterID, cfg.TeamID)
+func (t *serviceTarget) showConnected(ctx context.Context, limit time.Duration) error {
+	connected, err := t.waitUntilConnected(ctx, limit)
 	if err != nil {
-		return false, err
+		return err
 	}
-	return slices.ContainsFunc(exposed, func(s client.LoadBalancerService) bool { return t.service.isReportedAs(s) && s.Address != "" }), nil
+	return showResult(t.clusterID, loadBalancerResult{Service: &connected})
 }
 
 func (t *serviceTarget) expose(ctx context.Context) error {
